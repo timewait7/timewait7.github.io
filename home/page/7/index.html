@@ -3954,7 +3954,7 @@
   
 
   <article itemscope itemtype="http://schema.org/Article" class="post-content" lang="">
-    <link itemprop="mainEntityOfPage" href="http://timewait7.github.io/post/f8f36186.html">
+    <link itemprop="mainEntityOfPage" href="http://timewait7.github.io/post/32511a71.html">
 
     <span hidden itemprop="author" itemscope itemtype="http://schema.org/Person">
       <meta itemprop="image" content="/images/avatar.gif">
@@ -3972,7 +3972,7 @@
     </span>
       <header class="post-header">
         <h2 class="post-title" itemprop="name headline">
-          <a href="/post/f8f36186.html" class="post-title-link" itemprop="url">MySQL 分库分表与设计</a>
+          <a href="/post/32511a71.html" class="post-title-link" itemprop="url">MySQL 架构与索引原理</a>
         </h2>
 
         <div class="post-meta-container">
@@ -4002,14 +4002,14 @@
         <i class="far fa-file-word"></i>
       </span>
       <span class="post-meta-item-text">Word count in article: </span>
-      <span>7.2k</span>
+      <span>6.4k</span>
     </span>
     <span class="post-meta-item" title="Reading time">
       <span class="post-meta-item-icon">
         <i class="far fa-clock"></i>
       </span>
       <span class="post-meta-item-text">Reading time &asymp;</span>
-      <span>26 mins.</span>
+      <span>23 mins.</span>
     </span>
 </div>
 
@@ -4020,1354 +4020,848 @@
     
     
     <div class="post-body" itemprop="articleBody">
-          <h2 id="1-单机上限：三个维度分别在哪顶住"><a href="#1-单机上限：三个维度分别在哪顶住" class="headerlink" title="1. 单机上限：三个维度分别在哪顶住"></a>1. 单机上限：三个维度分别在哪顶住</h2><h3 id="1-1-维度一：连接数"><a href="#1-1-维度一：连接数" class="headerlink" title="1.1 维度一：连接数"></a>1.1 维度一：连接数</h3><p>实测 <code>max_connections = 151</code>（8.0 默认）。每个连接是一个线程，占栈内存与调度时间。</p>
+          <h2 id="1-性能只有三个钱包：逻辑读、物理读、等待"><a href="#1-性能只有三个钱包：逻辑读、物理读、等待" class="headerlink" title="1. 性能只有三个钱包：逻辑读、物理读、等待"></a>1. 性能只有三个钱包：逻辑读、物理读、等待</h2><h3 id="1-1-一句话定义"><a href="#1-1-一句话定义" class="headerlink" title="1.1 一句话定义"></a>1.1 一句话定义</h3><p>MySQL 的慢，永远落在三件事之一：<strong>读得太多（逻辑读）、读得太远（物理读）、在等（锁 &#x2F; IO &#x2F; 调度）</strong>。优化手段再多，也只是在这三个钱包里省钱。</p>
 <table>
 <thead>
 <tr>
-<th>信号</th>
-<th>数值</th>
-<th>说明</th>
+<th>成本</th>
+<th>一句话定义</th>
+<th>由什么决定</th>
+<th>怎么观测</th>
+<th>主要手段</th>
+<th>详见</th>
 </tr>
 </thead>
 <tbody><tr>
-<td><code>Threads_connected</code> 接近 151</td>
-<td>连接耗尽</td>
-<td>新请求直接被拒（<code>Too many connections</code>）</td>
-</tr>
-<tr>
-<td><code>Threads_running</code> 持续 &gt; CPU 核数</td>
-<td>排队</td>
-<td>加连接只会加重排队（⑪ 的实测：池越大 p99 越小，但吞吐受 CPU 限）</td>
-</tr>
-<tr>
-<td>连接池 max 总和 &gt; 151</td>
-<td>多应用抢连接</td>
-<td>要按应用配额分配，别都设成 20</td>
-</tr>
-</tbody></table>
-<p><strong>先算一笔账</strong>：3 个应用 × 每应用 20 个连接 &#x3D; 60，加上备份、监控、DBA 连接，离 151 不远。所以「加连接数」的天花板比想象中低得多。</p>
-<h3 id="1-2-维度二：单表数据量"><a href="#1-2-维度二：单表数据量" class="headerlink" title="1.2 维度二：单表数据量"></a>1.2 维度二：单表数据量</h3><p>这是最容易被误解的维度。实测两张表（同一实例、1GB Buffer Pool）：</p>
-<table>
-<thead>
-<tr>
-<th>指标</th>
-<th>100 万行</th>
-<th>1000 万行</th>
-<th>倍数</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>数据大小</td>
-<td>54 MB</td>
-<td><strong>428 MB</strong></td>
-<td>8×</td>
-</tr>
-<tr>
-<td>数据页数</td>
-<td>3,430</td>
-<td><strong>27,391</strong></td>
-<td>8×</td>
-</tr>
-<tr>
-<td><strong>主键点查页请求</strong></td>
-<td>4</td>
-<td><strong>4</strong></td>
-<td><strong>1×</strong></td>
-</tr>
-<tr>
-<td>二级索引范围扫（100 行）</td>
-<td>~0.2 ms</td>
-<td><strong>0.214 ms</strong></td>
-<td>1×</td>
-</tr>
-<tr>
-<td>全表扫描耗时</td>
-<td>61 ms</td>
-<td><strong>540 ms</strong></td>
-<td>~9×</td>
-</tr>
-</tbody></table>
-<p><strong>核心结论：点查几乎不随数据量变慢，全表扫是线性变慢的。</strong> B+ 树的意义就在这里——1000 万行的树高仍然是 3~4 层，所以「按主键查」永远不会因为数据多而变慢。</p>
-<p>那为什么大表会「感觉慢」？因为：</p>
-<table>
-<thead>
-<tr>
-<th>变慢的东西</th>
-<th>原因</th>
-<th>对应篇目</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>全表扫描 &#x2F; 无索引查询</td>
-<td>线性扫描 27,391 页</td>
+<td>逻辑读</td>
+<td>InnoDB 访问了多少个 16KB 页，不管页在不在内存</td>
+<td>索引设计、SQL 写法、访问路径</td>
+<td><code>Innodb_buffer_pool_read_requests</code>、<code>Handler_read_*</code>、<code>EXPLAIN</code> 的 <code>rows</code></td>
+<td>索引、覆盖索引、改写 SQL</td>
 <td>③④</td>
 </tr>
 <tr>
-<td>加索引 &#x2F; 改表结构</td>
-<td>要读全表</td>
-<td>⑩</td>
-</tr>
-<tr>
-<td>备份与恢复</td>
-<td>数据量大</td>
-<td>⑨</td>
-</tr>
-<tr>
-<td>冷数据物理读</td>
-<td>Buffer Pool 装不下</td>
+<td>物理读</td>
+<td>有多少页真正从磁盘读了回来</td>
+<td>数据量 &#x2F; Buffer Pool 命中率 &#x2F; 刷盘策略</td>
+<td><code>Innodb_buffer_pool_reads</code>、<code>iostat</code></td>
+<td>加内存、改刷盘、冷热分离</td>
 <td>⑦</td>
 </tr>
 <tr>
-<td>深分页</td>
-<td>offset 前全部要读</td>
-<td>④</td>
+<td>等待</td>
+<td>线程在排队——等锁、等 IO、等 CPU</td>
+<td>锁粒度、事务长度、并发度</td>
+<td><code>data_lock_waits</code>、<code>Threads_running</code>、P99 与均值差</td>
+<td>缩短事务、降锁粒度、拆热点</td>
+<td>⑤⑥</td>
 </tr>
 </tbody></table>
-<p><strong>所以「单表 2000 万行就要分表」是个伪命题</strong>。真正该看的是：你的查询有没有全部走索引、Buffer Pool 能不能装下热数据、DDL 与备份的窗口够不够。数据量本身不是红线。</p>
-<h3 id="1-3-维度三：写入吞吐与-QPS-拐点"><a href="#1-3-维度三：写入吞吐与-QPS-拐点" class="headerlink" title="1.3 维度三：写入吞吐与 QPS 拐点"></a>1.3 维度三：写入吞吐与 QPS 拐点</h3><pre class="mermaid">flowchart LR
-    A["4 threads&lt;br/>21924 qps"] --> B["8 threads&lt;br/>29088"]
-    B --> C["16 threads&lt;br/>37506"]
-    C --> D["32 threads&lt;br/>50682"]
-    D --> E["64 threads&lt;br/>53676"]
-    E -.->|"plateau: adding threads&lt;br/>buys only 6%"| F["Knee of this machine"]</pre>
+<pre class="mermaid">flowchart TD
+    SQL["SQL arrives"] --> OPT["Optimizer picks access path"]
+    OPT --> LR["Logical reads&lt;br/>count of 16KB pages touched"]
+    LR --> HIT{"Page in&lt;br/>Buffer Pool?"}
+    HIT -- Yes --> MEM["Read from memory&lt;br/>~100ns per page"]
+    HIT -- No --> DISK["Read from disk&lt;br/>physical read"]
+    DISK --> MEM
+    MEM --> WAIT["Wait layer&lt;br/>locks / IO queue / CPU"]
+    WAIT --> RESULT["Result set returned"]</pre>
 
-<p>用 Java 压测（64 连接池）对 1000 万行表做<strong>主键点查</strong>，逐步加线程：</p>
+<p>这三层的省钱难度是递增的：改索引能直接把逻辑读砍掉一个数量级；加内存只能让物理读变少，逻辑读一次都不会少；而等待往往要动事务边界和业务逻辑，最贵。</p>
+<p><strong>先记住这句话</strong>：逻辑读是可以被设计掉的，物理读只能被缓存掉。</p>
+<h3 id="1-2-逻辑读：唯一能靠设计降下来的成本"><a href="#1-2-逻辑读：唯一能靠设计降下来的成本" class="headerlink" title="1.2 逻辑读：唯一能靠设计降下来的成本"></a>1.2 逻辑读：唯一能靠设计降下来的成本</h3><p>实测一张 100 万行的表（表结构见 2.3 节），三种访问方式的页访问次数差异极大：</p>
 <table>
 <thead>
 <tr>
-<th>线程数</th>
-<th>QPS</th>
-<th>相比上一档</th>
+<th>查询</th>
+<th>访问路径</th>
+<th>扫了多少行</th>
+<th>页请求</th>
+<th>实测耗时</th>
 </tr>
 </thead>
 <tbody><tr>
-<td>4</td>
-<td>21,924</td>
-<td>—</td>
+<td><code>WHERE id = 500000</code></td>
+<td>主键等值</td>
+<td>1 行</td>
+<td>4 次</td>
+<td>0.083 ms</td>
 </tr>
 <tr>
-<td>8</td>
-<td>29,088</td>
-<td>+33%</td>
+<td><code>WHERE user_id = 12345</code>（无索引）</td>
+<td>全表扫描</td>
+<td>100 万行</td>
+<td>3430 页</td>
+<td>85.2 ms</td>
 </tr>
 <tr>
-<td>16</td>
-<td>37,506</td>
-<td>+29%</td>
-</tr>
-<tr>
-<td>32</td>
-<td>50,682</td>
-<td>+35%</td>
-</tr>
-<tr>
-<td>64</td>
-<td>53,676</td>
-<td><strong>+6%</strong></td>
+<td><code>WHERE user_id = 12345</code>（建索引后）</td>
+<td>覆盖索引</td>
+<td>10 行</td>
+<td>个位数</td>
+<td>0.0066 ms</td>
 </tr>
 </tbody></table>
-<p><strong>拐点在 32~64 线程之间</strong>：从 32 加到 64，QPS 只涨 6%，但并发压力翻倍。这就是「加机器&#x2F;加线程」的收益边界——超过拐点，多出来的并发只会变成排队和上下文切换。</p>
+<p>同一张表、同一份数据，只加了一个索引，耗时差了<strong>四个数量级</strong>——而这四次差距全部发生在逻辑读这一层，物理读没有参与（表早就全在内存里了）。</p>
+<p>主键等值只用了 4 次页请求，这正好对上 B+ 树的层数：这张表 3430 页，根节点 1 页 → 内部节点 3 页 → 叶子 3430 页，树高 3 层，加一次记录定位就是 3~4 次。</p>
+<blockquote>
+<p>顺带把「B+ 树三层能存多少行」这个面试题的算法说清：每页能存的行数 &#x3D; 16384 &#x2F; 行大小。行大小 54 字节时每页约 300 行，三层就是 1170 × 1170 × 300 ≈ <strong>4 亿行</strong>；行大小 1KB 时每页 16 行，三层约 <strong>2000 万行</strong>。所以「三层 2000 万」只在宽行场景成立，背结论不如记公式。</p>
+</blockquote>
+<h3 id="1-3-物理读：Buffer-Pool-决定的那部分"><a href="#1-3-物理读：Buffer-Pool-决定的那部分" class="headerlink" title="1.3 物理读：Buffer Pool 决定的那部分"></a>1.3 物理读：Buffer Pool 决定的那部分</h3><p>同一张 100 万行的表（3430 页 ≈ 54MB），在默认 128MB 的 Buffer Pool（8192 页）里<strong>能整表装下</strong>。这就是为什么本地测试经常出现下面这种「完美」结果：</p>
 <table>
 <thead>
 <tr>
 <th>场景</th>
-<th>拐点信号</th>
-<th>该做什么</th>
+<th>逻辑读</th>
+<th>物理读</th>
+<th>说明</th>
 </tr>
 </thead>
 <tbody><tr>
-<td>点查型</td>
-<td>QPS 平台化、CPU 到 80%</td>
-<td>加只读副本（读扩展）</td>
+<td>重启后第一次全表扫描</td>
+<td>数千</td>
+<td>1046</td>
+<td>冷启动，含 InnoDB 的预读</td>
 </tr>
 <tr>
-<td>写入型</td>
-<td>TPS 平台化、<code>innodb_buffer_pool_wait_free &gt; 0</code></td>
-<td>分库（写扩展）</td>
+<td>紧接着再扫一次</td>
+<td>数千</td>
+<td>0</td>
+<td>全命中，物理读归零</td>
 </tr>
 <tr>
-<td>混合型</td>
-<td>读写互相拖累</td>
-<td>先读写分离，再评估分片</td>
+<td>主键等值查询</td>
+<td>4</td>
+<td>0</td>
+<td>页常驻内存</td>
 </tr>
 </tbody></table>
-<h3 id="1-4-动手验证：算出你自己的天花板"><a href="#1-4-动手验证：算出你自己的天花板" class="headerlink" title="1.4 动手验证：算出你自己的天花板"></a>1.4 动手验证：算出你自己的天花板</h3><figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 1) 连接维度</span></span><br><span class="line"><span class="keyword">SELECT</span> @<span class="variable">@max_connections</span>, (<span class="keyword">SELECT</span> <span class="built_in">COUNT</span>(<span class="operator">*</span>) <span class="keyword">FROM</span> information_schema.processlist) <span class="keyword">AS</span> current_conns;</span><br><span class="line"></span><br><span class="line"><span class="comment">-- 2) 数据维度：点查页请求 vs 全表扫页请求</span></span><br><span class="line"><span class="keyword">SET</span> <span class="variable">@r0</span> :<span class="operator">=</span> (<span class="keyword">SELECT</span> VARIABLE_VALUE <span class="keyword">FROM</span> performance_schema.global_status</span><br><span class="line">            <span class="keyword">WHERE</span> VARIABLE_NAME<span class="operator">=</span><span class="string">&#x27;Innodb_buffer_pool_read_requests&#x27;</span>);</span><br><span class="line"><span class="keyword">SELECT</span> amount <span class="keyword">FROM</span> big10m <span class="keyword">WHERE</span> id <span class="operator">=</span> <span class="number">5000000</span>;</span><br><span class="line"><span class="keyword">SET</span> <span class="variable">@r1</span> :<span class="operator">=</span> (<span class="keyword">SELECT</span> VARIABLE_VALUE <span class="keyword">FROM</span> performance_schema.global_status</span><br><span class="line">            <span class="keyword">WHERE</span> VARIABLE_NAME<span class="operator">=</span><span class="string">&#x27;Innodb_buffer_pool_read_requests&#x27;</span>);</span><br><span class="line"><span class="keyword">SELECT</span> <span class="variable">@r1</span><span class="operator">-</span><span class="variable">@r0</span> <span class="keyword">AS</span> point_lookup_pages;</span><br><span class="line"></span><br><span class="line"><span class="keyword">SET</span> <span class="variable">@r0</span> :<span class="operator">=</span> <span class="variable">@r1</span>;</span><br><span class="line"><span class="keyword">SELECT</span> <span class="built_in">COUNT</span>(<span class="operator">*</span>) <span class="keyword">FROM</span> big10m <span class="keyword">WHERE</span> status <span class="operator">=</span> <span class="number">3</span>;</span><br><span class="line"><span class="keyword">SET</span> <span class="variable">@r1</span> :<span class="operator">=</span> (<span class="keyword">SELECT</span> VARIABLE_VALUE <span class="keyword">FROM</span> performance_schema.global_status</span><br><span class="line">            <span class="keyword">WHERE</span> VARIABLE_NAME<span class="operator">=</span><span class="string">&#x27;Innodb_buffer_pool_read_requests&#x27;</span>);</span><br><span class="line"><span class="keyword">SELECT</span> <span class="variable">@r1</span><span class="operator">-</span><span class="variable">@r0</span> <span class="keyword">AS</span> full_scan_pages;</span><br><span class="line"></span><br><span class="line"><span class="comment">-- 3) 吞吐维度：`SHOW GLOBAL STATUS LIKE &#x27;Threads_running&#x27;` 在压测中采样</span></span><br></pre></td></tr></table></figure>
+<p><strong>注意这里的关键事实：命中之后物理读变成 0，但逻辑读一次都没少。</strong> 所以「Buffer Pool 命中率 99.9%」从来不等于「查询很快」——它只说明你不用去磁盘，不说明你没读多余的数据。这两件事在监控面板上是两个指标，在优化时是两条完全不同的路。</p>
+<h3 id="1-4-深挖：为什么你在本地永远测不出-IO-瓶颈"><a href="#1-4-深挖：为什么你在本地永远测不出-IO-瓶颈" class="headerlink" title="1.4 深挖：为什么你在本地永远测不出 IO 瓶颈"></a>1.4 深挖：为什么你在本地永远测不出 IO 瓶颈</h3><p>MySQL 8.0 的 <code>innodb_buffer_pool_size</code> 默认是 <strong>128MB</strong>（本篇实测 134217728 字节），而且它<strong>不感知容器的 cgroup 内存限制</strong>——你给容器 8G 内存，它也只肯用 128MB 做缓冲池，除非你显式设。</p>
+<p>把这件事换算成数据量：</p>
+<table>
+<thead>
+<tr>
+<th>表行数</th>
+<th>页数（估算）</th>
+<th>数据量</th>
+<th>与 128MB 池的关系</th>
+<th>你会看到的现象</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>10 万</td>
+<td>~340</td>
+<td>~5MB</td>
+<td>池的 4%</td>
+<td>全是逻辑读，物理读恒为 0</td>
+</tr>
+<tr>
+<td>100 万</td>
+<td>3430（实测）</td>
+<td>54MB</td>
+<td>池的 42%</td>
+<td>依然全内存，<strong>本地「测不出 IO 问题」</strong></td>
+</tr>
+<tr>
+<td>1000 万</td>
+<td>~3.4 万</td>
+<td>~540MB</td>
+<td>池的 4 倍</td>
+<td>物理读出现，命中率明显下降</td>
+</tr>
+<tr>
+<td>5000 万</td>
+<td>~17 万</td>
+<td>~2.7GB</td>
+<td>池的 21 倍</td>
+<td>IO 主导，P99 开始抖</td>
+</tr>
+</tbody></table>
+<p>这就是「本地跑得好好的，上线就慢」的技术原因之一。生产库动辄几百 GB，Buffer Pool 再大也只能装下一部分，冷数据必然走磁盘；而你在本地用 100 万行测出来的 43ms，测的是内存速度。</p>
+<p><strong>这背后的机制值得多说一句</strong>：InnoDB 的 Buffer Pool 和操作系统的 page cache 是<strong>两层独立缓存</strong>。一次物理读的路径是「磁盘 → page cache → Buffer Pool」，读进来的页在两边各存一份，内存被用了两次。</p>
+<pre class="mermaid">flowchart LR
+    Q["Query needs page #42"] --> BP{"Buffer Pool&lt;br/>128MB default"}
+    BP -- hit --> R1["Return row&lt;br/>no disk IO"]
+    BP -- miss --> PC{"OS page cache"}
+    PC -- hit --> R2["Copy into Buffer Pool&lt;br/>memory-to-memory"]
+    PC -- miss --> D["Disk read&lt;br/>real physical IO"]
+    D --> PC
+    R2 --> R1</pre>
 
-<p><strong>预期观察点</strong>：<code>point_lookup_pages</code> 是 3~4（与表多大无关）；<code>full_scan_pages</code> 约等于表的总页数。</p>
+<p>一个页在两级缓存里各占一份，等于同一条数据买了两次内存。命中路径上的三种情况（Buffer Pool 命中、page cache 命中、真落盘）在你的监控里都只表现为「一次逻辑读」——这也是为什么只看命中率会误判。所以生产环境常见的取舍是 <code>innodb_flush_method=O_DIRECT</code>（绕开 page cache），代价是失去预读增益——这条取舍线在 ⑦ 讲刷盘时会展开，这里先记住「两层缓存，一份数据」。</p>
+<p>站内《文件系统与磁盘 IO》里算过 page cache 与 <code>fsync</code> 的成本，同一个物理事实在数据库层的表现就是：<strong>每次 <code>fsync</code> 都是一次真实的等待</strong>，而 MySQL 一秒钟可能要做几千次。</p>
+<h3 id="1-5-动手验证：把三种成本分别量出来"><a href="#1-5-动手验证：把三种成本分别量出来" class="headerlink" title="1.5 动手验证：把三种成本分别量出来"></a>1.5 动手验证：把三种成本分别量出来</h3><p>造一张 100 万行的表（脚本见 2.3），然后按下面的顺序跑。<strong>不要一次跑完，一次只改一个变量。</strong></p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 1) 主键等值：看页请求次数，验证树高</span></span><br><span class="line"><span class="keyword">SELECT</span> <span class="operator">*</span> <span class="keyword">FROM</span> t1 <span class="keyword">WHERE</span> id <span class="operator">=</span> <span class="number">500000</span>;</span><br><span class="line"></span><br><span class="line"><span class="comment">-- 2) 全表扫描：拦住一个不存在但有索引的列</span></span><br><span class="line"><span class="keyword">SELECT</span> <span class="built_in">COUNT</span>(<span class="operator">*</span>) <span class="keyword">FROM</span> t1 <span class="keyword">WHERE</span> user_id <span class="operator">=</span> <span class="number">12345</span>;</span><br><span class="line"></span><br><span class="line"><span class="comment">-- 3) 加索引后再跑同一条</span></span><br><span class="line"><span class="keyword">CREATE</span> INDEX idx_user_id <span class="keyword">ON</span> t1 (user_id);</span><br><span class="line"><span class="keyword">SELECT</span> <span class="built_in">COUNT</span>(<span class="operator">*</span>) <span class="keyword">FROM</span> t1 <span class="keyword">WHERE</span> user_id <span class="operator">=</span> <span class="number">12345</span>;</span><br></pre></td></tr></table></figure>
+
+<p>每次执行前后各取一次计数，做差：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">SET</span> <span class="variable">@rr0</span> :<span class="operator">=</span> (<span class="keyword">SELECT</span> VARIABLE_VALUE <span class="keyword">FROM</span> performance_schema.global_status</span><br><span class="line">             <span class="keyword">WHERE</span> VARIABLE_NAME <span class="operator">=</span> <span class="string">&#x27;Innodb_buffer_pool_read_requests&#x27;</span>);</span><br><span class="line"><span class="keyword">SET</span> <span class="variable">@pr0</span> :<span class="operator">=</span> (<span class="keyword">SELECT</span> VARIABLE_VALUE <span class="keyword">FROM</span> performance_schema.global_status</span><br><span class="line">             <span class="keyword">WHERE</span> VARIABLE_NAME <span class="operator">=</span> <span class="string">&#x27;Innodb_buffer_pool_reads&#x27;</span>);</span><br><span class="line"><span class="comment">-- 在这里执行你要测的那条 SQL</span></span><br><span class="line"><span class="keyword">SET</span> <span class="variable">@rr1</span> :<span class="operator">=</span> (<span class="keyword">SELECT</span> VARIABLE_VALUE <span class="keyword">FROM</span> performance_schema.global_status</span><br><span class="line">             <span class="keyword">WHERE</span> VARIABLE_NAME <span class="operator">=</span> <span class="string">&#x27;Innodb_buffer_pool_read_requests&#x27;</span>);</span><br><span class="line"><span class="keyword">SET</span> <span class="variable">@pr1</span> :<span class="operator">=</span> (<span class="keyword">SELECT</span> VARIABLE_VALUE <span class="keyword">FROM</span> performance_schema.global_status</span><br><span class="line">             <span class="keyword">WHERE</span> VARIABLE_NAME <span class="operator">=</span> <span class="string">&#x27;Innodb_buffer_pool_reads&#x27;</span>);</span><br><span class="line"><span class="keyword">SELECT</span> <span class="variable">@rr1</span> <span class="operator">-</span> <span class="variable">@rr0</span> <span class="keyword">AS</span> logical_reads, <span class="variable">@pr1</span> <span class="operator">-</span> <span class="variable">@pr0</span> <span class="keyword">AS</span> physical_reads;</span><br></pre></td></tr></table></figure>
+
+<p><strong>预期观察点</strong>：第 2 步的 <code>logical_reads</code> 接近表的总页数（本篇 3430 页），第 3 步掉到个位数；<code>physical_reads</code> 在两三步里都接近 0（因为表装得下）。</p>
 <p><strong>判定标准</strong>：</p>
 <ul>
-<li>点查页数随数据量增长 → 你的主键设计有问题（比如用了 UUID 或字符主键）；</li>
-<li>全表扫页数 ≈ 表页数，且这类查询占慢日志的大头 → 先加索引（③），别急着分表。</li>
+<li><code>logical_reads</code> 与表页数同量级 → 全表扫描，加索引或改 SQL；</li>
+<li><code>logical_reads</code> 是个位数但耗时仍高 → 成本不在读，去查锁和 CPU（⑤⑥）；</li>
+<li><code>physical_reads &gt; 0</code> 且占逻辑读 5% 以上 → 缓存不够，问题在 ⑦。</li>
 </ul>
-<h2 id="2-扩展路径：先加什么，后加什么"><a href="#2-扩展路径：先加什么，后加什么" class="headerlink" title="2. 扩展路径：先加什么，后加什么"></a>2. 扩展路径：先加什么，后加什么</h2><h3 id="2-1-四条路，代价递增"><a href="#2-1-四条路，代价递增" class="headerlink" title="2.1 四条路，代价递增"></a>2.1 四条路，代价递增</h3><pre class="mermaid">flowchart TD
-    A["Single node hits the limit"] --> B{"Read-bound&lt;br/>or write-bound?"}
-    B -- "read-bound" --> C["1. Index &amp; query fix"]
-    C --> D["2. Cache"]
-    D --> E["3. Read replicas"]
-    B -- "write-bound" --> F["4. Vertical scaling&lt;br/>(bigger box)"]
-    F --> G["5. Sharding&lt;br/>(split by key)"]
-    E --> H{"Still not enough?"}
-    H -- yes --> F
-    H -- no --> Z["Stop, you are done"]
-    G --> I["Rebalance &amp; migrate&lt;br/>with dual write"]</pre>
+<p><strong>一个实测踩过的坑</strong>：<code>FLUSH STATUS</code> 在 8.0 里<strong>不会</strong>把 <code>Innodb_buffer_pool_read_requests</code>、<code>Handler_read_rnd_next</code> 归零（本篇实测前后数值完全一致）。想量单条语句，只有两条路：前后取差，或者用 <code>performance_schema</code> 的语句级事件（3.2 节的 digest 表）。指望 <code>FLUSH STATUS</code> 复位再读绝对值，会得到完全错误的结论。</p>
+<h2 id="2-MySQL-架构总览"><a href="#2-MySQL-架构总览" class="headerlink" title="2. MySQL 架构总览"></a>2. MySQL 架构总览</h2><h3 id="2-1-两层架构：Server-层与存储引擎层"><a href="#2-1-两层架构：Server-层与存储引擎层" class="headerlink" title="2.1 两层架构：Server 层与存储引擎层"></a>2.1 两层架构：Server 层与存储引擎层</h3><p>MySQL 从整体架构上分为两层：</p>
+<ul>
+<li><strong>Server 层</strong>：连接管理、SQL 解析、优化、执行，以及所有跨引擎的通用功能（内置函数、存储过程、触发器、视图）。所有存储引擎共用这一层。</li>
+<li><strong>存储引擎层</strong>：负责数据的实际存储与提取。<strong>插件式架构</strong>是 MySQL 最核心的设计——同样的 SQL，底层可以换成 InnoDB、MyISAM、Memory 等不同引擎。</li>
+</ul>
+<pre class="mermaid">flowchart TB
+    subgraph Client[客户端]
+        App[应用]
+        CLI[mysql 命令行]
+        Driver[JDBC/ODBC]
+    end
 
+    subgraph Server[Server 层 通用功能]
+        Conn[连接器&lt;br/>认证/权限/连接管理]
+        Parser[解析器&lt;br/>词法/语法分析]
+        Preproc[预处理器&lt;br/>表列检查/权限]
+        Opt[优化器&lt;br/>执行计划选择]
+        Exec[执行器&lt;br/>调用存储引擎]
+    end
+
+    subgraph Engine[存储引擎层]
+        InnoDB[InnoDB&lt;br/>事务/行锁/崩溃恢复]
+        MyISAM[MyISAM&lt;br/>表锁/无事务]
+        Memory[Memory&lt;br/>内存表]
+    end
+
+    subgraph Storage[磁盘]
+        IBD[.ibd 文件]
+        FRM[.frm 表结构]
+        Log[redo/binlog]
+    end
+
+    App --> Conn
+    CLI --> Conn
+    Driver --> Conn
+    Conn --> Parser --> Preproc --> Opt --> Exec
+    Exec --> InnoDB
+    Exec --> MyISAM
+    Exec --> Memory
+    InnoDB --> IBD
+    InnoDB --> Log</pre>
+
+<p><strong>Server 层与引擎层的职责边界</strong>：</p>
 <table>
 <thead>
 <tr>
 <th>层级</th>
-<th>手段</th>
-<th>收益</th>
-<th>代价</th>
-<th>触发信号</th>
+<th>职责</th>
+<th>关键组件</th>
 </tr>
 </thead>
 <tbody><tr>
-<td>1</td>
-<td>索引&#x2F;查询优化</td>
-<td>10~1000×</td>
-<td>几乎为零</td>
-<td>慢日志里有全表扫</td>
+<td>Server 层</td>
+<td>SQL 解析、优化、执行调度、内置函数</td>
+<td>连接器、解析器、优化器、执行器</td>
 </tr>
 <tr>
-<td>2</td>
-<td>缓存（Redis）</td>
-<td>10× 读</td>
-<td>一致性变复杂</td>
-<td>热点读占 80%</td>
-</tr>
-<tr>
-<td>3</td>
-<td>读写分离</td>
-<td>读线性扩展</td>
-<td>延迟与一致性（⑧）</td>
-<td>读 QPS 到拐点</td>
-</tr>
-<tr>
-<td>4</td>
-<td>垂直扩容</td>
-<td>2~4×</td>
-<td>花钱、有上限</td>
-<td>CPU&#x2F;内存打满</td>
-</tr>
-<tr>
-<td>5</td>
-<td>分库分表</td>
-<td>近似线性</td>
-<td>跨片查询、分布式事务、运维复杂</td>
-<td>写入到拐点</td>
+<td>引擎层</td>
+<td>数据读写、事务、锁、索引、崩溃恢复</td>
+<td>InnoDB、MyISAM、Memory</td>
 </tr>
 </tbody></table>
-<p><strong>顺序铁律</strong>：1 → 2 → 3 → 4 → 5。跳过任何一步，都会在分片后重新遇到同一个问题。</p>
-<h3 id="2-2-什么时候真的该分片"><a href="#2-2-什么时候真的该分片" class="headerlink" title="2.2 什么时候真的该分片"></a>2.2 什么时候真的该分片</h3><table>
-<thead>
-<tr>
-<th>信号</th>
-<th>阈值（经验）</th>
-<th>说明</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>单表数据量</td>
-<td>&gt; 5000 万行且无法归档</td>
-<td>备份、DDL 窗口不可接受</td>
-</tr>
-<tr>
-<td>写入 TPS</td>
-<td>超过单机拐点</td>
-<td>加从库没用，写只有主库扛</td>
-</tr>
-<tr>
-<td>单库磁盘</td>
-<td>&gt; 2 TB</td>
-<td>备份&#x2F;恢复时间不可控</td>
-</tr>
-<tr>
-<td>业务隔离需求</td>
-<td>多租户、跨地域</td>
-<td>分片是顺带的</td>
-</tr>
-</tbody></table>
-<p><strong>注意「且」</strong>：单表 5000 万行但查询全走索引、备份窗口 10 分钟、DDL 用 gh-ost——这种情况完全可以不分。分片是「运维成本」与「业务增长」的交易，不是技术炫耀。</p>
-<h2 id="3-分片实操：选键、迁移、校验"><a href="#3-分片实操：选键、迁移、校验" class="headerlink" title="3. 分片实操：选键、迁移、校验"></a>3. 分片实操：选键、迁移、校验</h2><h3 id="3-1-分片键的三个判据"><a href="#3-1-分片键的三个判据" class="headerlink" title="3.1 分片键的三个判据"></a>3.1 分片键的三个判据</h3><table>
-<thead>
-<tr>
-<th>判据</th>
-<th>好的分片键</th>
-<th>坏的分片键</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>均匀</td>
-<td>用户 ID、订单 ID 的哈希</td>
-<td>状态、地区（倾斜严重）</td>
-</tr>
-<tr>
-<td>高频查询能定位到单片</td>
-<td><code>WHERE user_id = ?</code></td>
-<td>只有 <code>WHERE create_time &gt; ?</code></td>
-</tr>
-<tr>
-<td>不跨片</td>
-<td>订单按 <code>user_id</code> 分，查订单带 <code>user_id</code></td>
-<td>按 <code>order_id</code> 分，却常按 <code>user_id</code> 查</td>
-</tr>
-</tbody></table>
-<p><strong>口诀</strong>：分片键要选「查询里必带、且分布均匀」的那一列。</p>
-<h3 id="3-2-取模-vs-一致性哈希"><a href="#3-2-取模-vs-一致性哈希" class="headerlink" title="3.2 取模 vs 一致性哈希"></a>3.2 取模 vs 一致性哈希</h3><pre class="mermaid">flowchart LR
-    subgraph Mod["mod 4 -> mod 8"]
-        M1["key 7: 7%4=3 -> shard3"] --> M2["扩容后 7%8=7 -> shard7&lt;br/>几乎全量搬迁"]
-    end
-    subgraph Ring["consistent hashing"]
-        R1["key 7 -> hash 落在 node C"] --> R2["加节点 D 只迁移&lt;br/>相邻一段"]
-    end</pre>
+<h3 id="2-2-一条-SELECT-语句的执行流程"><a href="#2-2-一条-SELECT-语句的执行流程" class="headerlink" title="2.2 一条 SELECT 语句的执行流程"></a>2.2 一条 SELECT 语句的执行流程</h3><pre class="mermaid">sequenceDiagram
+    participant C as 客户端
+    participant Conn as 连接器
+    participant P as 解析器
+    participant PP as 预处理器
+    participant Opt as 优化器
+    participant E as 执行器
+    participant I as InnoDB
 
-<table>
-<thead>
-<tr>
-<th>方案</th>
-<th>扩容影响</th>
-<th>实现复杂度</th>
-<th>适用</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>取模（mod N）</td>
-<td>换 N 就全量迁移</td>
-<td>低</td>
-<td>分片数确定不变</td>
-</tr>
-<tr>
-<td>取模 + 成倍扩容（4→8）</td>
-<td>一半数据迁移</td>
-<td>低</td>
-<td>早期扩展</td>
-</tr>
-<tr>
-<td>一致性哈希 + 虚拟节点</td>
-<td>只迁 1&#x2F;N</td>
-<td>中</td>
-<td>频繁扩容</td>
-</tr>
-<tr>
-<td>预分片（一开始就 1024 片，映射到少量实例）</td>
-<td>迁移时只改映射</td>
-<td>中</td>
-<td><strong>推荐</strong>：未来扩容不动数据</td>
-</tr>
-</tbody></table>
-<p><strong>推荐做法</strong>：逻辑分片数一次给够（如 1024），物理库先少（如 4 个），扩容只是把逻辑分片搬到新库——不需要重算路由，这是大型系统最常见的折中。</p>
-<h3 id="3-3-双写迁移流程"><a href="#3-3-双写迁移流程" class="headerlink" title="3.3 双写迁移流程"></a>3.3 双写迁移流程</h3><pre class="mermaid">sequenceDiagram
-    participant App
-    participant Old as old table
-    participant New as 16 shards
-    Note over Old,New: phase 1: full copy (chunked)
-    App->>Old: normal read/write
-    Old->>New: copy where id &lt;= cutoff
-    Note over Old,New: phase 2: dual write
-    App->>Old: write
-    App->>New: write (same tx or async)
-    Old->>New: sync delta by id > cutoff
-    Note over Old,New: phase 3: verify + switch reads
-    Note over Old,New: phase 4: stop dual write, keep old as backup</pre>
+    C->>Conn: 建立连接 / 认证
+    Conn->>Conn: 校验用户名密码 + 权限
+    Conn->>P: 转交 SQL
+    P->>P: 词法分析 + 语法分析 → 语法树
+    P->>PP: 交给预处理器
+    PP->>PP: 检查表/列存在性、解析别名、校验权限
+    PP->>Opt: 交给优化器
+    Opt->>Opt: 基于统计信息选择索引 / 连接顺序
+    Opt->>E: 交给执行器
+    E->>I: 按执行计划调用存储引擎接口
+    I-->>E: 逐行返回数据
+    E-->>C: 返回结果集</pre>
+
+<p><strong>五个组件的关键细节</strong>：</p>
+<ol>
+<li><strong>连接器</strong>：建立连接、校验用户名密码、加载权限。连接建立后即使管理员改了权限，也要<strong>重连才生效</strong>。<code>SHOW PROCESSLIST</code> 可查看连接状态，空闲连接受 <code>wait_timeout</code>（默认 8 小时）控制。</li>
+<li><strong>解析器</strong>：词法分析 + 语法分析，把 SQL 拆成语法树。语法错误在这一步报出。</li>
+<li><strong>预处理器</strong>：检查表和列是否存在、解析别名、校验执行权限。</li>
+<li><strong>优化器</strong>：基于<strong>统计信息</strong>选择执行计划——决定用哪个索引、表的连接顺序、是否走索引下推等。这也是”为什么同样的 SQL 有时快有时慢”的根源。</li>
+<li><strong>执行器</strong>：按执行计划调用存储引擎接口，逐行判断条件并返回结果。</li>
+</ol>
+<blockquote>
+<p><strong>注</strong>：MySQL 8.0 已完全移除查询缓存；8.0 之前会先查查询缓存，命中则直接返回结果。</p>
+</blockquote>
+<h3 id="2-3-SQL-语句的真实执行顺序"><a href="#2-3-SQL-语句的真实执行顺序" class="headerlink" title="2.3 SQL 语句的真实执行顺序"></a>2.3 SQL 语句的真实执行顺序</h3><pre class="mermaid">flowchart LR
+    F[FROM] --> W[WHERE]
+    W --> G[GROUP BY]
+    G --> H[HAVING]
+    H --> S[SELECT]
+    S --> D[DISTINCT]
+    D --> O[ORDER BY]
+    O --> L[LIMIT]</pre>
 
 <table>
 <thead>
 <tr>
 <th>阶段</th>
-<th>动作</th>
-<th>风险控制</th>
+<th>执行内容</th>
 </tr>
 </thead>
 <tbody><tr>
-<td>全量拷贝</td>
-<td>按主键区间分批（每批 1000~5000 行）</td>
-<td>不锁表，可暂停</td>
+<td>FROM</td>
+<td>确定数据来源表，加载到内存</td>
 </tr>
 <tr>
-<td>双写</td>
-<td>新老同时写</td>
-<td>新写失败要回滚老写，或落补偿队列</td>
+<td>WHERE</td>
+<td>逐行过滤，不满足条件的行直接丢弃</td>
 </tr>
 <tr>
-<td>增量追平</td>
-<td>按 id 水位同步 delta</td>
-<td>记录 cutoff，避免漏行</td>
+<td>GROUP BY</td>
+<td>按指定列分组</td>
 </tr>
 <tr>
-<td>校验</td>
-<td>行数 + 金额&#x2F;数量聚合 + 抽样</td>
-<td><strong>必须能发现 1 行的差异</strong></td>
+<td>HAVING</td>
+<td>对分组结果过滤（可以使用聚合函数）</td>
 </tr>
 <tr>
-<td>切换</td>
-<td>读切新表，观察 N 天</td>
-<td>老表保留可回滚</td>
+<td>SELECT</td>
+<td>投影出需要的列（此时才开始计算字段和别名）</td>
 </tr>
 <tr>
-<td>清理</td>
-<td>停双写、归档老表</td>
-<td>至少保留一个备份周期</td>
+<td>DISTINCT</td>
+<td>去重</td>
+</tr>
+<tr>
+<td>ORDER BY</td>
+<td>排序（可能触发 filesort）</td>
+</tr>
+<tr>
+<td>LIMIT</td>
+<td>截取最终返回行数</td>
 </tr>
 </tbody></table>
-<h3 id="3-4-实测：50-万行迁-16-片-校验-故障注入"><a href="#3-4-实测：50-万行迁-16-片-校验-故障注入" class="headerlink" title="3.4 实测：50 万行迁 16 片 + 校验 + 故障注入"></a>3.4 实测：50 万行迁 16 片 + 校验 + 故障注入</h3><p>本文用 1000 万行的源表做了一次真实迁移（只迁前 50 万行以控制时间）：</p>
-<table>
-<thead>
-<tr>
-<th>阶段</th>
-<th>实测</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>建 16 个分片表</td>
-<td>即时</td>
-</tr>
-<tr>
-<td>全量拷贝 50 万行（16 条 <code>INSERT ... SELECT</code>，按 <code>user_id % 16</code> 路由）</td>
-<td><strong>2.88 s</strong></td>
-</tr>
-<tr>
-<td>迁移期间新增 1001 行</td>
-<td>—</td>
-</tr>
-<tr>
-<td>增量同步（<code>id &gt; 10000000</code>）</td>
-<td><strong>0.54 s</strong></td>
-</tr>
-<tr>
-<td><strong>校验：源 501,001 行 &#x2F; 88,130,684.99</strong></td>
-<td>—</td>
-</tr>
-<tr>
-<td><strong>校验：16 片合计 501,001 行 &#x2F; 88,130,684.99</strong></td>
-<td>✅ 完全一致</td>
-</tr>
-<tr>
-<td>故障注入：删掉分片里 1 行再校验</td>
-<td>501,000 行 &#x2F; <strong>88,130,673.88</strong> → 差 1 行 &#x2F; 11.11 ✅ 能抓到</td>
-</tr>
-</tbody></table>
-<p><strong>这一组数据最有价值的地方不是速度，而是最后一行的「校验能发现 1 行差异」</strong>。迁移事故的典型形态不是慢，是「看起来迁完了，其实少了 37 行」——没有校验就没有迁移。</p>
-<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 校验模板：行数 + 聚合值，两边分别算</span></span><br><span class="line"><span class="keyword">SELECT</span> <span class="string">&#x27;source&#x27;</span> <span class="keyword">AS</span> side, <span class="built_in">COUNT</span>(<span class="operator">*</span>) cnt, ROUND(<span class="built_in">SUM</span>(amount), <span class="number">2</span>) amt</span><br><span class="line"><span class="keyword">FROM</span> big10m <span class="keyword">WHERE</span> id <span class="operator">&lt;=</span> <span class="number">500000</span> <span class="keyword">OR</span> id <span class="operator">&gt;</span> <span class="number">10000000</span></span><br><span class="line"><span class="keyword">UNION</span> <span class="keyword">ALL</span></span><br><span class="line"><span class="keyword">SELECT</span> <span class="string">&#x27;shards&#x27;</span>, <span class="built_in">SUM</span>(c), ROUND(<span class="built_in">SUM</span>(a), <span class="number">2</span>) <span class="keyword">FROM</span> (</span><br><span class="line">  <span class="keyword">SELECT</span> <span class="built_in">COUNT</span>(<span class="operator">*</span>) c, <span class="built_in">SUM</span>(amount) a <span class="keyword">FROM</span> s0</span><br><span class="line">  <span class="keyword">UNION</span> <span class="keyword">ALL</span> <span class="keyword">SELECT</span> <span class="built_in">COUNT</span>(<span class="operator">*</span>), <span class="built_in">SUM</span>(amount) <span class="keyword">FROM</span> s1</span><br><span class="line">  <span class="comment">-- ... 省略 s2~s15</span></span><br><span class="line">) x;</span><br></pre></td></tr></table></figure>
+<p><strong>理解这个顺序的意义</strong>：<code>WHERE</code> 中<strong>不能使用 <code>SELECT</code> 中定义的别名</strong>（因为 SELECT 还没执行），而 <code>ORDER BY</code>、<code>HAVING</code> 中<strong>可以</strong>使用——因为它们执行得更晚。</p>
+<h3 id="2-4-一条-UPDATE-语句的执行流程"><a href="#2-4-一条-UPDATE-语句的执行流程" class="headerlink" title="2.4 一条 UPDATE 语句的执行流程"></a>2.4 一条 UPDATE 语句的执行流程</h3><pre class="mermaid">sequenceDiagram
+    participant C as 客户端
+    participant Conn as 连接器
+    participant Opt as 优化器
+    participant Exec as 执行器
+    participant BP as Buffer Pool
+    participant UL as undo log
+    participant RLC as redo log buffer
+    participant BL as binlog
+    participant RL as redo log
 
-<h3 id="3-5-动手验证：在你自己的表上做一次「小规模迁移」"><a href="#3-5-动手验证：在你自己的表上做一次「小规模迁移」" class="headerlink" title="3.5 动手验证：在你自己的表上做一次「小规模迁移」"></a>3.5 动手验证：在你自己的表上做一次「小规模迁移」</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 1) 建 4 个分片表（够验证流程即可）</span></span><br><span class="line"><span class="keyword">for</span> k <span class="keyword">in</span> 0 1 2 3; <span class="keyword">do</span></span><br><span class="line">  docker <span class="built_in">exec</span> -i mysql-lab mysql -uroot -plab123 shop -e <span class="string">&quot;</span></span><br><span class="line"><span class="string">    CREATE TABLE IF NOT EXISTS s<span class="variable">$k</span> (id BIGINT PRIMARY KEY, user_id INT, amount DECIMAL(10,2));&quot;</span></span><br><span class="line"><span class="keyword">done</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 2) 全量拷贝一片数据（截取 10 万行）</span></span><br><span class="line"><span class="keyword">for</span> k <span class="keyword">in</span> 0 1 2 3; <span class="keyword">do</span></span><br><span class="line">  docker <span class="built_in">exec</span> -i mysql-lab mysql -uroot -plab123 shop -e <span class="string">&quot;</span></span><br><span class="line"><span class="string">    INSERT INTO s<span class="variable">$k</span> SELECT id, user_id, amount FROM big WHERE id &lt;= 100000 AND user_id % 4 = <span class="variable">$k</span>;&quot;</span></span><br><span class="line"><span class="keyword">done</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 3) 校验：行数与金额必须一致</span></span><br><span class="line">docker <span class="built_in">exec</span> -i mysql-lab mysql -uroot -plab123 shop -e <span class="string">&quot;</span></span><br><span class="line"><span class="string">SELECT COUNT(*), SUM(amount) FROM big WHERE id &lt;= 100000;</span></span><br><span class="line"><span class="string">SELECT SUM(c), SUM(a) FROM (</span></span><br><span class="line"><span class="string">  SELECT COUNT(*) c, SUM(amount) a FROM s0 UNION ALL</span></span><br><span class="line"><span class="string">  SELECT COUNT(*), SUM(amount) FROM s1 UNION ALL</span></span><br><span class="line"><span class="string">  SELECT COUNT(*), SUM(amount) FROM s2 UNION ALL</span></span><br><span class="line"><span class="string">  SELECT COUNT(*), SUM(amount) FROM s3) x;&quot;</span></span><br></pre></td></tr></table></figure>
+    C->>Conn: UPDATE 语句
+    Conn->>Opt: 解析 + 优化
+    Opt->>Exec: 执行计划
+    Exec->>BP: 定位目标行（Buffer Pool）
+    Note over BP: 命中则直接用；未命中从 .ibd 加载
+    BP->>UL: 写入 undo log（旧值）
+    BP->>BP: 修改数据页为新值（脏页）
+    BP->>RLC: 写入 redo log buffer
+    Note over RLC: 两阶段提交
+    RLC->>RL: Prepare: 刷 redo log 到磁盘, 标记 PREPARE
+    Exec->>BL: 写入 binlog
+    RL->>RL: Commit: redo log 写入 COMMIT 标记
+    Exec-->>C: 返回成功
+    Note over BP: 脏页由后台异步刷盘</pre>
 
-<p><strong>预期观察点</strong>：两条查询的行数与金额完全相同。</p>
-<p><strong>判定标准</strong>：</p>
-<ul>
-<li>行数一致但金额不一致 → 有行被改了没同步（检查双写逻辑）；</li>
-<li>差值是整数倍的单行金额 → 漏了某个批次；</li>
-<li>校验耗时远大于拷数据 → 校验本身要优化（先按主键区间分片算）。</li>
-</ul>
-<h2 id="4-分片后的一致性代价"><a href="#4-分片后的一致性代价" class="headerlink" title="4. 分片后的一致性代价"></a>4. 分片后的一致性代价</h2><table>
-<thead>
-<tr>
-<th>能力</th>
-<th>单库</th>
-<th>分片后</th>
-<th>代价</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>跨片 JOIN</td>
-<td>直接写</td>
-<td>几乎不可用</td>
-<td>冗余字段或内存拼装</td>
-</tr>
-<tr>
-<td>全局排序 + 分页</td>
-<td><code>ORDER BY ... LIMIT</code></td>
-<td>各片取 N 条再归并</td>
-<td>深分页更难</td>
-</tr>
-<tr>
-<td>全局唯一 ID</td>
-<td>自增</td>
-<td>雪花&#x2F;号段&#x2F;UUID</td>
-<td>⑫ 的分布式 ID 问题</td>
-</tr>
-<tr>
-<td>跨片事务</td>
-<td>单机事务</td>
-<td>2PC&#x2F;TCC&#x2F;Saga</td>
-<td>分布式事务（站内另有一篇）</td>
-</tr>
-<tr>
-<td>聚合统计</td>
-<td><code>SUM/GROUP BY</code></td>
-<td>各片聚合再合并</td>
-<td>实时性下降，常走离线</td>
-</tr>
-</tbody></table>
-<p><strong>所以分片的顺序是</strong>：先把单库优化到极致（③④⑦），再做读写分离（⑧），最后才分片。反过来说，如果分片后你发现「跨片查询太多」，那不是分片技术不行，是<strong>分片键选错了</strong>。</p>
-<h2 id="5-分库分表理论：垂直拆分、水平拆分与分片算法"><a href="#5-分库分表理论：垂直拆分、水平拆分与分片算法" class="headerlink" title="5. 分库分表理论：垂直拆分、水平拆分与分片算法"></a>5. 分库分表理论：垂直拆分、水平拆分与分片算法</h2><h3 id="5-1-单机-MySQL-的三个瓶颈"><a href="#5-1-单机-MySQL-的三个瓶颈" class="headerlink" title="5.1 单机 MySQL 的三个瓶颈"></a>5.1 单机 MySQL 的三个瓶颈</h3><pre class="mermaid">flowchart TB
-    S[单机 MySQL] --> P1[要防单点故障]
-    P1 --> R1[主从复制]
-    S --> P2[要提升读吞吐]
-    P2 --> R2[读写分离]
-    S --> P3[要提升写吞吐/容量]
-    P3 --> R3[分库分表]</pre>
-
-<h3 id="5-2-CAP-视角下的扩展路径"><a href="#5-2-CAP-视角下的扩展路径" class="headerlink" title="5.2 CAP 视角下的扩展路径"></a>5.2 CAP 视角下的扩展路径</h3><ul>
-<li><strong>主从异步复制</strong>：追求 A，牺牲 C；</li>
-<li><strong>半同步复制&#x2F;组复制</strong>：把 C 拉回来；</li>
-<li><strong>分库分表</strong>：C 从”单实例内强一致”退化为”跨实例需要分布式事务”。</li>
-</ul>
-<h3 id="5-3-垂直拆分-vs-水平拆分"><a href="#5-3-垂直拆分-vs-水平拆分" class="headerlink" title="5.3 垂直拆分 vs 水平拆分"></a>5.3 垂直拆分 vs 水平拆分</h3><table>
-<thead>
-<tr>
-<th>维度</th>
-<th>垂直拆分</th>
-<th>水平拆分</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>拆分对象</td>
-<td>按列（字段）拆</td>
-<td>按行（数据）拆</td>
-</tr>
-<tr>
-<td>解决</td>
-<td>单表字段过多</td>
-<td>单表数据量过大</td>
-</tr>
-<tr>
-<td>副作用</td>
-<td>表要 join 回来</td>
-<td>全局查询、聚合、事务都要跨分片</td>
-</tr>
-<tr>
-<td>难度</td>
-<td>较低</td>
-<td>较高</td>
-</tr>
-</tbody></table>
-<h3 id="5-4-分片键选择"><a href="#5-4-分片键选择" class="headerlink" title="5.4 分片键选择"></a>5.4 分片键选择</h3><table>
-<thead>
-<tr>
-<th>原则</th>
-<th>说明</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>等值查询频率最高</td>
-<td>订单表按 <code>user_id</code> 分片</td>
-</tr>
-<tr>
-<td>写入均匀性</td>
-<td>用户 ID 天然均匀</td>
-</tr>
-<tr>
-<td>无法命中分片键的兜底</td>
-<td>映射表 &#x2F; 索引表 &#x2F; 数据冗余 &#x2F; 广播查询</td>
-</tr>
-</tbody></table>
-<h3 id="5-5-分片算法"><a href="#5-5-分片算法" class="headerlink" title="5.5 分片算法"></a>5.5 分片算法</h3><table>
-<thead>
-<tr>
-<th>算法</th>
-<th>原理</th>
-<th>优点</th>
-<th>缺点</th>
-<th>适用</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>取模</td>
-<td><code>key % N</code></td>
-<td>简单均匀</td>
-<td>扩容迁移大</td>
-<td>数据量稳定</td>
-</tr>
-<tr>
-<td>范围</td>
-<td><code>key / 容量</code></td>
-<td>扩容友好</td>
-<td>热点集中</td>
-<td>日志、时序</td>
-</tr>
-<tr>
-<td>哈希</td>
-<td><code>hash(key) % N</code></td>
-<td>分布均匀</td>
-<td>扩容迁移大</td>
-<td>同取模</td>
-</tr>
-<tr>
-<td>一致性哈希</td>
-<td>key 哈希到环上</td>
-<td>加节点只迁移 1&#x2F;N</td>
-<td>路由复杂</td>
-<td>频繁扩缩容</td>
-</tr>
-</tbody></table>
-<h3 id="5-6-分库分表带来的问题"><a href="#5-6-分库分表带来的问题" class="headerlink" title="5.6 分库分表带来的问题"></a>5.6 分库分表带来的问题</h3><table>
-<thead>
-<tr>
-<th>问题</th>
-<th>解法</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>跨库 JOIN</td>
-<td>绑定表 &#x2F; 应用层组装 &#x2F; 宽表冗余</td>
-</tr>
-<tr>
-<td>分布式事务</td>
-<td>事务内禁止跨库 &#x2F; Seata &#x2F; 消息最终一致</td>
-</tr>
-<tr>
-<td>分布式 ID</td>
-<td>雪花算法 &#x2F; 号段模式</td>
-</tr>
-<tr>
-<td>扩容</td>
-<td>停机迁移 &#x2F; 双写迁移 &#x2F; 一致性哈希</td>
-</tr>
-<tr>
-<td>全局查询</td>
-<td>汇总表 &#x2F; ES 预聚合</td>
-</tr>
-</tbody></table>
-<h2 id="6-扩容方案：停机、双写与一致性哈希"><a href="#6-扩容方案：停机、双写与一致性哈希" class="headerlink" title="6. 扩容方案：停机、双写与一致性哈希"></a>6. 扩容方案：停机、双写与一致性哈希</h2><h3 id="6-1-停机扩容-vs-平滑扩容"><a href="#6-1-停机扩容-vs-平滑扩容" class="headerlink" title="6.1 停机扩容 vs 平滑扩容"></a>6.1 停机扩容 vs 平滑扩容</h3><table>
-<thead>
-<tr>
-<th>方案</th>
-<th>流程</th>
-<th>停机时间</th>
-<th>数据一致性</th>
-<th>适用</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>停机扩容</td>
-<td>停服 → 备份 → 全量迁移 → 校验 → 切</td>
-<td>数小时~数天</td>
-<td>完全一致</td>
-<td>内部系统</td>
-</tr>
-<tr>
-<td>双写迁移</td>
-<td>双写 → 对账 → 灰度切读 → 停老库</td>
-<td>接近 0</td>
-<td>靠对账兜底</td>
-<td>核心在线业务</td>
-</tr>
-<tr>
-<td>一致性哈希</td>
-<td>环上扩节点，仅相邻 1&#x2F;N 数据搬家</td>
-<td>可在线迁移</td>
-<td>迁移期间新旧并存</td>
-<td>KV 场景</td>
-</tr>
-</tbody></table>
-<h3 id="6-2-双写迁移方案"><a href="#6-2-双写迁移方案" class="headerlink" title="6.2 双写迁移方案"></a>6.2 双写迁移方案</h3><pre class="mermaid">flowchart LR
-    P1[阶段1: 双写 A+B, 读取走 B] --> P2[阶段2: 存量同步 B→A]
-    P2 --> P3[阶段3: 定时对账补齐差异]
-    P3 --> P4[阶段4: 按 user_id 灰度切读]
-    P4 --> P5[阶段5: 停写切主, B 保留兜底]</pre>
-
-<p><strong>工程要点</strong>：</p>
-<ul>
-<li><strong>双写原子性</strong>：用 <strong>MQ 异步双写 + 消息可重试</strong>；</li>
-<li><strong>对账是灵魂</strong>：比对范围字段（如 <code>updated_at</code> + 行哈希）；</li>
-<li><strong>切读灰度</strong>：按 user_id 分段放量；</li>
-<li><strong>binlog 兜底</strong>：用 Canal 订阅 B 的 binlog 回放进 A。</li>
-</ul>
-<h3 id="6-3-一致性哈希-虚拟节点"><a href="#6-3-一致性哈希-虚拟节点" class="headerlink" title="6.3 一致性哈希 + 虚拟节点"></a>6.3 一致性哈希 + 虚拟节点</h3><pre class="mermaid">flowchart TB
-    subgraph Ring[哈希环 0~2^32-1]
-        A["节点 A (160 虚拟节点)"]
-        B["节点 B (160 虚拟节点)"]
-        C["节点 C (160 虚拟节点)"]
-        D["新增节点 D"]
-    end
-    A -.->|逆时针相邻| B
-    B -.->|逆时针相邻| C
-    C -.->|逆时针相邻| A
-    D -.->|只迁移落在相邻间隙的数据| A</pre>
-
-<h2 id="7-数据库设计：范式、反范式与工程取舍"><a href="#7-数据库设计：范式、反范式与工程取舍" class="headerlink" title="7. 数据库设计：范式、反范式与工程取舍"></a>7. 数据库设计：范式、反范式与工程取舍</h2><h3 id="7-1-候选码与函数依赖"><a href="#7-1-候选码与函数依赖" class="headerlink" title="7.1 候选码与函数依赖"></a>7.1 候选码与函数依赖</h3><ul>
-<li><strong>完全函数依赖</strong>：<code>X → Y</code>，且不存在 X 的真子集能推出 Y；</li>
-<li><strong>部分函数依赖</strong>：存在 X 的真子集 <code>X&#39;</code> 使得 <code>X&#39; → Y</code>；</li>
-<li><strong>传递函数依赖</strong>：<code>X → Y，Y → Z</code>，则 <code>X → Z</code>。</li>
-</ul>
-<h3 id="7-2-不规范设计带来的异常"><a href="#7-2-不规范设计带来的异常" class="headerlink" title="7.2 不规范设计带来的异常"></a>7.2 不规范设计带来的异常</h3><table>
-<thead>
-<tr>
-<th>Sno</th>
-<th>Sname</th>
-<th>Sdept</th>
-<th>Mname</th>
-<th>Cname</th>
-<th>Grade</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>1</td>
-<td>学生-1</td>
-<td>学院-1</td>
-<td>院长-1</td>
-<td>课程-1</td>
-<td>90</td>
-</tr>
-<tr>
-<td>2</td>
-<td>学生-2</td>
-<td>学院-2</td>
-<td>院长-2</td>
-<td>课程-2</td>
-<td>80</td>
-</tr>
-<tr>
-<td>2</td>
-<td>学生-2</td>
-<td>学院-2</td>
-<td>院长-2</td>
-<td>课程-1</td>
-<td>100</td>
-</tr>
-</tbody></table>
-<p><strong>四类异常</strong>：数据冗余、插入异常、修改异常、删除异常。</p>
-<h3 id="7-3-范式：1NF-2NF-3NF"><a href="#7-3-范式：1NF-2NF-3NF" class="headerlink" title="7.3 范式：1NF &#x2F; 2NF &#x2F; 3NF"></a>7.3 范式：1NF &#x2F; 2NF &#x2F; 3NF</h3><table>
-<thead>
-<tr>
-<th>范式</th>
-<th>要求</th>
-<th>解决</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>1NF</td>
-<td>每个属性都是不可分割的原子项</td>
-<td>建表底线</td>
-</tr>
-<tr>
-<td>2NF</td>
-<td>满足 1NF，且不存在部分函数依赖</td>
-<td>冗余、插入&#x2F;删除异常</td>
-</tr>
-<tr>
-<td>3NF</td>
-<td>满足 2NF，且不存在传递函数依赖</td>
-<td>修改异常、剩余冗余</td>
-</tr>
-</tbody></table>
-<p><strong>规范化结果</strong>：</p>
-<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">CREATE TABLE</span> student (sno <span class="type">INT</span> <span class="keyword">PRIMARY KEY</span>, sname <span class="type">VARCHAR</span>(<span class="number">20</span>), sdept <span class="type">VARCHAR</span>(<span class="number">20</span>));</span><br><span class="line"><span class="keyword">CREATE TABLE</span> dept (sdept <span class="type">VARCHAR</span>(<span class="number">20</span>) <span class="keyword">PRIMARY KEY</span>, mname <span class="type">VARCHAR</span>(<span class="number">20</span>));</span><br><span class="line"><span class="keyword">CREATE TABLE</span> sc (sno <span class="type">INT</span>, cname <span class="type">VARCHAR</span>(<span class="number">20</span>), grade <span class="type">INT</span>, <span class="keyword">PRIMARY KEY</span> (sno, cname));</span><br></pre></td></tr></table></figure>
-
-<h3 id="7-4-反范式化"><a href="#7-4-反范式化" class="headerlink" title="7.4 反范式化"></a>7.4 反范式化</h3><table>
-<thead>
-<tr>
-<th>手段</th>
-<th>做法</th>
-<th>收益</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>增加冗余列</td>
-<td>多个表中保存相同列</td>
-<td>避免连表</td>
-</tr>
-<tr>
-<td>增加派生列</td>
-<td>存可由其他数据计算出的列</td>
-<td>减少计算量</td>
-</tr>
-<tr>
-<td>重新组表</td>
-<td>把高频连表的结果合成一张表</td>
-<td>减少 join</td>
-</tr>
-</tbody></table>
-<p><strong>工程常规做法</strong>：</p>
-<ul>
-<li><strong>核心交易表守范式</strong>；</li>
-<li><strong>查询&#x2F;报表场景放开</strong>：冗余”商品名称、价格快照”到订单表；</li>
-<li><strong>一致性兜底</strong>：冗余字段由应用层或定时任务维护。</li>
-</ul>
-<h2 id="8-分区表：RANGE-LIST-HASH-KEY-与分库分表的边界"><a href="#8-分区表：RANGE-LIST-HASH-KEY-与分库分表的边界" class="headerlink" title="8. 分区表：RANGE&#x2F;LIST&#x2F;HASH&#x2F;KEY 与分库分表的边界"></a>8. 分区表：RANGE&#x2F;LIST&#x2F;HASH&#x2F;KEY 与分库分表的边界</h2><h3 id="8-1-分区表是什么"><a href="#8-1-分区表是什么" class="headerlink" title="8.1 分区表是什么"></a>8.1 分区表是什么</h3><p><strong>分区表</strong>（Partitioned Table）是在<strong>单实例内部</strong>把一张大表按规则拆成多个物理文件，逻辑上仍是一张表——SQL 语句不需要改，<strong>由 MySQL 自动完成分区裁剪（Partition Pruning）</strong>。</p>
-<pre class="mermaid">flowchart TB
-    T["逻辑表 t_order"]
-    T --> P0["p202601&lt;br/>2026 年 1 月"]
-    T --> P1["p202602&lt;br/>2026 年 2 月"]
-    T --> P2["p202603&lt;br/>2026 年 3 月"]
-    T --> PN["p_max&lt;br/>其他"]</pre>
-
-<p><strong>与分库分表的本质区别</strong>：</p>
-<table>
-<thead>
-<tr>
-<th>维度</th>
-<th>分区表</th>
-<th>分库分表</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>数据分布</td>
-<td>同一 MySQL 实例</td>
-<td>多个实例</td>
-</tr>
-<tr>
-<td>应用改造</td>
-<td>无</td>
-<td>需要中间件或应用层改造</td>
-</tr>
-<tr>
-<td>分区键</td>
-<td>建表时指定</td>
-<td>由中间件路由</td>
-</tr>
-<tr>
-<td>跨分区查询</td>
-<td>MySQL 自动归并</td>
-<td>中间件归并</td>
-</tr>
-<tr>
-<td>扩容上限</td>
-<td>单机 IOPS&#x2F;CPU</td>
-<td>可水平扩展</td>
-</tr>
-<tr>
-<td>复杂度</td>
-<td>低</td>
-<td>高</td>
-</tr>
-</tbody></table>
-<p><strong>核心结论</strong>：**分区表解决”单表数据量大导致查询&#x2F;维护慢”，分库分表解决”单机容量&#x2F;并发到顶”**。如果只是单表 1 亿行让备份、DDL、按时间查询变慢，用分区表就够；如果单机磁盘、IOPS、连接数撑不住，才上分库分表。</p>
-<h3 id="8-2-四种分区类型"><a href="#8-2-四种分区类型" class="headerlink" title="8.2 四种分区类型"></a>8.2 四种分区类型</h3><table>
-<thead>
-<tr>
-<th>类型</th>
-<th>分区键</th>
-<th>特点</th>
-<th>典型场景</th>
-</tr>
-</thead>
-<tbody><tr>
-<td><strong>RANGE</strong></td>
-<td>列值范围</td>
-<td>最常用，按时间&#x2F;ID 段切分</td>
-<td>日志、订单（按月）</td>
-</tr>
-<tr>
-<td><strong>LIST</strong></td>
-<td>列值枚举</td>
-<td>按离散值切分</td>
-<td>按地区&#x2F;状态切分</td>
-</tr>
-<tr>
-<td><strong>HASH</strong></td>
-<td>哈希值</td>
-<td>均匀分布，无范围裁剪</td>
-<td>均匀打散热点</td>
-</tr>
-<tr>
-<td><strong>KEY</strong></td>
-<td>MySQL 内部哈希</td>
-<td>类似 HASH，可用字符串</td>
-<td>无合适整数键时</td>
-</tr>
-</tbody></table>
-<h4 id="8-2-1-RANGE-分区（按月）"><a href="#8-2-1-RANGE-分区（按月）" class="headerlink" title="8.2.1 RANGE 分区（按月）"></a>8.2.1 RANGE 分区（按月）</h4><figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">CREATE TABLE</span> t_order (</span><br><span class="line">    order_id <span class="type">BIGINT</span> <span class="keyword">NOT NULL</span>,</span><br><span class="line">    user_id <span class="type">BIGINT</span> <span class="keyword">NOT NULL</span>,</span><br><span class="line">    amount <span class="type">DECIMAL</span>(<span class="number">10</span>,<span class="number">2</span>),</span><br><span class="line">    created_at DATETIME <span class="keyword">NOT NULL</span>,</span><br><span class="line">    <span class="keyword">PRIMARY KEY</span> (order_id, created_at)     <span class="comment">-- 注意：分区键必须是主键的一部分</span></span><br><span class="line">) <span class="keyword">PARTITION</span> <span class="keyword">BY</span> <span class="keyword">RANGE</span> (TO_DAYS(created_at)) (</span><br><span class="line">    <span class="keyword">PARTITION</span> p202601 <span class="keyword">VALUES</span> LESS THAN (TO_DAYS(<span class="string">&#x27;2026-02-01&#x27;</span>)),</span><br><span class="line">    <span class="keyword">PARTITION</span> p202602 <span class="keyword">VALUES</span> LESS THAN (TO_DAYS(<span class="string">&#x27;2026-03-01&#x27;</span>)),</span><br><span class="line">    <span class="keyword">PARTITION</span> p202603 <span class="keyword">VALUES</span> LESS THAN (TO_DAYS(<span class="string">&#x27;2026-04-01&#x27;</span>)),</span><br><span class="line">    <span class="keyword">PARTITION</span> p_max    <span class="keyword">VALUES</span> LESS THAN MAXVALUE</span><br><span class="line">);</span><br></pre></td></tr></table></figure>
-
-<p><strong>分区裁剪验证</strong>：</p>
-<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">EXPLAIN <span class="keyword">SELECT</span> <span class="operator">*</span> <span class="keyword">FROM</span> t_order <span class="keyword">WHERE</span> created_at <span class="operator">&gt;=</span> <span class="string">&#x27;2026-02-01&#x27;</span> <span class="keyword">AND</span> created_at <span class="operator">&lt;</span> <span class="string">&#x27;2026-03-01&#x27;</span>;</span><br><span class="line"><span class="comment">-- partitions: p202602（只扫描一个分区）</span></span><br></pre></td></tr></table></figure>
-
-<h4 id="8-2-2-LIST-分区（按地区）"><a href="#8-2-2-LIST-分区（按地区）" class="headerlink" title="8.2.2 LIST 分区（按地区）"></a>8.2.2 LIST 分区（按地区）</h4><figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">CREATE TABLE</span> t_user (</span><br><span class="line">    user_id <span class="type">BIGINT</span> <span class="keyword">NOT NULL</span>,</span><br><span class="line">    region <span class="type">VARCHAR</span>(<span class="number">20</span>) <span class="keyword">NOT NULL</span>,</span><br><span class="line">    <span class="keyword">PRIMARY KEY</span> (user_id, region)</span><br><span class="line">) <span class="keyword">PARTITION</span> <span class="keyword">BY</span> LIST COLUMNS (region) (</span><br><span class="line">    <span class="keyword">PARTITION</span> p_north <span class="keyword">VALUES</span> <span class="keyword">IN</span> (<span class="string">&#x27;北京&#x27;</span>, <span class="string">&#x27;天津&#x27;</span>, <span class="string">&#x27;河北&#x27;</span>),</span><br><span class="line">    <span class="keyword">PARTITION</span> p_south <span class="keyword">VALUES</span> <span class="keyword">IN</span> (<span class="string">&#x27;广东&#x27;</span>, <span class="string">&#x27;广西&#x27;</span>, <span class="string">&#x27;福建&#x27;</span>),</span><br><span class="line">    <span class="keyword">PARTITION</span> p_east  <span class="keyword">VALUES</span> <span class="keyword">IN</span> (<span class="string">&#x27;上海&#x27;</span>, <span class="string">&#x27;江苏&#x27;</span>, <span class="string">&#x27;浙江&#x27;</span>)</span><br><span class="line">);</span><br></pre></td></tr></table></figure>
-
-<h4 id="8-2-3-HASH-分区（均匀打散）"><a href="#8-2-3-HASH-分区（均匀打散）" class="headerlink" title="8.2.3 HASH 分区（均匀打散）"></a>8.2.3 HASH 分区（均匀打散）</h4><figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">CREATE TABLE</span> t_session (</span><br><span class="line">    session_id <span class="type">VARCHAR</span>(<span class="number">64</span>) <span class="keyword">NOT NULL</span>,</span><br><span class="line">    user_id <span class="type">BIGINT</span> <span class="keyword">NOT NULL</span>,</span><br><span class="line">    <span class="keyword">PRIMARY KEY</span> (session_id)</span><br><span class="line">) <span class="keyword">PARTITION</span> <span class="keyword">BY</span> HASH (user_id) PARTITIONS <span class="number">8</span>;</span><br></pre></td></tr></table></figure>
-
-<h4 id="8-2-4-KEY-分区"><a href="#8-2-4-KEY-分区" class="headerlink" title="8.2.4 KEY 分区"></a>8.2.4 KEY 分区</h4><figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">CREATE TABLE</span> t_log (</span><br><span class="line">    log_id <span class="type">BIGINT</span> <span class="keyword">NOT NULL</span>,</span><br><span class="line">    msg <span class="type">VARCHAR</span>(<span class="number">512</span>),</span><br><span class="line">    <span class="keyword">PRIMARY KEY</span> (log_id)</span><br><span class="line">) <span class="keyword">PARTITION</span> <span class="keyword">BY</span> KEY (log_id) PARTITIONS <span class="number">4</span>;</span><br></pre></td></tr></table></figure>
-
-<h3 id="8-3-分区维护操作"><a href="#8-3-分区维护操作" class="headerlink" title="8.3 分区维护操作"></a>8.3 分区维护操作</h3><figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 增加新分区（比如新增 2026-04）</span></span><br><span class="line"><span class="keyword">ALTER TABLE</span> t_order <span class="keyword">ADD</span> <span class="keyword">PARTITION</span> (</span><br><span class="line">    <span class="keyword">PARTITION</span> p202604 <span class="keyword">VALUES</span> LESS THAN (TO_DAYS(<span class="string">&#x27;2026-05-01&#x27;</span>))</span><br><span class="line">);</span><br><span class="line"></span><br><span class="line"><span class="comment">-- 拆分 p_max（假设 p_max 装了 2026-04 的数据）</span></span><br><span class="line"><span class="keyword">ALTER TABLE</span> t_order REORGANIZE <span class="keyword">PARTITION</span> p_max <span class="keyword">INTO</span> (</span><br><span class="line">    <span class="keyword">PARTITION</span> p202604 <span class="keyword">VALUES</span> LESS THAN (TO_DAYS(<span class="string">&#x27;2026-05-01&#x27;</span>)),</span><br><span class="line">    <span class="keyword">PARTITION</span> p_max <span class="keyword">VALUES</span> LESS THAN MAXVALUE</span><br><span class="line">);</span><br><span class="line"></span><br><span class="line"><span class="comment">-- 删除旧分区（比 DELETE 快 N 倍，秒级清空）</span></span><br><span class="line"><span class="keyword">ALTER TABLE</span> t_order <span class="keyword">DROP</span> <span class="keyword">PARTITION</span> p202601;</span><br><span class="line"></span><br><span class="line"><span class="comment">-- 清空分区数据（保留分区结构）</span></span><br><span class="line"><span class="keyword">ALTER TABLE</span> t_order <span class="keyword">TRUNCATE</span> <span class="keyword">PARTITION</span> p202601;</span><br><span class="line"></span><br><span class="line"><span class="comment">-- 查看分区信息</span></span><br><span class="line"><span class="keyword">SELECT</span> partition_name, table_rows, data_length</span><br><span class="line"><span class="keyword">FROM</span> information_schema.partitions</span><br><span class="line"><span class="keyword">WHERE</span> table_name <span class="operator">=</span> <span class="string">&#x27;t_order&#x27;</span>;</span><br></pre></td></tr></table></figure>
-
-<p>**<code>DROP PARTITION</code> vs <code>DELETE</code>**：</p>
+<p><strong>更新语句的四个关键步骤</strong>：</p>
+<ol>
+<li><strong>缓冲池查找</strong>：先在 Buffer Pool 中查找目标行所在的数据页，不在则从 <code>.ibd</code> 文件加载到内存；</li>
+<li><strong>写 Undo Log</strong>：修改前先把旧值写入 undo log。两个目的：事务回滚时恢复旧值；其他并发事务通过 undo 版本链读到旧版本（MVCC）；</li>
+<li><strong>修改 Buffer Pool</strong>：把数据页中的行更新为新值，该页变为<strong>脏页</strong>；</li>
+<li><strong>写 Redo Log Buffer</strong>：把数据页的物理修改记入内存中的 redo log buffer。<strong>先写日志、后刷脏页</strong>，这是 WAL（Write-Ahead Logging）原则。</li>
+</ol>
+<p><strong>提交阶段（两阶段提交）</strong>：</p>
+<ol start="5">
+<li><strong>Prepare</strong>：redo log 刷盘，标记为 <code>PREPARE</code>；</li>
+<li><strong>Write Binlog</strong>：Server 层写入 binlog 并刷盘；</li>
+<li><strong>Commit</strong>：redo log 中写入 <code>COMMIT</code> 标记，事务正式提交。</li>
+</ol>
+<h2 id="3-索引原理：B-树、聚簇索引与联合索引"><a href="#3-索引原理：B-树、聚簇索引与联合索引" class="headerlink" title="3. 索引原理：B+ 树、聚簇索引与联合索引"></a>3. 索引原理：B+ 树、聚簇索引与联合索引</h2><h3 id="3-1-为什么需要索引"><a href="#3-1-为什么需要索引" class="headerlink" title="3.1 为什么需要索引"></a>3.1 为什么需要索引</h3><p>MySQL 的数据以<strong>页</strong>为单位存在磁盘上（默认 16 KB&#x2F;页）。一张 1000 万行的表，数据占几千个页。没有索引时，查询只能从第一页扫到最后一页，逐行判断条件——这就是<strong>全表扫描</strong>，复杂度 O(n)。</p>
+<p><strong>存储延迟量级</strong>（理解索引价值的前提）：</p>
 <table>
 <thead>
 <tr>
 <th>操作</th>
-<th>10 亿行表删除一年数据</th>
-<th>日志</th>
-<th>锁</th>
+<th>延迟量级</th>
 </tr>
 </thead>
 <tbody><tr>
-<td><code>DELETE FROM t WHERE created_at &lt; &#39;2025-01-01&#39;</code></td>
-<td>数小时</td>
-<td>巨量 binlog</td>
-<td>长时间行锁</td>
+<td>内存访问</td>
+<td>约 100 ns</td>
 </tr>
 <tr>
-<td><code>ALTER TABLE t DROP PARTITION p2025</code></td>
-<td><strong>秒级</strong></td>
-<td>极小</td>
-<td>短暂元数据锁</td>
+<td>SSD 随机读</td>
+<td>约 0.1 ms</td>
+</tr>
+<tr>
+<td>HDD 随机读</td>
+<td>约 10 ms</td>
+</tr>
+<tr>
+<td>一次磁盘 IO（读一页）</td>
+<td>机械盘毫秒级，SSD 亚毫秒级</td>
 </tr>
 </tbody></table>
-<p>这是分区表最大的运维价值——**用 DDL 换 DML，把”逐行删除”变成”文件级截断”**。</p>
-<h3 id="8-4-分区表的限制"><a href="#8-4-分区表的限制" class="headerlink" title="8.4 分区表的限制"></a>8.4 分区表的限制</h3><table>
-<thead>
-<tr>
-<th>限制</th>
-<th>说明</th>
-</tr>
-</thead>
-<tbody><tr>
-<td><strong>分区键必须在主键&#x2F;唯一键中</strong></td>
-<td>否则建表失败</td>
-</tr>
-<tr>
-<td><strong>不支持外键</strong></td>
-<td>分区表不能有外键约束</td>
-</tr>
-<tr>
-<td><strong>分区数上限 8192</strong></td>
-<td>常见业务 100~1000 分区足够</td>
-</tr>
-<tr>
-<td><strong>跨分区查询性能</strong></td>
-<td>无分区键条件时全分区扫描</td>
-</tr>
-<tr>
-<td><strong>临时表不支持</strong></td>
-<td>部分 DDL&#x2F;临时表场景受限</td>
-</tr>
-</tbody></table>
-<h3 id="8-5-分区表-vs-分库分表选型"><a href="#8-5-分区表-vs-分库分表选型" class="headerlink" title="8.5 分区表 vs 分库分表选型"></a>8.5 分区表 vs 分库分表选型</h3><pre class="mermaid">flowchart TB
-    Start[单表撑不住] --> Q1{单机磁盘/IOPS 到顶?}
-    Q1 -->|否| Q2{数据量 &lt; 5 亿?}
-    Q2 -->|是| P[分区表]
-    Q2 -->|否| D[分库分表]
-    Q1 -->|是| D
-    P --> OK1[应用无改造, 按时间维护方便]
-    D --> OK2[水平扩展, 复杂度高]</pre>
+<pre class="mermaid">flowchart LR
+    subgraph NoIndex[无索引：全表扫描]
+        Q1[查询 id=100 万] --> S1[从第 1 页扫到第 N 页]
+        S1 --> R1[数千次磁盘 IO, O n]
+    end
+    subgraph WithIndex[有索引：B+ 树查找]
+        Q2[查询 id=100 万] --> S2[沿 B+ 树逐层下探]
+        S2 --> R2[2~3 次磁盘 IO, O log n]
+    end</pre>
 
-<p><strong>判断标准</strong>：</p>
+<h3 id="3-2-索引的本质：一张有序的”目录”"><a href="#3-2-索引的本质：一张有序的”目录”" class="headerlink" title="3.2 索引的本质：一张有序的”目录”"></a>3.2 索引的本质：一张有序的”目录”</h3><p>索引本质上是一份<strong>独立于表数据、按键排序的目录结构</strong>。<strong>索引的两个代价</strong>：</p>
 <ul>
-<li><strong>单表数据量 1000 万 ~ 5 亿，按时间&#x2F;区域查询为主</strong>：用 <strong>RANGE&#x2F;LIST 分区表</strong>；</li>
-<li><strong>单表数据量 &gt; 5 亿，或写入 QPS 单机撑不住</strong>：用<strong>分库分表</strong>；</li>
-<li><strong>可以组合</strong>：分库分表后每个分片内部再用分区表（如按月分区）。</li>
+<li><strong>空间</strong>：每个索引都是一份额外的有序结构，占用磁盘与 Buffer Pool 内存；</li>
+<li><strong>写放大</strong>：每次 INSERT&#x2F;UPDATE&#x2F;DELETE 都要同步维护索引，索引越多，写入越慢。</li>
 </ul>
-<h2 id="9-字段类型与字符集选型：从-DECIMAL-到-utf8mb4"><a href="#9-字段类型与字符集选型：从-DECIMAL-到-utf8mb4" class="headerlink" title="9. 字段类型与字符集选型：从 DECIMAL 到 utf8mb4"></a>9. 字段类型与字符集选型：从 DECIMAL 到 utf8mb4</h2><h3 id="9-1-数值类型"><a href="#9-1-数值类型" class="headerlink" title="9.1 数值类型"></a>9.1 数值类型</h3><table>
+<h3 id="3-3-为什么偏偏是-B-树"><a href="#3-3-为什么偏偏是-B-树" class="headerlink" title="3.3 为什么偏偏是 B+ 树"></a>3.3 为什么偏偏是 B+ 树</h3><table>
 <thead>
 <tr>
-<th>类型</th>
-<th>字节</th>
-<th>范围</th>
-<th>场景</th>
+<th>候选结构</th>
+<th>等值查找</th>
+<th>范围查询</th>
+<th>磁盘友好度</th>
+<th>结论</th>
 </tr>
 </thead>
 <tbody><tr>
-<td>TINYINT</td>
-<td>1</td>
-<td>-128 ~ 127</td>
-<td>状态、布尔</td>
+<td>哈希表</td>
+<td>O(1) 最快</td>
+<td>不支持（无序）</td>
+<td>一般</td>
+<td>仅用于内存中的自适应哈希索引</td>
 </tr>
 <tr>
-<td>SMALLINT</td>
-<td>2</td>
-<td>-3.2 万 ~ 3.2 万</td>
-<td>小计数</td>
+<td>二叉查找树&#x2F;AVL&#x2F;红黑树</td>
+<td>O(log n)</td>
+<td>需中序遍历</td>
+<td>差</td>
+<td>树高 log₂n，10 亿数据约 30 层 &#x3D; 30 次 IO</td>
 </tr>
 <tr>
-<td>MEDIUMINT</td>
-<td>3</td>
-<td>-838 万 ~ 838 万</td>
-<td>—</td>
+<td>B 树</td>
+<td>O(log n)</td>
+<td>需回溯父节点</td>
+<td>中</td>
+<td>所有节点都存数据，单页键少，树偏高</td>
 </tr>
 <tr>
-<td>INT</td>
-<td>4</td>
-<td>-21 亿 ~ 21 亿</td>
-<td>常规 ID</td>
+<td>跳表</td>
+<td>O(log n)</td>
+<td>好（内存）</td>
+<td>差</td>
+<td>链式结构对磁盘页对齐不友好</td>
 </tr>
 <tr>
-<td>BIGINT</td>
-<td>8</td>
-<td>±9.2 × 10^18</td>
-<td>雪花 ID</td>
-</tr>
-<tr>
-<td>FLOAT</td>
-<td>4</td>
-<td>单精度</td>
-<td><strong>避免用于金额</strong></td>
-</tr>
-<tr>
-<td>DOUBLE</td>
-<td>8</td>
-<td>双精度</td>
-<td><strong>避免用于金额</strong></td>
-</tr>
-<tr>
-<td>DECIMAL(M, D)</td>
-<td>变长</td>
-<td>精确小数</td>
-<td><strong>金额首选</strong></td>
+<td><strong>B+ 树</strong></td>
+<td>O(log n)</td>
+<td>好（叶子链表）</td>
+<td><strong>最好</strong></td>
+<td><strong>InnoDB 的选择</strong></td>
 </tr>
 </tbody></table>
-<p><strong>FLOAT&#x2F;DOUBLE vs DECIMAL</strong>：</p>
-<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 用 DOUBLE 存金额的经典问题</span></span><br><span class="line"><span class="keyword">CREATE TABLE</span> t1 (amount <span class="keyword">DOUBLE</span>);</span><br><span class="line"><span class="keyword">INSERT INTO</span> t1 <span class="keyword">VALUES</span> (<span class="number">0.1</span> <span class="operator">+</span> <span class="number">0.2</span>);</span><br><span class="line"><span class="keyword">SELECT</span> <span class="operator">*</span> <span class="keyword">FROM</span> t1;</span><br><span class="line"><span class="comment">-- 结果：0.30000000000000004</span></span><br><span class="line"></span><br><span class="line"><span class="comment">-- 用 DECIMAL 存金额</span></span><br><span class="line"><span class="keyword">CREATE TABLE</span> t2 (amount <span class="type">DECIMAL</span>(<span class="number">10</span>,<span class="number">2</span>));</span><br><span class="line"><span class="keyword">INSERT INTO</span> t2 <span class="keyword">VALUES</span> (<span class="number">0.1</span> <span class="operator">+</span> <span class="number">0.2</span>);</span><br><span class="line"><span class="keyword">SELECT</span> <span class="operator">*</span> <span class="keyword">FROM</span> t2;</span><br><span class="line"><span class="comment">-- 结果：0.30</span></span><br></pre></td></tr></table></figure>
+<h3 id="3-4-B-树索引的底层结构"><a href="#3-4-B-树索引的底层结构" class="headerlink" title="3.4 B+ 树索引的底层结构"></a>3.4 B+ 树索引的底层结构</h3><h4 id="3-4-1-磁盘-IO-模型：页、树高、IO-次数"><a href="#3-4-1-磁盘-IO-模型：页、树高、IO-次数" class="headerlink" title="3.4.1 磁盘 IO 模型：页、树高、IO 次数"></a>3.4.1 磁盘 IO 模型：页、树高、IO 次数</h4><p>InnoDB 的索引和数据都以<strong>页</strong>为单位读写。<strong>一次索引查找的磁盘 IO 次数 ≈ 树的层数</strong>。层数就是 B+ 树的设计核心：把树做得越矮，查询就越快。</p>
+<p><strong>分支因子</strong>：以 8 字节 BIGINT 主键 + 6 字节页指针为例，一条索引记录约 14 字节：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">每页可存键数 ≈ 16 KB ÷ 14 B ≈ 1170 条</span><br></pre></td></tr></table></figure>
 
-<p><strong>结论</strong>：<strong>金额一律用 DECIMAL</strong>，需要高并发计数用 BIGINT 存”分”。</p>
-<p><strong>INT 显示宽度</strong>（8.0 已废弃）：</p>
-<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="type">INT</span>(<span class="number">11</span>)   <span class="comment">-- 8.0 前表示显示宽度 11 位，不影响存储；8.0 后不再生效</span></span><br></pre></td></tr></table></figure>
-
-<h3 id="9-2-字符串类型"><a href="#9-2-字符串类型" class="headerlink" title="9.2 字符串类型"></a>9.2 字符串类型</h3><table>
+<table>
 <thead>
 <tr>
-<th>类型</th>
-<th>存储</th>
-<th>场景</th>
+<th>层数</th>
+<th>可支撑数据量</th>
+<th>实际 IO 次数</th>
 </tr>
 </thead>
 <tbody><tr>
-<td>CHAR(N)</td>
-<td>定长，N 字符</td>
-<td>手机号、MD5、状态码（长度固定）</td>
+<td>2 层</td>
+<td>1170 × 15 ≈ 1.7 万行</td>
+<td>1 次</td>
 </tr>
 <tr>
-<td>VARCHAR(N)</td>
-<td>变长，最多 N 字符</td>
-<td>用户名、标题（长度不定）</td>
+<td>3 层</td>
+<td>1170 × 1170 × 15 ≈ 2000 万行</td>
+<td>2 次</td>
 </tr>
 <tr>
-<td>TEXT</td>
-<td>变长，最多 64 KB</td>
-<td>长文本、备注</td>
-</tr>
-<tr>
-<td>BLOB</td>
-<td>二进制</td>
-<td>图片、文件（<strong>不推荐</strong>，用对象存储）</td>
+<td>4 层</td>
+<td>百亿行</td>
+<td>3 次</td>
 </tr>
 </tbody></table>
-<p><strong>VARCHAR(N) 的 N 是字符数，不是字节数</strong>：</p>
+<p>注意 IO 次数比层数少 1：<strong>根页常驻 Buffer Pool 内存</strong>，不需要读磁盘。</p>
+<h4 id="3-4-2-B-树结构示意"><a href="#3-4-2-B-树结构示意" class="headerlink" title="3.4.2 B+ 树结构示意"></a>3.4.2 B+ 树结构示意</h4><pre class="mermaid">flowchart TB
+    Root["根页（常驻内存）&lt;br/>[21 | 45 | 79]"]
+    I1["内部页&lt;br/>[23 | 28 | 34 | 40]"]
+    I2["内部页&lt;br/>[47 | 52 | 60 | 70]"]
+    I3["内部页&lt;br/>[82 | 88 | 95 | 99]"]
+    L1["叶子页&lt;br/>[1 2 5 8 11 15]"]
+    L2["叶子页&lt;br/>[21 23 28 34 40 45]"]
+    L3["叶子页&lt;br/>[47 49 52 56 60]"]
+    L4["叶子页&lt;br/>[82 85 88 92 95]"]
+    L5["叶子页&lt;br/>[99 105 110]"]
+
+    Root --> I1
+    Root --> I2
+    Root --> I3
+    I1 --> L1
+    I1 --> L2
+    I2 --> L3
+    I3 --> L4
+    I3 --> L5
+
+    L1 -.->|叶子链表| L2
+    L2 -.->|叶子链表| L3
+    L3 -.->|叶子链表| L4
+    L4 -.->|叶子链表| L5</pre>
+
+<h4 id="3-4-3-页内二分查找"><a href="#3-4-3-页内二分查找" class="headerlink" title="3.4.3 页内二分查找"></a>3.4.3 页内二分查找</h4><p>以 <code>WHERE id = 45</code> 为例：</p>
+<pre class="mermaid">sequenceDiagram
+    participant Q as 查询
+    participant R as 根页（内存）
+    participant M as 中间页
+    participant L as 叶子页
+    Q->>R: 在 [21, 45, 79] 中二分 → 45 在第二区间
+    R->>M: 读中间页（第 1 次 IO）
+    M->>M: 页内二分 → 命中 45
+    M->>L: 读叶子页（第 2 次 IO）
+    L-->>Q: 返回完整行数据或主键值</pre>
+
+<h4 id="3-4-4-插入与页分裂"><a href="#3-4-4-插入与页分裂" class="headerlink" title="3.4.4 插入与页分裂"></a>3.4.4 插入与页分裂</h4><pre class="mermaid">flowchart TB
+    subgraph Before[插入前]
+        L1["叶子页 [10, 20, 30, 40]"]
+    end
+    subgraph After[插入 25 后]
+        NL1["叶子页 [10, 20]"]
+        NL2["叶子页 [25, 30, 40]"]
+        NL1 -.->|链表| NL2
+    end
+    Before -->|页满, 分裂| After</pre>
+
+<p><strong>页分裂的代价</strong>：要写两个新页、改父节点，可能连锁向上分裂。<strong>插入顺序直接决定索引的健康度</strong>：</p>
 <ul>
-<li>utf8mb4 下单字符最多 4 字节 → <code>VARCHAR(100)</code> 最多占 <strong>400 + 2 字节</strong>（变长长度前缀）；</li>
-<li>索引前缀长度限制：InnoDB 单列索引 key_len 上限 3072 字节，所以 <code>VARCHAR(768)</code> 在 utf8mb4 下就是上限（768×4&#x3D;3072）。</li>
+<li><strong>顺序插入（自增主键）</strong>：永远追加在最右叶子页，空间利用率接近 100%；</li>
+<li><strong>乱序插入（UUID 主键）</strong>：随机落在任意页，页频繁分裂，**空间利用率跌到约 50%**。</li>
 </ul>
-<p><strong>VARCHAR vs CHAR</strong>：</p>
-<table>
+<h4 id="3-4-5-B-树-vs-B-树"><a href="#3-4-5-B-树-vs-B-树" class="headerlink" title="3.4.5 B+ 树 vs B 树"></a>3.4.5 B+ 树 vs B 树</h4><table>
 <thead>
 <tr>
-<th>维度</th>
-<th>CHAR</th>
-<th>VARCHAR</th>
+<th>对比维度</th>
+<th>B 树</th>
+<th>B+ 树</th>
+<th>InnoDB 优势体现</th>
 </tr>
 </thead>
 <tbody><tr>
-<td>存储</td>
-<td>定长，尾部空格填充</td>
-<td>变长，额外 1~2 字节存长度</td>
+<td>数据存储位置</td>
+<td>所有节点都存数据</td>
+<td>只有叶子节点存数据</td>
+<td>减少磁盘 IO 次数</td>
 </tr>
 <tr>
-<td>性能</td>
-<td>略快（无需处理长度）</td>
-<td>略慢</td>
+<td>树高度</td>
+<td>较高</td>
+<td>较低</td>
+<td>3 层 B+ 树可支撑千万级数据</td>
 </tr>
 <tr>
-<td>场景</td>
-<td>手机号、身份证、MD5</td>
-<td>用户名、标题</td>
+<td>范围查询</td>
+<td>需回溯父节点</td>
+<td>通过叶子链表顺序扫描</td>
+<td>效率高一个量级</td>
+</tr>
+<tr>
+<td>全表扫描</td>
+<td>需遍历整棵树</td>
+<td>直接顺序遍历叶子链表</td>
+<td>接近顺序读</td>
+</tr>
+<tr>
+<td>磁盘利用率</td>
+<td>单页键值少</td>
+<td>单页可存更多键值</td>
+<td>相同数据量树高更矮</td>
+</tr>
+<tr>
+<td>数据更新代价</td>
+<td>复杂结构调整</td>
+<td>多数只需局部调整</td>
+<td>支持更高并发写入</td>
 </tr>
 </tbody></table>
-<h3 id="9-3-时间类型"><a href="#9-3-时间类型" class="headerlink" title="9.3 时间类型"></a>9.3 时间类型</h3><table>
-<thead>
-<tr>
-<th>类型</th>
-<th>字节</th>
-<th>范围</th>
-<th>时区</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>DATE</td>
-<td>3</td>
-<td>1000-01-01 ~ 9999-12-31</td>
-<td>无</td>
-</tr>
-<tr>
-<td>TIME</td>
-<td>3</td>
-<td>-838:59:59 ~ 838:59:59</td>
-<td>无</td>
-</tr>
-<tr>
-<td>DATETIME</td>
-<td>8</td>
-<td>1000 ~ 9999 年</td>
-<td><strong>无时区转换</strong></td>
-</tr>
-<tr>
-<td>TIMESTAMP</td>
-<td>4</td>
-<td>1970-01-01 ~ 2038-01-19</td>
-<td><strong>有时区转换</strong></td>
-</tr>
-<tr>
-<td>YEAR</td>
-<td>1</td>
-<td>1901 ~ 2155</td>
-<td>—</td>
-</tr>
-</tbody></table>
-<p><strong>DATETIME vs TIMESTAMP</strong>：</p>
-<table>
-<thead>
-<tr>
-<th>维度</th>
-<th>DATETIME</th>
-<th>TIMESTAMP</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>存储</td>
-<td>8 字节，原样存</td>
-<td>4 字节，存 UTC 时间戳</td>
-</tr>
-<tr>
-<td>时区</td>
-<td>不转换</td>
-<td>会按 <code>time_zone</code> 转换</td>
-</tr>
-<tr>
-<td>范围</td>
-<td>1000~9999 年</td>
-<td>到 2038 年</td>
-</tr>
-<tr>
-<td>默认值</td>
-<td>需显式指定</td>
-<td>可自动更新（<code>ON UPDATE CURRENT_TIMESTAMP</code>）</td>
-</tr>
-</tbody></table>
-<p><strong>选型结论</strong>：</p>
-<ul>
-<li>业务时间（订单时间、创建时间）→ <strong>DATETIME</strong>（无时区陷阱，范围大）；</li>
-<li>全球业务的”创建&#x2F;更新时间” → <strong>TIMESTAMP</strong>（自动时区转换）；</li>
-<li>千万别用 <strong>INT 存 Unix 时间戳</strong>——可读性差、函数转换消耗 CPU。</li>
-</ul>
-<h3 id="9-4-字符集与排序规则"><a href="#9-4-字符集与排序规则" class="headerlink" title="9.4 字符集与排序规则"></a>9.4 字符集与排序规则</h3><p><strong>字符集选择</strong>：</p>
-<table>
-<thead>
-<tr>
-<th>字符集</th>
-<th>单字符最大字节</th>
-<th>支持字符</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>utf8</td>
-<td>3 字节</td>
-<td>基本多语言平面（<strong>不支持 emoji</strong>）</td>
-</tr>
-<tr>
-<td><strong>utf8mb4</strong></td>
-<td>4 字节</td>
-<td>完整 Unicode（含 emoji）</td>
-</tr>
-<tr>
-<td>latin1</td>
-<td>1 字节</td>
-<td>西欧字符</td>
-</tr>
-</tbody></table>
-<p><strong>结论：一律 utf8mb4</strong>。</p>
-<p><strong>排序规则（Collation）</strong>：</p>
-<table>
-<thead>
-<tr>
-<th>排序规则</th>
-<th>特点</th>
-</tr>
-</thead>
-<tbody><tr>
-<td><code>utf8mb4_general_ci</code></td>
-<td>5.7 默认，快但排序规则粗</td>
-</tr>
-<tr>
-<td><code>utf8mb4_unicode_ci</code></td>
-<td>遵循 Unicode 标准，慢</td>
-</tr>
-<tr>
-<td><code>utf8mb4_0900_ai_ci</code></td>
-<td>8.0 默认，Unicode 9.0 + 不区分重音</td>
-</tr>
-<tr>
-<td><code>utf8mb4_bin</code></td>
-<td>二进制比较，区分大小写</td>
-</tr>
-</tbody></table>
-<p><strong>连接字符集</strong>：</p>
-<figure class="highlight ini"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="section">[mysqld]</span></span><br><span class="line"><span class="attr">character-set-server</span> = utf8mb4</span><br><span class="line"><span class="attr">collation-server</span> = utf8mb<span class="number">4_0900_</span>ai_ci</span><br><span class="line"></span><br><span class="line"><span class="section">[client]</span></span><br><span class="line"><span class="attr">default-character-set</span> = utf8mb4</span><br></pre></td></tr></table></figure>
-
-<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 检查当前连接</span></span><br><span class="line"><span class="keyword">SHOW</span> VARIABLES <span class="keyword">LIKE</span> <span class="string">&#x27;character_set%&#x27;</span>;</span><br><span class="line"><span class="keyword">SHOW</span> VARIABLES <span class="keyword">LIKE</span> <span class="string">&#x27;collation%&#x27;</span>;</span><br></pre></td></tr></table></figure>
-
-<p><strong>乱码排查三步</strong>：</p>
+<h3 id="3-5-聚簇索引与非聚簇索引"><a href="#3-5-聚簇索引与非聚簇索引" class="headerlink" title="3.5 聚簇索引与非聚簇索引"></a>3.5 聚簇索引与非聚簇索引</h3><h4 id="3-5-1-聚簇索引：数据就是索引"><a href="#3-5-1-聚簇索引：数据就是索引" class="headerlink" title="3.5.1 聚簇索引：数据就是索引"></a>3.5.1 聚簇索引：数据就是索引</h4><p><strong>聚簇索引的叶子节点直接存完整行数据</strong>。每个表<strong>只能有一个</strong>聚簇索引：</p>
 <ol>
-<li><code>SHOW VARIABLES LIKE &#39;character_set%&#39;</code> 检查 server&#x2F;client&#x2F;connection&#x2F;results 是否一致；</li>
-<li>JDBC URL 加 <code>useUnicode=true&amp;characterEncoding=utf8</code>；</li>
-<li>建表语句 <code>CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci</code>。</li>
+<li>显式定义的<strong>主键</strong>；</li>
+<li>如果没有主键，取<strong>第一个非空 UNIQUE 索引</strong>；</li>
+<li>都没有，InnoDB 自动生成一个<strong>隐藏的 6 字节 ROWID</strong>。</li>
 </ol>
-<h3 id="9-5-字段选型的四条铁律"><a href="#9-5-字段选型的四条铁律" class="headerlink" title="9.5 字段选型的四条铁律"></a>9.5 字段选型的四条铁律</h3><ol>
-<li><strong>金额用 DECIMAL，不用 FLOAT&#x2F;DOUBLE</strong>；</li>
-<li><strong>主键用 BIGINT 自增或雪花 ID，不用 UUID</strong>；</li>
-<li><strong>字符串用 VARCHAR + utf8mb4，需要固定长度才用 CHAR</strong>；</li>
-<li><strong>时间用 DATETIME，不用 INT 时间戳</strong>。</li>
-</ol>
-<h2 id="10-MySQL-8-0-新特性：窗口函数、CTE-与索引增强"><a href="#10-MySQL-8-0-新特性：窗口函数、CTE-与索引增强" class="headerlink" title="10. MySQL 8.0 新特性：窗口函数、CTE 与索引增强"></a>10. MySQL 8.0 新特性：窗口函数、CTE 与索引增强</h2><h3 id="10-1-窗口函数"><a href="#10-1-窗口函数" class="headerlink" title="10.1 窗口函数"></a>10.1 窗口函数</h3><p>窗口函数在<strong>保留原始行的同时</strong>做聚合计算，不需要 GROUP BY 合并行。</p>
-<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 场景：查出每个分类 Top 3 的商品</span></span><br><span class="line"><span class="keyword">SELECT</span> <span class="operator">*</span></span><br><span class="line"><span class="keyword">FROM</span> (</span><br><span class="line">    <span class="keyword">SELECT</span></span><br><span class="line">        product_name,</span><br><span class="line">        category,</span><br><span class="line">        price,</span><br><span class="line">        <span class="built_in">ROW_NUMBER</span>() <span class="keyword">OVER</span> (<span class="keyword">PARTITION</span> <span class="keyword">BY</span> category <span class="keyword">ORDER</span> <span class="keyword">BY</span> price <span class="keyword">DESC</span>) <span class="keyword">AS</span> rn</span><br><span class="line">    <span class="keyword">FROM</span> t_product</span><br><span class="line">) t</span><br><span class="line"><span class="keyword">WHERE</span> rn <span class="operator">&lt;=</span> <span class="number">3</span>;</span><br></pre></td></tr></table></figure>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">CREATE TABLE</span> t_user (</span><br><span class="line">    id   <span class="type">BIGINT</span> <span class="keyword">PRIMARY KEY</span> AUTO_INCREMENT,</span><br><span class="line">    name <span class="type">VARCHAR</span>(<span class="number">32</span>),</span><br><span class="line">    age  <span class="type">INT</span></span><br><span class="line">);</span><br><span class="line"><span class="keyword">SELECT</span> <span class="operator">*</span> <span class="keyword">FROM</span> t_user <span class="keyword">WHERE</span> id <span class="operator">=</span> <span class="number">100</span>;   <span class="comment">-- 一次叶子命中直接拿到整行</span></span><br></pre></td></tr></table></figure>
 
-<p><strong>常用窗口函数</strong>：</p>
-<table>
+<h4 id="3-5-2-非聚簇索引（二级索引）：列值-主键"><a href="#3-5-2-非聚簇索引（二级索引）：列值-主键" class="headerlink" title="3.5.2 非聚簇索引（二级索引）：列值 + 主键"></a>3.5.2 非聚簇索引（二级索引）：列值 + 主键</h4><p><strong>二级索引的叶子节点只存两样东西：索引列的值 + 主键值</strong>。</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">ALTER TABLE</span> t_user <span class="keyword">ADD</span> INDEX idx_name (name);</span><br><span class="line"><span class="comment">-- 索引内容示意（按 name 排序）：</span></span><br><span class="line"><span class="comment">--   (&#x27;alice&#x27;, 3)  (&#x27;bob&#x27;, 8)  (&#x27;charlie&#x27;, 12)  ...</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>关键细节</strong>：InnoDB 二级索引叶子存的是<strong>主键值</strong>，而不是行指针。代价是：<strong>主键越长，每个二级索引越大</strong>。</p>
+<h4 id="3-5-3-两种索引对比"><a href="#3-5-3-两种索引对比" class="headerlink" title="3.5.3 两种索引对比"></a>3.5.3 两种索引对比</h4><table>
 <thead>
 <tr>
-<th>函数</th>
-<th>作用</th>
+<th>维度</th>
+<th>聚簇索引</th>
+<th>二级索引</th>
 </tr>
 </thead>
 <tbody><tr>
-<td><code>ROW_NUMBER()</code></td>
-<td>每个分组内 1, 2, 3… 不重复</td>
+<td>叶子节点内容</td>
+<td>完整行数据</td>
+<td>索引列值 + 主键值</td>
 </tr>
 <tr>
-<td><code>RANK()</code></td>
-<td>相同值排名相同，跳号（1, 1, 3）</td>
+<td>每表数量</td>
+<td>只能有 1 个</td>
+<td>可以有多个</td>
 </tr>
 <tr>
-<td><code>DENSE_RANK()</code></td>
-<td>相同值排名相同，不跳号（1, 1, 2）</td>
+<td>与数据关系</td>
+<td>数据即索引，物理顺序 &#x3D; 主键序</td>
+<td>独立结构</td>
 </tr>
 <tr>
-<td><code>LAG(col, n)</code></td>
-<td>取前面第 n 行的值</td>
+<td>查找路径</td>
+<td>命中叶子即拿到整行</td>
+<td>命中叶子只拿到主键，可能需要回表</td>
 </tr>
 <tr>
-<td><code>LEAD(col, n)</code></td>
-<td>取后面第 n 行的值</td>
-</tr>
-<tr>
-<td><code>SUM/AVG/COUNT OVER</code></td>
-<td>累计求和、累计平均</td>
+<td>主键值变化</td>
+<td>—</td>
+<td>所有二级索引需要跟着改</td>
 </tr>
 </tbody></table>
-<p><strong>对比传统写法</strong>：</p>
-<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 5.7 写法：自连接实现 Top N（性能差）</span></span><br><span class="line"><span class="keyword">SELECT</span> p1.<span class="operator">*</span> <span class="keyword">FROM</span> t_product p1</span><br><span class="line"><span class="keyword">WHERE</span> (<span class="keyword">SELECT</span> <span class="built_in">COUNT</span>(<span class="operator">*</span>) <span class="keyword">FROM</span> t_product p2</span><br><span class="line">       <span class="keyword">WHERE</span> p2.category <span class="operator">=</span> p1.category <span class="keyword">AND</span> p2.price <span class="operator">&gt;</span> p1.price) <span class="operator">&lt;</span> <span class="number">3</span>;</span><br><span class="line"></span><br><span class="line"><span class="comment">-- 8.0 写法：窗口函数（性能好，可读性好）</span></span><br></pre></td></tr></table></figure>
+<h4 id="3-5-4-回表与覆盖索引"><a href="#3-5-4-回表与覆盖索引" class="headerlink" title="3.5.4 回表与覆盖索引"></a>3.5.4 回表与覆盖索引</h4><p><strong>回表</strong>：二级索引只存”列值 + 主键”，当查询需要的字段不在索引里时，只能拿主键再到聚簇索引查一遍完整行。</p>
+<pre class="mermaid">flowchart LR
+    Q["SELECT * WHERE name='alice'"] --> SI["走 idx_name"]
+    SI --> Hit["命中 ('alice', 3)"]
+    Hit --> CI["回聚簇索引查 id=3 的完整行"]
+    CI --> Result["返回完整数据"]</pre>
 
-<h3 id="10-2-公共表表达式（CTE）"><a href="#10-2-公共表表达式（CTE）" class="headerlink" title="10.2 公共表表达式（CTE）"></a>10.2 公共表表达式（CTE）</h3><figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 用 WITH 定义可复用子查询</span></span><br><span class="line"><span class="keyword">WITH</span> category_stats <span class="keyword">AS</span> (</span><br><span class="line">    <span class="keyword">SELECT</span> category, <span class="built_in">COUNT</span>(<span class="operator">*</span>) <span class="keyword">AS</span> cnt, <span class="built_in">AVG</span>(price) <span class="keyword">AS</span> avg_price</span><br><span class="line">    <span class="keyword">FROM</span> t_product</span><br><span class="line">    <span class="keyword">GROUP</span> <span class="keyword">BY</span> category</span><br><span class="line">)</span><br><span class="line"><span class="keyword">SELECT</span> <span class="operator">*</span> <span class="keyword">FROM</span> category_stats <span class="keyword">WHERE</span> cnt <span class="operator">&gt;</span> <span class="number">100</span>;</span><br></pre></td></tr></table></figure>
+<p><strong>覆盖索引</strong>：查询所需的列<strong>全部包含在索引中</strong>，无需回表。</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">SELECT</span> id, name <span class="keyword">FROM</span> t_user <span class="keyword">WHERE</span> name <span class="operator">=</span> <span class="string">&#x27;alice&#x27;</span>;   <span class="comment">-- Extra: Using index</span></span><br><span class="line"><span class="keyword">SELECT</span> <span class="operator">*</span> <span class="keyword">FROM</span> t_user <span class="keyword">WHERE</span> name <span class="operator">=</span> <span class="string">&#x27;alice&#x27;</span>;          <span class="comment">-- 需要回表</span></span><br></pre></td></tr></table></figure>
 
-<p><strong>递归 CTE</strong>（查组织树、路径）：</p>
-<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">WITH</span> <span class="keyword">RECURSIVE</span> org_tree <span class="keyword">AS</span> (</span><br><span class="line">    <span class="keyword">SELECT</span> id, parent_id, name, <span class="number">0</span> <span class="keyword">AS</span> level</span><br><span class="line">    <span class="keyword">FROM</span> t_org <span class="keyword">WHERE</span> parent_id <span class="keyword">IS</span> <span class="keyword">NULL</span></span><br><span class="line">    <span class="keyword">UNION</span> <span class="keyword">ALL</span></span><br><span class="line">    <span class="keyword">SELECT</span> o.id, o.parent_id, o.name, t.level <span class="operator">+</span> <span class="number">1</span></span><br><span class="line">    <span class="keyword">FROM</span> t_org o <span class="keyword">JOIN</span> org_tree t <span class="keyword">ON</span> o.parent_id <span class="operator">=</span> t.id</span><br><span class="line">)</span><br><span class="line"><span class="keyword">SELECT</span> <span class="operator">*</span> <span class="keyword">FROM</span> org_tree;</span><br></pre></td></tr></table></figure>
-
-<h3 id="10-3-不可见索引（Invisible-Index）"><a href="#10-3-不可见索引（Invisible-Index）" class="headerlink" title="10.3 不可见索引（Invisible Index）"></a>10.3 不可见索引（Invisible Index）</h3><figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 建索引时标为不可见</span></span><br><span class="line"><span class="keyword">ALTER TABLE</span> t <span class="keyword">ADD</span> INDEX idx_name (name) INVISIBLE;</span><br><span class="line"></span><br><span class="line"><span class="comment">-- 让不可见索引变可见</span></span><br><span class="line"><span class="keyword">ALTER TABLE</span> t <span class="keyword">ALTER</span> INDEX idx_name VISIBLE;</span><br></pre></td></tr></table></figure>
-
-<p><strong>场景</strong>：拿不准索引是否有用，先设为 INVISIBLE，观察一段时间无影响再 DROP；如果有影响立刻改回 VISIBLE。</p>
-<h3 id="10-4-函数索引"><a href="#10-4-函数索引" class="headerlink" title="10.4 函数索引"></a>10.4 函数索引</h3><figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 对函数结果建索引</span></span><br><span class="line"><span class="keyword">CREATE</span> INDEX idx_date <span class="keyword">ON</span> t_order ( (<span class="type">DATE</span>(created_at)) );</span><br><span class="line"></span><br><span class="line"><span class="comment">-- 原查询（之前走不了索引）</span></span><br><span class="line"><span class="keyword">SELECT</span> <span class="operator">*</span> <span class="keyword">FROM</span> t_order <span class="keyword">WHERE</span> <span class="type">DATE</span>(created_at) <span class="operator">=</span> <span class="string">&#x27;2026-10-05&#x27;</span>;</span><br><span class="line"><span class="comment">-- 现在能用 idx_date</span></span><br></pre></td></tr></table></figure>
-
-<h3 id="10-5-JSON-增强"><a href="#10-5-JSON-增强" class="headerlink" title="10.5 JSON 增强"></a>10.5 JSON 增强</h3><figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">CREATE TABLE</span> t_user (</span><br><span class="line">    id <span class="type">BIGINT</span> <span class="keyword">PRIMARY KEY</span>,</span><br><span class="line">    profile JSON</span><br><span class="line">);</span><br><span class="line"></span><br><span class="line"><span class="comment">-- 插入 JSON</span></span><br><span class="line"><span class="keyword">INSERT INTO</span> t_user <span class="keyword">VALUES</span> (<span class="number">1</span>, <span class="string">&#x27;&#123;&quot;name&quot;: &quot;张三&quot;, &quot;age&quot;: 30, &quot;tags&quot;: [&quot;vip&quot;, &quot;new&quot;]&#125;&#x27;</span>);</span><br><span class="line"></span><br><span class="line"><span class="comment">-- 提取字段（-&gt; 返回 JSON，-&gt;&gt; 返回字符串）</span></span><br><span class="line"><span class="keyword">SELECT</span> profile<span class="operator">-</span><span class="operator">&gt;</span><span class="string">&#x27;$.name&#x27;</span>, profile<span class="operator">-</span><span class="operator">&gt;&gt;</span><span class="string">&#x27;$.name&#x27;</span> <span class="keyword">FROM</span> t_user;</span><br><span class="line"></span><br><span class="line"><span class="comment">-- JSON 生成列 + 索引（8.0.13+）</span></span><br><span class="line"><span class="keyword">ALTER TABLE</span> t_user <span class="keyword">ADD</span> <span class="keyword">COLUMN</span> user_name <span class="type">VARCHAR</span>(<span class="number">32</span>)</span><br><span class="line">    GENERATED ALWAYS <span class="keyword">AS</span> (profile<span class="operator">-</span><span class="operator">&gt;&gt;</span><span class="string">&#x27;$.name&#x27;</span>) STORED;</span><br><span class="line"><span class="keyword">ALTER TABLE</span> t_user <span class="keyword">ADD</span> INDEX idx_name (user_name);</span><br></pre></td></tr></table></figure>
-
-<h3 id="10-6-其他值得注意的新特性"><a href="#10-6-其他值得注意的新特性" class="headerlink" title="10.6 其他值得注意的新特性"></a>10.6 其他值得注意的新特性</h3><table>
+<h4 id="3-5-5-主键怎么选"><a href="#3-5-5-主键怎么选" class="headerlink" title="3.5.5 主键怎么选"></a>3.5.5 主键怎么选</h4><table>
 <thead>
 <tr>
-<th>特性</th>
-<th>版本</th>
+<th>候选</th>
+<th>插入顺序性</th>
+<th>索引膨胀</th>
+<th>结论</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>BIGINT 自增</td>
+<td>顺序插入，无页分裂</td>
+<td>8 字节，最小</td>
+<td><strong>首选</strong></td>
+</tr>
+<tr>
+<td>雪花 ID</td>
+<td>基本有序</td>
+<td>8 字节</td>
+<td>分布式场景首选</td>
+</tr>
+<tr>
+<td>UUID</td>
+<td>完全乱序，页分裂频繁</td>
+<td>大</td>
+<td>避免</td>
+</tr>
+<tr>
+<td>业务主键（长字符串）</td>
+<td>视业务</td>
+<td>所有二级索引跟着变大</td>
+<td>避免</td>
+</tr>
+</tbody></table>
+<h3 id="3-6-联合索引与最左前缀"><a href="#3-6-联合索引与最左前缀" class="headerlink" title="3.6 联合索引与最左前缀"></a>3.6 联合索引与最左前缀</h3><h4 id="3-6-1-联合索引的内部排序"><a href="#3-6-1-联合索引的内部排序" class="headerlink" title="3.6.1 联合索引的内部排序"></a>3.6.1 联合索引的内部排序</h4><p>联合索引 <code>(a, b, c)</code> 底层就是一棵 B+ 树，只是排序规则变成了<strong>先按 a 排，a 相同再按 b 排，b 相同再按 c 排</strong>。</p>
+<pre class="mermaid">flowchart LR
+    A1["a=1, b=2"] --> A2["a=1, b=5"] --> A3["a=1, b=5, c=9"]
+    A3 --> A4["a=2, b=1"] --> A5["a=2, b=3"] --> A6["a=2, b=5"]</pre>
+
+<h4 id="3-6-2-最左前缀：哪些查询能用上-a-b-c"><a href="#3-6-2-最左前缀：哪些查询能用上-a-b-c" class="headerlink" title="3.6.2 最左前缀：哪些查询能用上 (a, b, c)"></a>3.6.2 最左前缀：哪些查询能用上 <code>(a, b, c)</code></h4><table>
+<thead>
+<tr>
+<th>查询条件</th>
+<th>能用到的索引部分</th>
 <th>说明</th>
 </tr>
 </thead>
 <tbody><tr>
-<td>原子 DDL</td>
-<td>8.0</td>
-<td>DDL 崩溃后不会残留元数据</td>
+<td><code>a = 1</code></td>
+<td>a</td>
+<td>完整使用</td>
 </tr>
 <tr>
-<td>默认 utf8mb4</td>
-<td>8.0</td>
-<td>不再是 latin1</td>
+<td><code>a = 1 AND b = 2</code></td>
+<td>a + b</td>
+<td>完整使用</td>
 </tr>
 <tr>
-<td>密码加密</td>
-<td>8.0</td>
-<td><code>caching_sha2_password</code></td>
+<td><code>a = 1 AND b = 2 AND c = 3</code></td>
+<td>a + b + c</td>
+<td>完整使用</td>
 </tr>
 <tr>
-<td>资源组</td>
-<td>8.0</td>
-<td>限制某些线程的 CPU 使用</td>
+<td><code>b = 2</code></td>
+<td>无</td>
+<td>缺最左列 a，索引失效</td>
 </tr>
 <tr>
-<td><code>EXPLAIN ANALYZE</code></td>
-<td>8.0.18</td>
-<td>实际执行计划 + 真实耗时</td>
+<td><code>a = 1 AND c = 3</code></td>
+<td>只用 a</td>
+<td>跳过 b，c 无法用于索引定位</td>
 </tr>
 <tr>
-<td>表空间加密</td>
-<td>8.0</td>
-<td>透明数据加密 TDE</td>
-</tr>
-<tr>
-<td>Instant DDL</td>
-<td>8.0.12+</td>
-<td>加列&#x2F;删列秒级完成（不重建表）</td>
+<td><code>b = 2 AND a = 1</code></td>
+<td>a + b</td>
+<td>优化器会重排等值条件</td>
 </tr>
 </tbody></table>
-<h2 id="11-分库分表扩容实战：从-8-表到-16-表"><a href="#11-分库分表扩容实战：从-8-表到-16-表" class="headerlink" title="11. 分库分表扩容实战：从 8 表到 16 表"></a>11. 分库分表扩容实战：从 8 表到 16 表</h2><h3 id="11-1-场景"><a href="#11-1-场景" class="headerlink" title="11.1 场景"></a>11.1 场景</h3><p><code>t_order</code> 按 <code>user_id % 8</code> 分到 8 张表，每表 2000 万行，写 QPS 接近单机上限。需要扩到 16 张表。</p>
-<h3 id="11-2-取模扩容的困境"><a href="#11-2-取模扩容的困境" class="headerlink" title="11.2 取模扩容的困境"></a>11.2 取模扩容的困境</h3><p><strong>原方案</strong>：<code>user_id % 8</code> → 表 <code>t_order_0</code> ~ <code>t_order_7</code>。</p>
-<p><strong>扩到 16 表后</strong>：<code>user_id % 16</code> → 表 <code>t_order_0</code> ~ <code>t_order_15</code>。</p>
-<p><strong>问题</strong>：<strong>几乎所有数据都要迁移</strong>——user_id&#x3D;9 原来在 t_order_1，现在应该在 t_order_9；user_id&#x3D;17 原来在 t_order_1，现在也在 t_order_1（因为 17 % 16 &#x3D; 1）……只有 <code>user_id % 8 == user_id % 16</code> 的记录不用迁移（即 user_id % 16 &lt; 8 的记录），约占 50%。</p>
-<h3 id="11-3-双写迁移方案"><a href="#11-3-双写迁移方案" class="headerlink" title="11.3 双写迁移方案"></a>11.3 双写迁移方案</h3><pre class="mermaid">flowchart LR
-    P1[阶段1 双写] --> P2[阶段2 存量迁移]
-    P2 --> P3[阶段3 对账]
-    P3 --> P4[阶段4 灰度切读]
-    P4 --> P5[阶段5 停写老表]</pre>
-
-<p><strong>阶段 1：双写（1 周前）</strong></p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 写操作：同时写老分片和新分片</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">createOrder</span><span class="params">(Order order)</span> &#123;</span><br><span class="line">    <span class="type">long</span> <span class="variable">userId</span> <span class="operator">=</span> order.getUserId();</span><br><span class="line">    <span class="type">long</span> <span class="variable">oldShard</span> <span class="operator">=</span> userId % <span class="number">8</span>;</span><br><span class="line">    <span class="type">long</span> <span class="variable">newShard</span> <span class="operator">=</span> userId % <span class="number">16</span>;</span><br><span class="line"></span><br><span class="line">    <span class="comment">// 写老表</span></span><br><span class="line">    orderMapper.insertOld(order, oldShard);</span><br><span class="line">    <span class="comment">// 写新表（异步 MQ，失败重试）</span></span><br><span class="line">    mqProducer.send(<span class="string">&quot;order-double-write&quot;</span>, order);</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="comment">// MQ 消费者写新表</span></span><br><span class="line"><span class="meta">@KafkaListener(topics = &quot;order-double-write&quot;)</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">doubleWriteConsumer</span><span class="params">(Order order)</span> &#123;</span><br><span class="line">    <span class="type">long</span> <span class="variable">newShard</span> <span class="operator">=</span> order.getUserId() % <span class="number">16</span>;</span><br><span class="line">    orderMapper.insertNew(order, newShard);</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<p><strong>阶段 2：存量迁移（1~3 天）</strong></p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 分片迁移任务</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">migrateOldData</span><span class="params">()</span> &#123;</span><br><span class="line">    <span class="keyword">for</span> (<span class="type">long</span> <span class="variable">userId</span> <span class="operator">=</span> <span class="number">1</span>; userId &lt;= maxUserId; userId++) &#123;</span><br><span class="line">        <span class="type">long</span> <span class="variable">oldShard</span> <span class="operator">=</span> userId % <span class="number">8</span>;</span><br><span class="line">        <span class="type">long</span> <span class="variable">newShard</span> <span class="operator">=</span> userId % <span class="number">16</span>;</span><br><span class="line">        <span class="comment">// 如果两个分片相同，不用迁</span></span><br><span class="line">        <span class="keyword">if</span> (oldShard == newShard) <span class="keyword">continue</span>;</span><br><span class="line"></span><br><span class="line">        <span class="comment">// 分批读取老表数据</span></span><br><span class="line">        List&lt;Order&gt; orders = orderMapper.selectByUserFromOld(userId, oldShard);</span><br><span class="line">        <span class="keyword">for</span> (Order order : orders) &#123;</span><br><span class="line">            orderMapper.insertNew(order, newShard);</span><br><span class="line">        &#125;</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<p><strong>优化</strong>：用<strong>映射表</strong>批量迁移，避免逐行：</p>
-<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 记录迁移进度</span></span><br><span class="line"><span class="keyword">CREATE TABLE</span> migration_progress (</span><br><span class="line">    shard_id <span class="type">INT</span> <span class="keyword">PRIMARY KEY</span>,</span><br><span class="line">    last_user_id <span class="type">BIGINT</span>,</span><br><span class="line">    updated_at DATETIME</span><br><span class="line">);</span><br></pre></td></tr></table></figure>
-
-<p><strong>阶段 3：对账（迁移中持续）</strong></p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 定时对账任务，发现差异时以老表为准补齐</span></span><br><span class="line"><span class="meta">@Scheduled(cron = &quot;0 */10 * * * ?&quot;)</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">reconcile</span><span class="params">()</span> &#123;</span><br><span class="line">    <span class="comment">// 随机采样 user_id</span></span><br><span class="line">    <span class="keyword">for</span> (<span class="type">int</span> <span class="variable">i</span> <span class="operator">=</span> <span class="number">0</span>; i &lt; <span class="number">1000</span>; i++) &#123;</span><br><span class="line">        <span class="type">long</span> <span class="variable">userId</span> <span class="operator">=</span> randomUserId();</span><br><span class="line">        <span class="type">long</span> <span class="variable">oldShard</span> <span class="operator">=</span> userId % <span class="number">8</span>;</span><br><span class="line">        <span class="type">long</span> <span class="variable">newShard</span> <span class="operator">=</span> userId % <span class="number">16</span>;</span><br><span class="line">        <span class="keyword">if</span> (oldShard == newShard) <span class="keyword">continue</span>;</span><br><span class="line"></span><br><span class="line">        List&lt;Order&gt; oldOrders = orderMapper.selectByUserFromOld(userId, oldShard);</span><br><span class="line">        List&lt;Order&gt; newOrders = orderMapper.selectByUserFromNew(userId, newShard);</span><br><span class="line"></span><br><span class="line">        <span class="keyword">if</span> (oldOrders.size() != newOrders.size()) &#123;</span><br><span class="line">            <span class="comment">// 差异补齐</span></span><br><span class="line">            syncOrders(oldOrders, newOrders, newShard);</span><br><span class="line">        &#125;</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<p><strong>阶段 4：灰度切读（1 周）</strong></p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 按 user_id 分段切读</span></span><br><span class="line"><span class="keyword">public</span> List&lt;Order&gt; <span class="title function_">queryByUser</span><span class="params">(<span class="type">long</span> userId)</span> &#123;</span><br><span class="line">    <span class="comment">// 灰度比例：1% → 10% → 50% → 100%</span></span><br><span class="line">    <span class="keyword">if</span> (isGray(userId, <span class="number">0.01</span>)) &#123;</span><br><span class="line">        <span class="keyword">return</span> orderMapper.selectByUserFromNew(userId, userId % <span class="number">16</span>);</span><br><span class="line">    &#125;</span><br><span class="line">    <span class="keyword">return</span> orderMapper.selectByUserFromOld(userId, userId % <span class="number">8</span>);</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">private</span> <span class="type">boolean</span> <span class="title function_">isGray</span><span class="params">(<span class="type">long</span> userId, <span class="type">double</span> ratio)</span> &#123;</span><br><span class="line">    <span class="comment">// 用 userId 的后 N 位做灰度判断</span></span><br><span class="line">    <span class="keyword">return</span> (userId % <span class="number">100</span>) &lt; (ratio * <span class="number">100</span>);</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<p><strong>阶段 5：停写老表（切换完成）</strong></p>
+<p><strong>两个补充规则</strong>：</p>
 <ul>
-<li>确认新表承载 100% 流量、无异常；</li>
-<li>停止双写；</li>
-<li>老表只读保留 2 周，兜底；</li>
-<li>2 周后下线老表。</li>
+<li><strong>等值条件顺序无关</strong>：优化器会自动把等值条件按索引列序重排；</li>
+<li><strong>范围条件后面的列”断链”<strong>：<code>a &gt; 1 AND b = 2</code> 中，b 无法用于定位。</strong>等值列放前面、范围列放后面</strong>是联合索引设计的铁律。</li>
 </ul>
-<h3 id="11-4-迁移过程中的问题"><a href="#11-4-迁移过程中的问题" class="headerlink" title="11.4 迁移过程中的问题"></a>11.4 迁移过程中的问题</h3><p><strong>问题 1：迁移速度慢</strong></p>
-<ul>
-<li>单线程迁移 8 张表 × 2000 万行 &#x3D; 1.6 亿行，需要好几天；</li>
-<li><strong>解法</strong>：多线程并行迁移，每个 user_id 独立；或用多台机器分片迁移。</li>
-</ul>
-<p><strong>问题 2：主从延迟</strong></p>
-<ul>
-<li>大批量写入导致从库延迟；</li>
-<li><strong>解法</strong>：迁移限速（每秒 N 条），监控从库延迟，超过阈值暂停。</li>
-</ul>
-<p><strong>问题 3：迁移任务中途失败</strong></p>
-<ul>
-<li><strong>解法</strong>：用 <code>migration_progress</code> 表记录进度，重启后从断点续传。</li>
-</ul>
-<p><strong>问题 4：数据不一致</strong></p>
-<ul>
-<li>双写失败 &#x2F; 迁移遗漏；</li>
-<li><strong>解法</strong>：对账任务 + 每日全量抽样对账。</li>
-</ul>
-<h3 id="11-5-一致性哈希方案的对比"><a href="#11-5-一致性哈希方案的对比" class="headerlink" title="11.5 一致性哈希方案的对比"></a>11.5 一致性哈希方案的对比</h3><p>如果一开始就用<strong>一致性哈希</strong>（见本文「扩容方案」一节），扩 8 → 16 表只需迁移约 <strong>1&#x2F;2 的数据</strong>（其实是 8 个节点变 16 个节点，迁移量 &#x3D; 新节点对应的数据，约 50%）——和取模的迁移量相当。但<strong>如果只是加 1 个节点</strong>（8 → 9），一致性哈希只需迁移约 <strong>1&#x2F;9</strong>，取模则需要迁移 <strong>8&#x2F;9</strong>。</p>
-<p><strong>判断</strong>：</p>
-<ul>
-<li><strong>扩容规律</strong>（如固定翻倍）：取模 + 双写迁移；</li>
-<li><strong>不确定扩容节奏</strong>：一致性哈希 + 虚拟节点。</li>
-</ul>
-<h3 id="11-6-迁移后的清理"><a href="#11-6-迁移后的清理" class="headerlink" title="11.6 迁移后的清理"></a>11.6 迁移后的清理</h3><figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 1. 停止双写（先改代码，再观察 24h）</span></span><br><span class="line"><span class="comment">-- 2. 老表设为只读</span></span><br><span class="line"><span class="keyword">SET</span> <span class="keyword">GLOBAL</span> read_only <span class="operator">=</span> <span class="keyword">ON</span>;  <span class="comment">-- 或直接 REVOKE 写权限</span></span><br><span class="line"></span><br><span class="line"><span class="comment">-- 3. 保留 2 周后删除</span></span><br><span class="line"><span class="keyword">DROP</span> <span class="keyword">TABLE</span> t_order_0_old, t_order_1_old, ..., t_order_7_old;</span><br><span class="line"></span><br><span class="line"><span class="comment">-- 4. 更新 ShardingSphere 配置</span></span><br><span class="line"><span class="comment">-- actual-data-nodes: ds$&#123;0..1&#125;.t_order_$&#123;0..15&#125;</span></span><br></pre></td></tr></table></figure>
+<h4 id="3-6-3-索引下推（ICP）"><a href="#3-6-3-索引下推（ICP）" class="headerlink" title="3.6.3 索引下推（ICP）"></a>3.6.3 索引下推（ICP）</h4><figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 联合索引 (name, age)</span></span><br><span class="line"><span class="keyword">SELECT</span> <span class="operator">*</span> <span class="keyword">FROM</span> t_user <span class="keyword">WHERE</span> name <span class="keyword">LIKE</span> <span class="string">&#x27;张%&#x27;</span> <span class="keyword">AND</span> age <span class="operator">=</span> <span class="number">30</span>;</span><br></pre></td></tr></table></figure>
+
+<pre class="mermaid">sequenceDiagram
+    participant C as 客户端
+    participant E as 引擎层
+    participant S as Server 层
+    participant CI as 聚簇索引
+
+    Note over C,CI: 5.6 之前
+    C->>E: 查询
+    E->>CI: name LIKE '张%' 命中 1 万条, 全部回表
+    CI-->>S: 1 万条完整行
+    S->>S: 过滤 age=30, 剩 50 条
+    Note over C,CI: 5.6 之后 (ICP)
+    C->>E: 查询
+    E->>E: 遍历索引时直接判断 age=30
+    E->>CI: 只回表满足条件的 50 条
+    CI-->>S: 50 条完整行</pre>
+
+<p><code>Extra: Using index condition</code> 即命中 ICP。</p>
+<h4 id="3-6-4-索引与排序"><a href="#3-6-4-索引与排序" class="headerlink" title="3.6.4 索引与排序"></a>3.6.4 索引与排序</h4><figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 联合索引 (a, b, c)</span></span><br><span class="line"><span class="keyword">WHERE</span> a <span class="operator">=</span> <span class="number">1</span> <span class="keyword">ORDER</span> <span class="keyword">BY</span> b      <span class="comment">-- 能用：a 等值确定前缀，b 天然有序 → 免排序</span></span><br><span class="line"><span class="keyword">ORDER</span> <span class="keyword">BY</span> a, b               <span class="comment">-- 能用：整体就是索引序</span></span><br><span class="line"><span class="keyword">WHERE</span> a <span class="operator">=</span> <span class="number">1</span> <span class="keyword">ORDER</span> <span class="keyword">BY</span> b <span class="keyword">DESC</span> <span class="comment">-- 能用：反向扫描</span></span><br><span class="line"><span class="keyword">ORDER</span> <span class="keyword">BY</span> b                  <span class="comment">-- 不行：缺最左列 a</span></span><br></pre></td></tr></table></figure>
+
+<p>看到 <code>Extra: Using filesort</code> 就要警惕——它通常意味着一次额外的排序开销。</p>
+<h2 id="4-写放大与空间：索引是收费的"><a href="#4-写放大与空间：索引是收费的" class="headerlink" title="4. 写放大与空间：索引是收费的"></a>4. 写放大与空间：索引是收费的</h2><h3 id="4-1-实测：0-到-5-个索引的插入耗时"><a href="#4-1-实测：0-到-5-个索引的插入耗时" class="headerlink" title="4.1 实测：0 到 5 个索引的插入耗时"></a>4.1 实测：0 到 5 个索引的插入耗时</h3><p>同一张表结构、插入 30 万行，只改二级索引数量（单线程、同容器、<code>innodb_flush_log_at_trx_commit=1</code>）：</p>
+<table>
+<thead>
+<tr>
+<th>二级索引数</th>
+<th>插入耗时</th>
+<th>相对倍数</th>
+<th>索引占用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>0</td>
+<td>0.451 s</td>
+<td>1.00×</td>
+<td>0</td>
+</tr>
+<tr>
+<td>1</td>
+<td>0.610 s</td>
+<td>1.35×</td>
+<td>7.5 MB</td>
+</tr>
+<tr>
+<td>2</td>
+<td>0.877 s</td>
+<td>1.94×</td>
+<td>13.0 MB</td>
+</tr>
+<tr>
+<td>3</td>
+<td>1.102 s</td>
+<td>2.44×</td>
+<td>18.5 MB</td>
+</tr>
+<tr>
+<td>4</td>
+<td>1.299 s</td>
+<td>2.88×</td>
+<td>28.1 MB</td>
+</tr>
+<tr>
+<td>5</td>
+<td><strong>1.882 s</strong></td>
+<td><strong>4.17×</strong></td>
+<td>—（统计未刷新）</td>
+</tr>
+</tbody></table>
+<p><strong>五个索引让写入慢了 4.2 倍。</strong> 每插入一行，InnoDB 要做：1 次聚簇索引插入 + N 次二级索引插入 + undo&#x2F;redo 记录。每个二级索引都是一棵独立的 B+ 树，都要找位置、可能分裂页。</p>
+<pre class="mermaid">flowchart LR
+    I["INSERT one row"] --> C["Clustered index&lt;br/>find leaf, maybe split"]
+    I --> S1["Secondary idx 1&lt;br/>find leaf"]
+    I --> S2["Secondary idx 2"]
+    I --> SN["Secondary idx N"]
+    C --> R["redo + undo"]
+    S1 --> R
+    S2 --> R
+    SN --> R
+    R --> F["flush at commit"]</pre>
+
+<h3 id="4-2-空间账"><a href="#4-2-空间账" class="headerlink" title="4.2 空间账"></a>4.2 空间账</h3><p><code>orders</code> 表本体 56.6MB，一个 <code>(status, create_time)</code> 索引就占 21.5MB——**索引是数据的 38%**。300 万行的表如果有 5 个索引，索引体积很容易超过数据本体。</p>
+<p>更要紧的是这些页要一起进 Buffer Pool。池的大小固定（⑦ 会算），索引越多，能缓存的数据页越少，物理读越多。<strong>所以「加索引」在内存上是一笔真实的支出，不是免费的</strong>。</p>
+<h3 id="4-3-深挖：change-buffer-只救非唯一二级索引"><a href="#4-3-深挖：change-buffer-只救非唯一二级索引" class="headerlink" title="4.3 深挖：change buffer 只救非唯一二级索引"></a>4.3 深挖：change buffer 只救非唯一二级索引</h3><p>写放大有一个缓冲机制：<strong>change buffer</strong>。当二级索引页不在内存时，InnoDB 先把变更记在 change buffer 里，等页被读进来时再合并，省掉一次随机读。</p>
+<p>但它有边界：</p>
+<table>
+<thead>
+<tr>
+<th>索引类型</th>
+<th>change buffer 是否生效</th>
+<th>原因</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>非唯一二级索引</td>
+<td>是</td>
+<td>不需要检查唯一性，先记下来</td>
+</tr>
+<tr>
+<td>唯一二级索引</td>
+<td><strong>否</strong></td>
+<td>必须读页确认没有重复值，读都读了，直接改</td>
+</tr>
+<tr>
+<td>聚簇索引（主键）</td>
+<td>否</td>
+<td>聚簇索引的变更本身就是数据变更</td>
+</tr>
+</tbody></table>
+<p>这就是一条常被忽略的工程结论：<strong>「唯一索引」不是免费的约束，它把随机写放大了一倍</strong>。业务上真需要唯一性（防重复下单、幂等键）当然要用，但「顺手加个唯一」的代价要算清楚。</p>
+<p>顺带解释一个常见疑问：为什么批量导入时先把唯一索引去掉、导完再加回去会快？因为省掉的是「每行一次唯一性检查的随机读」。</p>
+<h3 id="4-4-动手验证：测你自己的写放大曲线"><a href="#4-4-动手验证：测你自己的写放大曲线" class="headerlink" title="4.4 动手验证：测你自己的写放大曲线"></a>4.4 动手验证：测你自己的写放大曲线</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">#!/usr/bin/env bash</span></span><br><span class="line"><span class="comment"># 0 到 5 个二级索引，各插 30 万行</span></span><br><span class="line"><span class="keyword">for</span> K <span class="keyword">in</span> 0 1 2 3 4 5; <span class="keyword">do</span></span><br><span class="line">  KEYS=<span class="string">&quot;&quot;</span></span><br><span class="line">  [ <span class="variable">$K</span> -ge 1 ] &amp;&amp; KEYS=<span class="string">&quot;<span class="variable">$KEYS</span>, KEY i1 (user_id)&quot;</span></span><br><span class="line">  [ <span class="variable">$K</span> -ge 2 ] &amp;&amp; KEYS=<span class="string">&quot;<span class="variable">$KEYS</span>, KEY i2 (status)&quot;</span></span><br><span class="line">  [ <span class="variable">$K</span> -ge 3 ] &amp;&amp; KEYS=<span class="string">&quot;<span class="variable">$KEYS</span>, KEY i3 (create_time)&quot;</span></span><br><span class="line">  [ <span class="variable">$K</span> -ge 4 ] &amp;&amp; KEYS=<span class="string">&quot;<span class="variable">$KEYS</span>, KEY i4 (amount)&quot;</span></span><br><span class="line">  [ <span class="variable">$K</span> -ge 5 ] &amp;&amp; KEYS=<span class="string">&quot;<span class="variable">$KEYS</span>, KEY i5 (remark(20))&quot;</span></span><br><span class="line">  docker <span class="built_in">exec</span> -i mysql-lab mysql -uroot -plab123 lab 2&gt;/dev/null &lt;&lt;<span class="string">SQL</span></span><br><span class="line"><span class="string">SET SESSION cte_max_recursion_depth = 300001;</span></span><br><span class="line"><span class="string">DROP TABLE IF EXISTS w$K;</span></span><br><span class="line"><span class="string">CREATE TABLE w$K (</span></span><br><span class="line"><span class="string">  id BIGINT PRIMARY KEY AUTO_INCREMENT, user_id INT NOT NULL, status TINYINT NOT NULL,</span></span><br><span class="line"><span class="string">  amount DECIMAL(10,2) NOT NULL, create_time DATETIME NOT NULL, remark VARCHAR(64) NOT NULL</span></span><br><span class="line"><span class="string">  $KEYS) ENGINE=InnoDB;</span></span><br><span class="line"><span class="string">SET @s := SYSDATE(6);</span></span><br><span class="line"><span class="string">INSERT INTO w$K (user_id, status, amount, create_time, remark)</span></span><br><span class="line"><span class="string">WITH RECURSIVE seq(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM seq WHERE n &lt; 300000)</span></span><br><span class="line"><span class="string">SELECT n % 5000, n % 10, ROUND(10 + (n % 900)*0.37, 2), NOW() - INTERVAL n SECOND,</span></span><br><span class="line"><span class="string">       CONCAT(&#x27;order-&#x27;, n) FROM seq;</span></span><br><span class="line"><span class="string">SET @e := SYSDATE(6);</span></span><br><span class="line"><span class="string">SELECT CONCAT(&#x27;indexes=$K seconds=&#x27;, ROUND(TIMESTAMPDIFF(MICROSECOND,@s,@e)/1000000,3));</span></span><br><span class="line"><span class="string">SQL</span></span><br><span class="line"><span class="keyword">done</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>预期观察点</strong>：耗时随索引数单调上升，5 个索引时约为 0 索引的 4 倍；同时 <code>information_schema.tables</code> 的 <code>index_length</code> 也在涨。</p>
+<hr>
+<blockquote>
+<p><strong>MySQL 系列</strong>：<a href="/post/32511a71.html">架构与索引原理</a> · <a href="/post/d65d7254.html">索引实践与查询优化</a> · <a href="/post/88fb6d0c.html">事务、MVCC 与日志</a> · <a href="/post/d090a538.html">锁、死锁与 DDL</a> · <a href="/post/51687861.html">高可用与备份</a> · <a href="/post/f8f36186.html">分库分表与设计</a></p>
+</blockquote>
 
       
     </div>
