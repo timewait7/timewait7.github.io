@@ -2340,13 +2340,13 @@
 
 <p><img src="/../../assets/tools/Git%20%E5%8E%9F%E7%90%86%E4%B8%8E%E5%AE%9E%E8%B7%B5/image-20241229230127060.png" alt="rebase 后 fast-forward 合并"></p>
 <p><strong>总结</strong>：<code>git rebase</code> 整理了提交历史，使提交历史更加<strong>线性</strong>，但是<strong>丢失了原本的提交记录</strong>（提交被重写）。如果某个分支已经推送到远程仓库、并且其他人已经拉取了该分支并在其上提交了变更，对这种分支执行 <code>git rebase</code> 会让情况变得非常复杂。因此最佳实践就是：只把 <code>git rebase</code> 命令用于推送前整理提交历史，并且只在从未推送至公共仓库的提交上执行变基命令。</p>
-<h2 id="8-实用脚本"><a href="#8-实用脚本" class="headerlink" title="8. 实用脚本"></a>8. 实用脚本</h2><h3 id="批量删除分支"><a href="#批量删除分支" class="headerlink" title="批量删除分支"></a>批量删除分支</h3><p>删除所有以 <code>feature_</code> 开头的分支：</p>
+<h2 id="8-实用脚本"><a href="#8-实用脚本" class="headerlink" title="8. 实用脚本"></a>8. 实用脚本</h2><h3 id="8-1-批量删除分支"><a href="#8-1-批量删除分支" class="headerlink" title="8.1 批量删除分支"></a>8.1 批量删除分支</h3><p>删除所有以 <code>feature_</code> 开头的分支：</p>
 <figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">$ git branch | grep <span class="string">&#x27;feature_&#x27;</span> | xargs git branch -d/-D</span><br></pre></td></tr></table></figure>
 
-<h3 id="统计代码量"><a href="#统计代码量" class="headerlink" title="统计代码量"></a>统计代码量</h3><p>统计某作者在指定时间段的增删行数：</p>
+<h3 id="8-2-统计代码量"><a href="#8-2-统计代码量" class="headerlink" title="8.2 统计代码量"></a>8.2 统计代码量</h3><p>统计某作者在指定时间段的增删行数：</p>
 <figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">$ git <span class="built_in">log</span> --since=<span class="string">&quot;2021-08-01&quot;</span> --<span class="keyword">until</span>=<span class="string">&quot;2023-05-31&quot;</span> --author=<span class="string">&quot;linfeng&quot;</span> --pretty=format: --numstat | awk <span class="string">&#x27; &#123; add += $1; subs += $2; loc += $1 - $2 &#125; END &#123; printf &quot;added lines: %s, removed lines: %s, total lines: %s\n&quot;, add, subs, loc &#125;&#x27;</span></span><br></pre></td></tr></table></figure>
 
-<h3 id="清理包含敏感信息的提交"><a href="#清理包含敏感信息的提交" class="headerlink" title="清理包含敏感信息的提交"></a>清理包含敏感信息的提交</h3><p>历史提交里写过密码、密钥？改了文件并提交只能让后面的提交不再包含它，历史里的敏感信息必须重写历史清除：</p>
+<h3 id="8-3-清理包含敏感信息的提交"><a href="#8-3-清理包含敏感信息的提交" class="headerlink" title="8.3 清理包含敏感信息的提交"></a>8.3 清理包含敏感信息的提交</h3><p>历史提交里写过密码、密钥？改了文件并提交只能让后面的提交不再包含它，历史里的敏感信息必须重写历史清除：</p>
 <figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br></pre></td><td class="code"><pre><span class="line">1. 列出所有包含敏感信息提交的分支或tag：`git branch(tag) -a --contains commitID`</span><br><span class="line"></span><br><span class="line">2. 编写replacements.txt，内容：敏感信息==&gt;替换文本</span><br><span class="line"></span><br><span class="line">3. 利用replacements.txt替换本地仓库所有的敏感信息：`git filter-repo --replace-text replacements.txt(完整路径) --replace-refs delete-no-add --force`</span><br><span class="line"></span><br><span class="line">4. 上一步会删除对远程仓库的跟踪，执行 `git remote add origin 仓库地址` 重新跟踪</span><br><span class="line"></span><br><span class="line">5. `git push origin 分支（第1步查出来的分支） --force`</span><br><span class="line"></span><br><span class="line">   如果分支有共性，比如都以 feature 开头，可以用以下脚本快速 push（需在本地仓库的根目录下执行）：</span><br><span class="line"></span><br><span class="line"><span class="comment">#!/bin/bash</span></span><br><span class="line"><span class="keyword">for</span> branch <span class="keyword">in</span> $(git for-each-ref --format=<span class="string">&quot;%(refname:short)&quot;</span> refs/heads/feature/*)</span><br><span class="line"><span class="keyword">do</span></span><br><span class="line">  <span class="built_in">echo</span> <span class="string">&quot;强制推送分支:<span class="variable">$branch</span>&quot;</span></span><br><span class="line">  git push origin <span class="string">&quot;<span class="variable">$branch</span>:<span class="variable">$branch</span>&quot;</span> --force</span><br><span class="line"><span class="keyword">done</span></span><br></pre></td></tr></table></figure>
 
 <p>⚠️ 注意两点：</p>
@@ -2357,9 +2357,6 @@
 
 <ul>
 <li>重写历史会改变所有后续提交的哈希，务必提前通知协作者：<strong>旧分支必须被强制更新或重新克隆</strong>，避免把清理前的提交重新推回远程。</li>
-</ul>
-<h2 id="9-附录"><a href="#9-附录" class="headerlink" title="9. 附录"></a>9. 附录</h2><ul>
-<li><span class="exturl" data-url="aHR0cHM6Ly9naXQtc2NtLmNvbS9jaGVhdC1zaGVldA==">Git Cheat Sheet<i class="fa fa-external-link-alt"></i></span></li>
 </ul>
 
       
@@ -3126,14 +3123,14 @@
       <i class="fa fa-chart-line"></i>
     </span>
       <span>Word count total: </span>
-    <span title="Word count total">372k</span>
+    <span title="Word count total">365k</span>
   </span>
   <span class="post-meta-item">
     <span class="post-meta-item-icon">
       <i class="fa fa-coffee"></i>
     </span>
       <span>Reading time total &asymp;</span>
-    <span title="Reading time total">22:33</span>
+    <span title="Reading time total">22:09</span>
   </span>
 </div>
   <div class="powered-by">Powered by <span class="exturl" data-url="aHR0cHM6Ly9oZXhvLmlv">Hexo</span> & <span class="exturl" data-url="aHR0cHM6Ly90aGVtZS1uZXh0LmpzLm9yZw==">NexT.Gemini</span>
