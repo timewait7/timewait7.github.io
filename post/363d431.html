@@ -21,7 +21,7 @@
 
     <meta name="description" content="倒排索引与写入链路、分片与查询流程、集群治理，以及深分页的三套方案与踩坑。  1. 原理：倒排索引、写入链路、分片与查询1.1 倒排索引：ES 快的根本原因正排索引（MySQL 的方式）是“文档 → 词”的映射，查“包含某词的文档”需要遍历所有文档。倒排索引是“词 → 文档 ID 列表”的映射，直接定位。 flowchart LR     subgraph Forward[&quot;正排索引 (文档 →">
 <meta property="og:type" content="article">
-<meta property="og:title" content="Elasticsearch 原理、优化与深分页">
+<meta property="og:title" content="Elasticsearch 原理与深分页">
 <meta property="og:url" content="http://timewait7.github.io/post/363d431.html">
 <meta property="og:site_name" content="知行栈">
 <meta property="og:description" content="倒排索引与写入链路、分片与查询流程、集群治理，以及深分页的三套方案与踩坑。  1. 原理：倒排索引、写入链路、分片与查询1.1 倒排索引：ES 快的根本原因正排索引（MySQL 的方式）是“文档 → 词”的映射，查“包含某词的文档”需要遍历所有文档。倒排索引是“词 → 文档 ID 列表”的映射，直接定位。 flowchart LR     subgraph Forward[&quot;正排索引 (文档 →">
@@ -35,10 +35,10 @@
 <link rel="canonical" href="http://timewait7.github.io/post/363d431.html">
 
 
-<script class="next-config" data-name="page" type="application/json">{"sidebar":"","isHome":false,"isPost":true,"lang":"en","comments":true,"permalink":"http://timewait7.github.io/post/363d431.html","path":"post/363d431.html","title":"Elasticsearch 原理、优化与深分页"}</script>
+<script class="next-config" data-name="page" type="application/json">{"sidebar":"","isHome":false,"isPost":true,"lang":"en","comments":true,"permalink":"http://timewait7.github.io/post/363d431.html","path":"post/363d431.html","title":"Elasticsearch 原理与深分页"}</script>
 
 <script class="next-config" data-name="calendar" type="application/json">""</script>
-<title>Elasticsearch 原理、优化与深分页 | 知行栈</title>
+<title>Elasticsearch 原理与深分页 | 知行栈</title>
   
 
 
@@ -182,7 +182,7 @@
       <div class="sidebar-panel-container">
         <!--noindex-->
         <div class="post-toc-wrap sidebar-panel">
-            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#1-%E5%8E%9F%E7%90%86%EF%BC%9A%E5%80%92%E6%8E%92%E7%B4%A2%E5%BC%95%E3%80%81%E5%86%99%E5%85%A5%E9%93%BE%E8%B7%AF%E3%80%81%E5%88%86%E7%89%87%E4%B8%8E%E6%9F%A5%E8%AF%A2"><span class="nav-text">1. 原理：倒排索引、写入链路、分片与查询</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#1-1-%E5%80%92%E6%8E%92%E7%B4%A2%E5%BC%95%EF%BC%9AES-%E5%BF%AB%E7%9A%84%E6%A0%B9%E6%9C%AC%E5%8E%9F%E5%9B%A0"><span class="nav-text">1.1 倒排索引：ES 快的根本原因</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#1-1-1-%E6%B7%B1%E6%8C%96%EF%BC%9A%E4%B8%BA%E4%BB%80%E4%B9%88-Lucene-%E6%AE%B5%E4%B8%8D%E5%8F%AF%E5%8F%98%E6%98%AF%E5%A5%BD%E4%BA%8B"><span class="nav-text">1.1.1 深挖：为什么 Lucene 段不可变是好事</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-2-%E5%86%99%E5%85%A5%E9%93%BE%E8%B7%AF%EF%BC%9A%E4%BB%8E%E6%96%87%E6%A1%A3%E5%88%B0-Segment"><span class="nav-text">1.2 写入链路：从文档到 Segment</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#1-2-1-%E6%B7%B1%E6%8C%96%EF%BC%9A%E4%B8%80%E6%AC%A1%E5%86%99%E5%85%A5%E7%9A%84%E4%B8%89%E6%AE%B5%E5%BC%8F%E6%97%85%E7%A8%8B"><span class="nav-text">1.2.1 深挖：一次写入的三段式旅程</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-2-2-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E4%BA%B2%E7%9C%BC%E7%9C%8B%E5%88%B0%E3%80%8C%E8%BF%91%E5%AE%9E%E6%97%B6%E3%80%8D"><span class="nav-text">1.2.2 动手验证：亲眼看到「近实时」</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-2-3-%E6%B7%B1%E6%8C%96%EF%BC%9A%E4%B8%8E-MySQL-WAL-%E7%9A%84%E5%AF%B9%E7%85%A7"><span class="nav-text">1.2.3 深挖：与 MySQL WAL 的对照</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-3-%E5%88%86%E7%89%87%E3%80%81%E5%89%AF%E6%9C%AC%E4%B8%8E%E8%B7%AF%E7%94%B1"><span class="nav-text">1.3 分片、副本与路由</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#1-3-1-%E6%B7%B1%E6%8C%96%EF%BC%9A%E4%B8%BB%E5%88%86%E7%89%87%E6%95%B0%E4%B8%BA%E4%BB%80%E4%B9%88%E4%B8%8D%E5%8F%AF%E5%8F%98"><span class="nav-text">1.3.1 深挖：主分片数为什么不可变</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-3-2-%E6%B7%B1%E6%8C%96%EF%BC%9A%E5%89%AF%E6%9C%AC%E2%80%94%E2%80%94%E8%AF%BB%E6%89%A9%E5%B1%95-%E6%95%85%E9%9A%9C%E8%BD%AC%E7%A7%BB"><span class="nav-text">1.3.2 深挖：副本——读扩展 + 故障转移</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-3-3-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E7%9C%8B%E5%88%86%E7%89%87%E5%88%86%E5%B8%83%E4%B8%8E%E8%B7%AF%E7%94%B1"><span class="nav-text">1.3.3 动手验证：看分片分布与路由</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-4-%E6%9F%A5%E8%AF%A2%E6%B5%81%E7%A8%8B%EF%BC%9AQuery-Then-Fetch"><span class="nav-text">1.4 查询流程：Query Then Fetch</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#1-4-1-%E6%B7%B1%E6%8C%96%EF%BC%9Afrom-size-%E4%B8%BA%E4%BB%80%E4%B9%88%E5%8F%AA%E8%83%BD-1-%E4%B8%87%E8%A1%8C"><span class="nav-text">1.4.1 深挖：from+size 为什么只能 1 万行</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-4-2-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E5%A4%8D%E7%8E%B0%E6%8A%A5%E9%94%99%E4%B8%8E-search-after-%E7%BF%BB%E9%A1%B5"><span class="nav-text">1.4.2 动手验证：复现报错与 search_after 翻页</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-4-3-%E9%81%BF%E5%9D%91%EF%BC%9Asearch-after-%E7%9A%84%E6%8E%92%E5%BA%8F%E5%80%BC%E9%99%B7%E9%98%B1"><span class="nav-text">1.4.3 避坑：search_after 的排序值陷阱</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-5-%E8%81%9A%E5%90%88%EF%BC%9A%E5%85%88%E5%B1%80%E9%83%A8%E5%90%8E%E5%BD%92%E5%B9%B6"><span class="nav-text">1.5 聚合：先局部后归并</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#1-5-1-%E8%81%9A%E5%90%88%E7%9A%84%E4%B8%A4%E6%AD%A5%E6%A8%A1%E5%9E%8B"><span class="nav-text">1.5.1 聚合的两步模型</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-5-2-%E4%B8%89%E6%8B%9B%E5%BA%94%E5%AF%B9%E9%AB%98%E5%9F%BA%E6%95%B0%E8%81%9A%E5%90%88"><span class="nav-text">1.5.2 三招应对高基数聚合</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-5-3-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E7%9C%8B%E8%81%9A%E5%90%88%E7%9A%84%E6%89%A7%E8%A1%8C%E4%B8%8E%E5%86%85%E5%AD%98"><span class="nav-text">1.5.3 动手验证：看聚合的执行与内存</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-6-BM25-%E8%AF%84%E5%88%86%E7%AE%97%E6%B3%95"><span class="nav-text">1.6 BM25 评分算法</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-7-%E9%9B%86%E7%BE%A4%E5%81%A5%E5%BA%B7%EF%BC%9A%E4%B8%89%E8%89%B2%E7%8A%B6%E6%80%81%E4%B8%8E%E8%84%91%E8%A3%82"><span class="nav-text">1.7 集群健康：三色状态与脑裂</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#1-7-1-%E4%B8%89%E8%89%B2%E5%81%A5%E5%BA%B7%E7%9A%84%E7%9C%9F%E5%AE%9E%E5%90%AB%E4%B9%89"><span class="nav-text">1.7.1 三色健康的真实含义</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-7-2-%E8%84%91%E8%A3%82%EF%BC%9A%E9%9B%86%E7%BE%A4%E6%9C%80%E5%A4%A7%E7%9A%84%E5%AE%89%E5%85%A8%E9%A3%8E%E9%99%A9"><span class="nav-text">1.7.2 脑裂：集群最大的安全风险</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-7-3-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E5%A4%8D%E7%8E%B0-yellow-%E4%B8%8E%E7%90%86%E8%A7%A3-unassigned"><span class="nav-text">1.7.3 动手验证：复现 yellow 与理解 unassigned</span></a></li></ol></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#2-%E6%95%B0%E6%8D%AE%E5%90%8C%E6%AD%A5%E4%B8%8E%E4%B8%80%E8%87%B4%E6%80%A7%EF%BC%9AMySQL-%E5%88%B0-ES-%E6%80%8E%E4%B9%88%E4%BF%9D%E8%AF%81%E4%B8%8D%E4%B8%A2"><span class="nav-text">2. 数据同步与一致性：MySQL 到 ES 怎么保证不丢</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#2-1-%E4%B8%BA%E4%BB%80%E4%B9%88%E9%9A%BE%EF%BC%9A%E4%B8%A4%E4%B8%AA%E7%B3%BB%E7%BB%9F%E6%B2%A1%E6%9C%89%E5%90%8C%E4%B8%80%E4%BA%8B%E5%8A%A1"><span class="nav-text">2.1 为什么难：两个系统没有同一事务</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-2-%E4%B8%89%E7%A7%8D%E6%96%B9%E6%A1%88%E5%AF%B9%E6%AF%94"><span class="nav-text">2.2 三种方案对比</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-3-%E6%9C%80%E7%BB%88%E4%B8%80%E8%87%B4%E6%80%A7%E5%85%9C%E5%BA%95%EF%BC%9A%E5%AF%B9%E8%B4%A6%E4%B8%8E%E4%BF%AE%E5%A4%8D"><span class="nav-text">2.3 最终一致性兜底：对账与修复</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-4-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E4%BD%93%E9%AA%8C%E3%80%8C%E5%8F%8C%E5%86%99%E3%80%8D%E7%9A%84%E8%84%86%E5%BC%B1"><span class="nav-text">2.4 动手验证：体验「双写」的脆弱</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-5-%E4%B8%8E-MySQL-%E4%B8%BB%E4%BB%8E%E7%9A%84%E5%AF%B9%E7%85%A7%EF%BC%88%E8%B7%A8%E7%AF%87%E8%81%94%E5%8A%A8%EF%BC%89"><span class="nav-text">2.5 与 MySQL 主从的对照（跨篇联动）</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#3-%E4%BB%80%E4%B9%88%E6%98%AF%E6%B7%B1%E5%88%86%E9%A1%B5%E9%97%AE%E9%A2%98"><span class="nav-text">3. 什么是深分页问题</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#4-%E4%B8%BA%E4%BB%80%E4%B9%88-from-size-%E6%B7%B1%E5%88%86%E9%A1%B5%E4%BC%9A%E6%8A%A5%E9%94%99"><span class="nav-text">4. 为什么 from + size 深分页会报错</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#4-1-%E5%88%86%E5%B8%83%E5%BC%8F%E5%88%86%E9%A1%B5%E7%9A%84%E6%89%A7%E8%A1%8C%E8%BF%87%E7%A8%8B"><span class="nav-text">4.1 分布式分页的执行过程</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-2-%E9%97%AE%E9%A2%98%E6%9C%AC%E8%B4%A8"><span class="nav-text">4.2 问题本质</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-3-%E4%B8%80%E4%B8%AA%E7%9B%B4%E8%A7%82%E7%9A%84%E4%BE%8B%E5%AD%90"><span class="nav-text">4.3 一个直观的例子</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-4-%E4%BF%9D%E6%8A%A4%E6%9C%BA%E5%88%B6"><span class="nav-text">4.4 保护机制</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#5-%E4%B8%BA%E4%BB%80%E4%B9%88%E4%B8%8D%E5%BB%BA%E8%AE%AE%E7%9B%B4%E6%8E%A5%E8%B0%83%E5%A4%A7-max-result-window"><span class="nav-text">5. 为什么不建议直接调大 max_result_window</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#6-%E6%96%B9%E6%A1%88%E4%B8%80%EF%BC%9Asearch-after"><span class="nav-text">6. 方案一：search_after</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#6-1-%E6%A0%B8%E5%BF%83%E6%80%9D%E6%83%B3"><span class="nav-text">6.1 核心思想</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-2-%E4%BD%BF%E7%94%A8%E5%89%8D%E6%8F%90%EF%BC%9A%E5%BF%85%E9%A1%BB%E6%9C%89%E5%94%AF%E4%B8%80%E6%8E%92%E5%BA%8F%E5%AD%97%E6%AE%B5"><span class="nav-text">6.2 使用前提：必须有唯一排序字段</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-3-%E5%AE%8C%E6%95%B4%E7%A4%BA%E4%BE%8B"><span class="nav-text">6.3 完整示例</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-4-%E5%AE%A2%E6%88%B7%E7%AB%AF%E6%89%A7%E8%A1%8C%E8%BF%87%E7%A8%8B"><span class="nav-text">6.4 客户端执行过程</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-5-%E5%88%86%E5%B8%83%E5%BC%8F%E5%8F%96%E6%95%B0%E8%BF%87%E7%A8%8B"><span class="nav-text">6.5 分布式取数过程</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-6-%E7%89%B9%E7%82%B9"><span class="nav-text">6.6 特点</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-7-%E7%BC%BA%E7%82%B9"><span class="nav-text">6.7 缺点</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#7-%E6%96%B9%E6%A1%88%E4%BA%8C%EF%BC%9Ascroll"><span class="nav-text">7. 方案二：scroll</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#7-1-%E6%A0%B8%E5%BF%83%E6%80%9D%E6%83%B3"><span class="nav-text">7.1 核心思想</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-2-%E5%AE%8C%E6%95%B4%E7%A4%BA%E4%BE%8B"><span class="nav-text">7.2 完整示例</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-3-%E5%AE%A2%E6%88%B7%E7%AB%AF%E6%89%A7%E8%A1%8C%E8%BF%87%E7%A8%8B"><span class="nav-text">7.3 客户端执行过程</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-4-%E5%88%86%E5%B8%83%E5%BC%8F%E5%8F%96%E6%95%B0%E8%BF%87%E7%A8%8B"><span class="nav-text">7.4 分布式取数过程</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-5-%E7%89%B9%E7%82%B9"><span class="nav-text">7.5 特点</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-6-%E7%BC%BA%E7%82%B9"><span class="nav-text">7.6 缺点</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#8-%E6%96%B9%E6%A1%88%E4%B8%89%EF%BC%9APIT-search-after"><span class="nav-text">8. 方案三：PIT + search_after</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#8-1-%E6%A0%B8%E5%BF%83%E6%80%9D%E6%83%B3"><span class="nav-text">8.1 核心思想</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-2-%E5%AE%8C%E6%95%B4%E7%A4%BA%E4%BE%8B"><span class="nav-text">8.2 完整示例</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-3-%E5%AE%A2%E6%88%B7%E7%AB%AF%E6%89%A7%E8%A1%8C%E8%BF%87%E7%A8%8B"><span class="nav-text">8.3 客户端执行过程</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-4-%E5%88%86%E5%B8%83%E5%BC%8F%E5%8F%96%E6%95%B0%E8%BF%87%E7%A8%8B"><span class="nav-text">8.4 分布式取数过程</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-5-%E7%89%B9%E7%82%B9"><span class="nav-text">8.5 特点</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-6-%E4%BC%98%E5%8A%BF"><span class="nav-text">8.6 优势</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#9-%E4%B8%89%E7%A7%8D%E6%96%B9%E6%A1%88%E5%AF%B9%E6%AF%94%E4%B8%8E%E9%80%89%E5%9E%8B"><span class="nav-text">9. 三种方案对比与选型</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#9-1-%E5%AF%B9%E6%AF%94%E8%A1%A8"><span class="nav-text">9.1 对比表</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-2-%E9%80%89%E5%9E%8B%E5%86%B3%E7%AD%96%E5%9B%BE"><span class="nav-text">9.2 选型决策图</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-3-%E9%80%89%E5%9E%8B%E5%BB%BA%E8%AE%AE"><span class="nav-text">9.3 选型建议</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-4-%E4%B8%80%E5%8F%A5%E8%AF%9D%E8%AE%B0%E4%BD%8F%E4%B8%89%E7%A7%8D%E6%96%B9%E6%A1%88"><span class="nav-text">9.4 一句话记住三种方案</span></a></li></ol></li></ol></div>
+            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#1-%E5%8E%9F%E7%90%86%EF%BC%9A%E5%80%92%E6%8E%92%E7%B4%A2%E5%BC%95%E3%80%81%E5%86%99%E5%85%A5%E9%93%BE%E8%B7%AF%E3%80%81%E5%88%86%E7%89%87%E4%B8%8E%E6%9F%A5%E8%AF%A2"><span class="nav-text">1. 原理：倒排索引、写入链路、分片与查询</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#1-1-%E5%80%92%E6%8E%92%E7%B4%A2%E5%BC%95%EF%BC%9AES-%E5%BF%AB%E7%9A%84%E6%A0%B9%E6%9C%AC%E5%8E%9F%E5%9B%A0"><span class="nav-text">1.1 倒排索引：ES 快的根本原因</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#1-1-1-%E6%B7%B1%E6%8C%96%EF%BC%9A%E4%B8%BA%E4%BB%80%E4%B9%88-Lucene-%E6%AE%B5%E4%B8%8D%E5%8F%AF%E5%8F%98%E6%98%AF%E5%A5%BD%E4%BA%8B"><span class="nav-text">1.1.1 深挖：为什么 Lucene 段不可变是好事</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-2-%E5%86%99%E5%85%A5%E9%93%BE%E8%B7%AF%EF%BC%9A%E4%BB%8E%E6%96%87%E6%A1%A3%E5%88%B0-Segment"><span class="nav-text">1.2 写入链路：从文档到 Segment</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#1-2-1-%E6%B7%B1%E6%8C%96%EF%BC%9A%E4%B8%80%E6%AC%A1%E5%86%99%E5%85%A5%E7%9A%84%E4%B8%89%E6%AE%B5%E5%BC%8F%E6%97%85%E7%A8%8B"><span class="nav-text">1.2.1 深挖：一次写入的三段式旅程</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-2-2-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E4%BA%B2%E7%9C%BC%E7%9C%8B%E5%88%B0%E3%80%8C%E8%BF%91%E5%AE%9E%E6%97%B6%E3%80%8D"><span class="nav-text">1.2.2 动手验证：亲眼看到「近实时」</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-2-3-%E6%B7%B1%E6%8C%96%EF%BC%9A%E4%B8%8E-MySQL-WAL-%E7%9A%84%E5%AF%B9%E7%85%A7"><span class="nav-text">1.2.3 深挖：与 MySQL WAL 的对照</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-3-%E5%88%86%E7%89%87%E3%80%81%E5%89%AF%E6%9C%AC%E4%B8%8E%E8%B7%AF%E7%94%B1"><span class="nav-text">1.3 分片、副本与路由</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#1-3-1-%E6%B7%B1%E6%8C%96%EF%BC%9A%E4%B8%BB%E5%88%86%E7%89%87%E6%95%B0%E4%B8%BA%E4%BB%80%E4%B9%88%E4%B8%8D%E5%8F%AF%E5%8F%98"><span class="nav-text">1.3.1 深挖：主分片数为什么不可变</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-3-2-%E6%B7%B1%E6%8C%96%EF%BC%9A%E5%89%AF%E6%9C%AC%E2%80%94%E2%80%94%E8%AF%BB%E6%89%A9%E5%B1%95-%E6%95%85%E9%9A%9C%E8%BD%AC%E7%A7%BB"><span class="nav-text">1.3.2 深挖：副本——读扩展 + 故障转移</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-3-3-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E7%9C%8B%E5%88%86%E7%89%87%E5%88%86%E5%B8%83%E4%B8%8E%E8%B7%AF%E7%94%B1"><span class="nav-text">1.3.3 动手验证：看分片分布与路由</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-4-%E6%9F%A5%E8%AF%A2%E6%B5%81%E7%A8%8B%EF%BC%9AQuery-Then-Fetch"><span class="nav-text">1.4 查询流程：Query Then Fetch</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#1-4-1-%E6%B7%B1%E6%8C%96%EF%BC%9Afrom-size-%E4%B8%BA%E4%BB%80%E4%B9%88%E5%8F%AA%E8%83%BD-1-%E4%B8%87%E8%A1%8C"><span class="nav-text">1.4.1 深挖：from+size 为什么只能 1 万行</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-4-2-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E5%A4%8D%E7%8E%B0%E6%8A%A5%E9%94%99%E4%B8%8E-search-after-%E7%BF%BB%E9%A1%B5"><span class="nav-text">1.4.2 动手验证：复现报错与 search_after 翻页</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-4-3-%E9%81%BF%E5%9D%91%EF%BC%9Asearch-after-%E7%9A%84%E6%8E%92%E5%BA%8F%E5%80%BC%E9%99%B7%E9%98%B1"><span class="nav-text">1.4.3 避坑：search_after 的排序值陷阱</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-5-%E8%81%9A%E5%90%88%EF%BC%9A%E5%85%88%E5%B1%80%E9%83%A8%E5%90%8E%E5%BD%92%E5%B9%B6"><span class="nav-text">1.5 聚合：先局部后归并</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#1-5-1-%E8%81%9A%E5%90%88%E7%9A%84%E4%B8%A4%E6%AD%A5%E6%A8%A1%E5%9E%8B"><span class="nav-text">1.5.1 聚合的两步模型</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-5-2-%E4%B8%89%E6%8B%9B%E5%BA%94%E5%AF%B9%E9%AB%98%E5%9F%BA%E6%95%B0%E8%81%9A%E5%90%88"><span class="nav-text">1.5.2 三招应对高基数聚合</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-5-3-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E7%9C%8B%E8%81%9A%E5%90%88%E7%9A%84%E6%89%A7%E8%A1%8C%E4%B8%8E%E5%86%85%E5%AD%98"><span class="nav-text">1.5.3 动手验证：看聚合的执行与内存</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-6-BM25-%E8%AF%84%E5%88%86%E7%AE%97%E6%B3%95"><span class="nav-text">1.6 BM25 评分算法</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-7-%E9%9B%86%E7%BE%A4%E5%81%A5%E5%BA%B7%EF%BC%9A%E4%B8%89%E8%89%B2%E7%8A%B6%E6%80%81%E4%B8%8E%E8%84%91%E8%A3%82"><span class="nav-text">1.7 集群健康：三色状态与脑裂</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#1-7-1-%E4%B8%89%E8%89%B2%E5%81%A5%E5%BA%B7%E7%9A%84%E7%9C%9F%E5%AE%9E%E5%90%AB%E4%B9%89"><span class="nav-text">1.7.1 三色健康的真实含义</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-7-2-%E8%84%91%E8%A3%82%EF%BC%9A%E9%9B%86%E7%BE%A4%E6%9C%80%E5%A4%A7%E7%9A%84%E5%AE%89%E5%85%A8%E9%A3%8E%E9%99%A9"><span class="nav-text">1.7.2 脑裂：集群最大的安全风险</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-7-3-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E5%A4%8D%E7%8E%B0-yellow-%E4%B8%8E%E7%90%86%E8%A7%A3-unassigned"><span class="nav-text">1.7.3 动手验证：复现 yellow 与理解 unassigned</span></a></li></ol></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#2-%E6%95%B0%E6%8D%AE%E5%90%8C%E6%AD%A5%E4%B8%8E%E4%B8%80%E8%87%B4%E6%80%A7%EF%BC%9AMySQL-%E5%88%B0-ES-%E6%80%8E%E4%B9%88%E4%BF%9D%E8%AF%81%E4%B8%8D%E4%B8%A2"><span class="nav-text">2. 数据同步与一致性：MySQL 到 ES 怎么保证不丢</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#2-1-%E4%B8%BA%E4%BB%80%E4%B9%88%E9%9A%BE%EF%BC%9A%E4%B8%A4%E4%B8%AA%E7%B3%BB%E7%BB%9F%E6%B2%A1%E6%9C%89%E5%90%8C%E4%B8%80%E4%BA%8B%E5%8A%A1"><span class="nav-text">2.1 为什么难：两个系统没有同一事务</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-2-%E4%B8%89%E7%A7%8D%E6%96%B9%E6%A1%88%E5%AF%B9%E6%AF%94"><span class="nav-text">2.2 三种方案对比</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-3-%E6%9C%80%E7%BB%88%E4%B8%80%E8%87%B4%E6%80%A7%E5%85%9C%E5%BA%95%EF%BC%9A%E5%AF%B9%E8%B4%A6%E4%B8%8E%E4%BF%AE%E5%A4%8D"><span class="nav-text">2.3 最终一致性兜底：对账与修复</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-4-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E4%BD%93%E9%AA%8C%E3%80%8C%E5%8F%8C%E5%86%99%E3%80%8D%E7%9A%84%E8%84%86%E5%BC%B1"><span class="nav-text">2.4 动手验证：体验「双写」的脆弱</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-5-%E4%B8%8E-MySQL-%E4%B8%BB%E4%BB%8E%E7%9A%84%E5%AF%B9%E7%85%A7%EF%BC%88%E8%B7%A8%E7%AF%87%E8%81%94%E5%8A%A8%EF%BC%89"><span class="nav-text">2.5 与 MySQL 主从的对照（跨篇联动）</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#3-%E6%B7%B1%E5%88%86%E9%A1%B5%EF%BC%9A%E6%8A%A5%E9%94%99%E5%8E%9F%E5%9B%A0%E4%B8%8E%E4%B8%89%E7%A7%8D%E6%96%B9%E6%A1%88"><span class="nav-text">3. 深分页：报错原因与三种方案</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#3-1-%E4%BB%80%E4%B9%88%E6%98%AF%E6%B7%B1%E5%88%86%E9%A1%B5%E9%97%AE%E9%A2%98"><span class="nav-text">3.1 什么是深分页问题</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-2-%E4%B8%BA%E4%BB%80%E4%B9%88-from-size-%E6%B7%B1%E5%88%86%E9%A1%B5%E4%BC%9A%E6%8A%A5%E9%94%99"><span class="nav-text">3.2 为什么 from + size 深分页会报错</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#3-2-1-%E5%88%86%E5%B8%83%E5%BC%8F%E5%88%86%E9%A1%B5%E7%9A%84%E6%89%A7%E8%A1%8C%E8%BF%87%E7%A8%8B"><span class="nav-text">3.2.1 分布式分页的执行过程</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#3-2-2-%E9%97%AE%E9%A2%98%E6%9C%AC%E8%B4%A8"><span class="nav-text">3.2.2 问题本质</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#3-2-3-%E4%B8%80%E4%B8%AA%E7%9B%B4%E8%A7%82%E7%9A%84%E4%BE%8B%E5%AD%90"><span class="nav-text">3.2.3 一个直观的例子</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#3-2-4-%E4%BF%9D%E6%8A%A4%E6%9C%BA%E5%88%B6"><span class="nav-text">3.2.4 保护机制</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-3-%E4%B8%BA%E4%BB%80%E4%B9%88%E4%B8%8D%E5%BB%BA%E8%AE%AE%E7%9B%B4%E6%8E%A5%E8%B0%83%E5%A4%A7-max-result-window"><span class="nav-text">3.3 为什么不建议直接调大 max_result_window</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-4-%E6%96%B9%E6%A1%88%E4%B8%80%EF%BC%9Asearch-after"><span class="nav-text">3.4 方案一：search_after</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#3-4-1-%E6%A0%B8%E5%BF%83%E6%80%9D%E6%83%B3"><span class="nav-text">3.4.1 核心思想</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#3-4-2-%E4%BD%BF%E7%94%A8%E5%89%8D%E6%8F%90%EF%BC%9A%E5%BF%85%E9%A1%BB%E6%9C%89%E5%94%AF%E4%B8%80%E6%8E%92%E5%BA%8F%E5%AD%97%E6%AE%B5"><span class="nav-text">3.4.2 使用前提：必须有唯一排序字段</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#3-4-3-%E5%AE%8C%E6%95%B4%E7%A4%BA%E4%BE%8B"><span class="nav-text">3.4.3 完整示例</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#3-4-4-%E5%AE%A2%E6%88%B7%E7%AB%AF%E6%89%A7%E8%A1%8C%E8%BF%87%E7%A8%8B"><span class="nav-text">3.4.4 客户端执行过程</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#3-4-5-%E5%88%86%E5%B8%83%E5%BC%8F%E5%8F%96%E6%95%B0%E8%BF%87%E7%A8%8B"><span class="nav-text">3.4.5 分布式取数过程</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#3-4-6-%E7%89%B9%E7%82%B9"><span class="nav-text">3.4.6 特点</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#3-4-7-%E7%BC%BA%E7%82%B9"><span class="nav-text">3.4.7 缺点</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-5-%E6%96%B9%E6%A1%88%E4%BA%8C%EF%BC%9Ascroll"><span class="nav-text">3.5 方案二：scroll</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#3-5-1-%E6%A0%B8%E5%BF%83%E6%80%9D%E6%83%B3"><span class="nav-text">3.5.1 核心思想</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#3-5-2-%E5%AE%8C%E6%95%B4%E7%A4%BA%E4%BE%8B"><span class="nav-text">3.5.2 完整示例</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#3-5-3-%E5%AE%A2%E6%88%B7%E7%AB%AF%E6%89%A7%E8%A1%8C%E8%BF%87%E7%A8%8B"><span class="nav-text">3.5.3 客户端执行过程</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#3-5-4-%E5%88%86%E5%B8%83%E5%BC%8F%E5%8F%96%E6%95%B0%E8%BF%87%E7%A8%8B"><span class="nav-text">3.5.4 分布式取数过程</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#3-5-5-%E7%89%B9%E7%82%B9"><span class="nav-text">3.5.5 特点</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#3-5-6-%E7%BC%BA%E7%82%B9"><span class="nav-text">3.5.6 缺点</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-6-%E6%96%B9%E6%A1%88%E4%B8%89%EF%BC%9APIT-search-after"><span class="nav-text">3.6 方案三：PIT + search_after</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#3-6-1-%E6%A0%B8%E5%BF%83%E6%80%9D%E6%83%B3"><span class="nav-text">3.6.1 核心思想</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#3-6-2-%E5%AE%8C%E6%95%B4%E7%A4%BA%E4%BE%8B"><span class="nav-text">3.6.2 完整示例</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#3-6-3-%E5%AE%A2%E6%88%B7%E7%AB%AF%E6%89%A7%E8%A1%8C%E8%BF%87%E7%A8%8B"><span class="nav-text">3.6.3 客户端执行过程</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#3-6-4-%E5%88%86%E5%B8%83%E5%BC%8F%E5%8F%96%E6%95%B0%E8%BF%87%E7%A8%8B"><span class="nav-text">3.6.4 分布式取数过程</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#3-6-5-%E7%89%B9%E7%82%B9"><span class="nav-text">3.6.5 特点</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#3-6-6-%E4%BC%98%E5%8A%BF"><span class="nav-text">3.6.6 优势</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-7-%E4%B8%89%E7%A7%8D%E6%96%B9%E6%A1%88%E5%AF%B9%E6%AF%94%E4%B8%8E%E9%80%89%E5%9E%8B"><span class="nav-text">3.7 三种方案对比与选型</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#3-7-1-%E5%AF%B9%E6%AF%94%E8%A1%A8"><span class="nav-text">3.7.1 对比表</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#3-7-2-%E9%80%89%E5%9E%8B%E5%86%B3%E7%AD%96%E5%9B%BE"><span class="nav-text">3.7.2 选型决策图</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#3-7-3-%E9%80%89%E5%9E%8B%E5%BB%BA%E8%AE%AE"><span class="nav-text">3.7.3 选型建议</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#3-7-4-%E4%B8%80%E5%8F%A5%E8%AF%9D%E8%AE%B0%E4%BD%8F%E4%B8%89%E7%A7%8D%E6%96%B9%E6%A1%88"><span class="nav-text">3.7.4 一句话记住三种方案</span></a></li></ol></li></ol></li></ol></div>
         </div>
         <!--/noindex-->
 
@@ -366,7 +366,7 @@
 
 
       
-  <li class="menu-item menu-item-elasticsearch-原理、优化与深分页"><a href="/post/363d431.html" rel="section"><i class="fa fa-file-text fa-fw"></i>Elasticsearch 原理、优化与深分页</a></li>
+  <li class="menu-item menu-item-elasticsearch-原理与深分页"><a href="/post/363d431.html" rel="section"><i class="fa fa-file-text fa-fw"></i>Elasticsearch 原理与深分页</a></li>
 
 
     </ul>
@@ -393,12 +393,12 @@
     </span>
 
     <span hidden itemprop="post" itemscope itemtype="http://schema.org/CreativeWork">
-      <meta itemprop="name" content="Elasticsearch 原理、优化与深分页 | 知行栈">
+      <meta itemprop="name" content="Elasticsearch 原理与深分页 | 知行栈">
       <meta itemprop="description" content="">
     </span>
       <header class="post-header">
         <h1 class="post-title" itemprop="name headline">
-          Elasticsearch 原理、优化与深分页
+          Elasticsearch 原理与深分页
         </h1>
 
         <div class="post-meta-container">
@@ -1168,7 +1168,7 @@
 </tbody></table>
 <p><strong>一句话：MySQL 深分页用「书签」绕开 LIMIT 扫描，ES 用 search_after 绕开 from+size——「记住上次的位置，而不是从头上重新数」是分页优化的共同思想</strong>；ES 的 Canal 同步本质上就是「把 MySQL 的 binlog 复制架构搬到了 ES 侧」。跨库答出这层对照，面试是明显的差异化加分。</p>
 <hr>
-<h2 id="3-什么是深分页问题"><a href="#3-什么是深分页问题" class="headerlink" title="3. 什么是深分页问题"></a>3. 什么是深分页问题</h2><p>在 Elasticsearch 中执行分页查询时，如果 <code>from + size</code> 超过 10000，会直接报错：</p>
+<h2 id="3-深分页：报错原因与三种方案"><a href="#3-深分页：报错原因与三种方案" class="headerlink" title="3. 深分页：报错原因与三种方案"></a>3. 深分页：报错原因与三种方案</h2><h3 id="3-1-什么是深分页问题"><a href="#3-1-什么是深分页问题" class="headerlink" title="3.1 什么是深分页问题"></a>3.1 什么是深分页问题</h3><p>在 Elasticsearch 中执行分页查询时，如果 <code>from + size</code> 超过 10000，会直接报错：</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">Result window is too large, from + size must be less than or equal to: [10000]</span><br></pre></td></tr></table></figure>
 
 <p>例如：</p>
@@ -1177,7 +1177,7 @@
 <p><code>from + size = 10010 &gt; 10000</code>，直接报错。</p>
 <p>这就是 <strong>深分页问题</strong>。</p>
 <hr>
-<h2 id="4-为什么-from-size-深分页会报错"><a href="#4-为什么-from-size-深分页会报错" class="headerlink" title="4. 为什么 from + size 深分页会报错"></a>4. 为什么 from + size 深分页会报错</h2><h3 id="4-1-分布式分页的执行过程"><a href="#4-1-分布式分页的执行过程" class="headerlink" title="4.1 分布式分页的执行过程"></a>4.1 分布式分页的执行过程</h3><p>ES 是分布式的，数据分散在多个分片上。假设索引有 <strong>5 个分片</strong>，每个分片 100 万条数据，要查 <code>from=9990, size=10</code>（第 9991~10000 条）。</p>
+<h3 id="3-2-为什么-from-size-深分页会报错"><a href="#3-2-为什么-from-size-深分页会报错" class="headerlink" title="3.2 为什么 from + size 深分页会报错"></a>3.2 为什么 from + size 深分页会报错</h3><h4 id="3-2-1-分布式分页的执行过程"><a href="#3-2-1-分布式分页的执行过程" class="headerlink" title="3.2.1 分布式分页的执行过程"></a>3.2.1 分布式分页的执行过程</h4><p>ES 是分布式的，数据分散在多个分片上。假设索引有 <strong>5 个分片</strong>，每个分片 100 万条数据，要查 <code>from=9990, size=10</code>（第 9991~10000 条）。</p>
 <pre class="mermaid">flowchart TB
     Client[客户端请求&lt;br/>from=9990, size=10] --> Coord[协调节点 Coordinating Node]
     Coord --> S1[分片1&lt;br/>取前10000条]
@@ -1194,7 +1194,7 @@
     Sort --> Drop[丢弃前 9990 条]
     Drop --> Result[返回第 9991~10000 条]</pre>
 
-<h3 id="4-2-问题本质"><a href="#4-2-问题本质" class="headerlink" title="4.2 问题本质"></a>4.2 问题本质</h3><table>
+<h4 id="3-2-2-问题本质"><a href="#3-2-2-问题本质" class="headerlink" title="3.2.2 问题本质"></a>3.2.2 问题本质</h4><table>
 <thead>
 <tr>
 <th>问题</th>
@@ -1219,7 +1219,7 @@
 </tr>
 </tbody></table>
 <p>翻得越深，协调节点的内存和 CPU 压力越大，高并发下直接 OOM。</p>
-<h3 id="4-3-一个直观的例子"><a href="#4-3-一个直观的例子" class="headerlink" title="4.3 一个直观的例子"></a>4.3 一个直观的例子</h3><table>
+<h4 id="3-2-3-一个直观的例子"><a href="#3-2-3-一个直观的例子" class="headerlink" title="3.2.3 一个直观的例子"></a>3.2.3 一个直观的例子</h4><table>
 <thead>
 <tr>
 <th>from</th>
@@ -1259,11 +1259,11 @@
 </tr>
 </tbody></table>
 <p><strong>最终只返回 10 条，却让每个分片都吐出 100 万条</strong>——这就是深分页的代价。</p>
-<h3 id="4-4-保护机制"><a href="#4-4-保护机制" class="headerlink" title="4.4 保护机制"></a>4.4 保护机制</h3><p>ES 通过索引设置 <code>index.max_result_window</code>（默认 10000）限制 <code>from + size</code> 的最大值：</p>
+<h4 id="3-2-4-保护机制"><a href="#3-2-4-保护机制" class="headerlink" title="3.2.4 保护机制"></a>3.2.4 保护机制</h4><p>ES 通过索引设置 <code>index.max_result_window</code>（默认 10000）限制 <code>from + size</code> 的最大值：</p>
 <figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">GET /products/_settings?include_defaults=<span class="literal">true</span></span><br><span class="line"><span class="comment"># 默认结果</span></span><br><span class="line"><span class="comment"># &quot;index&quot;: &#123; &quot;max_result_window&quot;: &quot;10000&quot; &#125;</span></span><br></pre></td></tr></table></figure>
 
 <hr>
-<h2 id="5-为什么不建议直接调大-max-result-window"><a href="#5-为什么不建议直接调大-max-result-window" class="headerlink" title="5. 为什么不建议直接调大 max_result_window"></a>5. 为什么不建议直接调大 max_result_window</h2><p>可以调大，但<strong>强烈不推荐</strong>：</p>
+<h3 id="3-3-为什么不建议直接调大-max-result-window"><a href="#3-3-为什么不建议直接调大-max-result-window" class="headerlink" title="3.3 为什么不建议直接调大 max_result_window"></a>3.3 为什么不建议直接调大 max_result_window</h3><p>可以调大，但<strong>强烈不推荐</strong>：</p>
 <figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">PUT /products/_settings</span><br><span class="line">&#123;</span><br><span class="line">  <span class="string">&quot;index.max_result_window&quot;</span>: 100000</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
 
 <p>调大后的后果：</p>
@@ -1301,7 +1301,7 @@
 </tbody></table>
 <p><strong>正确做法</strong>：用 <code>search_after</code>、<code>scroll</code>、<code>PIT + search_after</code> 替代深分页。</p>
 <hr>
-<h2 id="6-方案一：search-after"><a href="#6-方案一：search-after" class="headerlink" title="6. 方案一：search_after"></a>6. 方案一：search_after</h2><h3 id="6-1-核心思想"><a href="#6-1-核心思想" class="headerlink" title="6.1 核心思想"></a>6.1 核心思想</h3><p>不要“跳过前 N 条”，而是<strong>“从上一页最后一条之后继续取”</strong>。</p>
+<h3 id="3-4-方案一：search-after"><a href="#3-4-方案一：search-after" class="headerlink" title="3.4 方案一：search_after"></a>3.4 方案一：search_after</h3><h4 id="3-4-1-核心思想"><a href="#3-4-1-核心思想" class="headerlink" title="3.4.1 核心思想"></a>3.4.1 核心思想</h4><p>不要“跳过前 N 条”，而是<strong>“从上一页最后一条之后继续取”</strong>。</p>
 <p>类比：</p>
 <ul>
 <li><code>from + size</code>：翻书到第 1000 页，得从第 1 页开始数。</li>
@@ -1314,11 +1314,11 @@
     A5 -->|sort 值作书签| B1[search_after = 第5条的 sort 值]
     B1 --> Page2["第 2 页：从书签之后继续取"]</pre>
 
-<h3 id="6-2-使用前提：必须有唯一排序字段"><a href="#6-2-使用前提：必须有唯一排序字段" class="headerlink" title="6.2 使用前提：必须有唯一排序字段"></a>6.2 使用前提：必须有唯一排序字段</h3><p><code>search_after</code> 依赖一个<strong>稳定、唯一</strong>的排序值作为“书签”。如果排序值有重复，翻页会丢数据或重复。</p>
+<h4 id="3-4-2-使用前提：必须有唯一排序字段"><a href="#3-4-2-使用前提：必须有唯一排序字段" class="headerlink" title="3.4.2 使用前提：必须有唯一排序字段"></a>3.4.2 使用前提：必须有唯一排序字段</h4><p><code>search_after</code> 依赖一个<strong>稳定、唯一</strong>的排序值作为“书签”。如果排序值有重复，翻页会丢数据或重复。</p>
 <p>推荐用<strong>业务唯一 ID + 排序字段</strong>组合：</p>
 <figure class="highlight json"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line"><span class="attr">&quot;sort&quot;</span><span class="punctuation">:</span> <span class="punctuation">[</span></span><br><span class="line">  <span class="punctuation">&#123;</span> <span class="attr">&quot;price&quot;</span><span class="punctuation">:</span>      <span class="punctuation">&#123;</span> <span class="attr">&quot;order&quot;</span><span class="punctuation">:</span> <span class="string">&quot;asc&quot;</span> <span class="punctuation">&#125;</span> <span class="punctuation">&#125;</span><span class="punctuation">,</span></span><br><span class="line">  <span class="punctuation">&#123;</span> <span class="attr">&quot;product_id&quot;</span><span class="punctuation">:</span> <span class="punctuation">&#123;</span> <span class="attr">&quot;order&quot;</span><span class="punctuation">:</span> <span class="string">&quot;asc&quot;</span> <span class="punctuation">&#125;</span> <span class="punctuation">&#125;</span></span><br><span class="line"><span class="punctuation">]</span></span><br></pre></td></tr></table></figure>
 
-<h3 id="6-3-完整示例"><a href="#6-3-完整示例" class="headerlink" title="6.3 完整示例"></a>6.3 完整示例</h3><p><strong>准备数据（示例）：</strong></p>
+<h4 id="3-4-3-完整示例"><a href="#3-4-3-完整示例" class="headerlink" title="3.4.3 完整示例"></a>3.4.3 完整示例</h4><p><strong>准备数据（示例）：</strong></p>
 <table>
 <thead>
 <tr>
@@ -1381,7 +1381,7 @@
 <p><strong>第三页：再用第二页最后一条的 <code>sort</code> 值继续</strong></p>
 <figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line">GET /products/_search</span><br><span class="line">&#123;</span><br><span class="line">  <span class="string">&quot;size&quot;</span>: 5,</span><br><span class="line">  <span class="string">&quot;query&quot;</span>: &#123; <span class="string">&quot;match_all&quot;</span>: &#123;&#125; &#125;,</span><br><span class="line">  <span class="string">&quot;sort&quot;</span>: [</span><br><span class="line">    &#123; <span class="string">&quot;price&quot;</span>:      &#123; <span class="string">&quot;order&quot;</span>: <span class="string">&quot;asc&quot;</span> &#125; &#125;,</span><br><span class="line">    &#123; <span class="string">&quot;product_id&quot;</span>: &#123; <span class="string">&quot;order&quot;</span>: <span class="string">&quot;asc&quot;</span> &#125; &#125;</span><br><span class="line">  ],</span><br><span class="line">  <span class="string">&quot;search_after&quot;</span>: [10999.00, <span class="string">&quot;P010&quot;</span>]</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
 
-<h3 id="6-4-客户端执行过程"><a href="#6-4-客户端执行过程" class="headerlink" title="6.4 客户端执行过程"></a>6.4 客户端执行过程</h3><pre class="mermaid">sequenceDiagram
+<h4 id="3-4-4-客户端执行过程"><a href="#3-4-4-客户端执行过程" class="headerlink" title="3.4.4 客户端执行过程"></a>3.4.4 客户端执行过程</h4><pre class="mermaid">sequenceDiagram
     participant C as 客户端
     participant ES as Elasticsearch
     C->>ES: 第 1 页查询（无 search_after）
@@ -1393,7 +1393,7 @@
     C->>ES: 第 3 页查询（search_after = 上页最后 sort）
     ES-->>C: 继续返回</pre>
 
-<h3 id="6-5-分布式取数过程"><a href="#6-5-分布式取数过程" class="headerlink" title="6.5 分布式取数过程"></a>6.5 分布式取数过程</h3><p><code>search_after</code> 每次请求都是<strong>独立的分布式查询</strong>，不依赖前一次的搜索上下文。因为书签已经过滤掉了“书签之前”的数据，每个分片只需要返回 <code>size</code> 条。</p>
+<h4 id="3-4-5-分布式取数过程"><a href="#3-4-5-分布式取数过程" class="headerlink" title="3.4.5 分布式取数过程"></a>3.4.5 分布式取数过程</h4><p><code>search_after</code> 每次请求都是<strong>独立的分布式查询</strong>，不依赖前一次的搜索上下文。因为书签已经过滤掉了“书签之前”的数据，每个分片只需要返回 <code>size</code> 条。</p>
 <p><strong>第一页请求（无 search_after）：</strong></p>
 <pre class="mermaid">flowchart TB
     Client["客户端&lt;br/>size=5, sort=[price, product_id]"] --> Coord[协调节点]
@@ -1447,7 +1447,7 @@
         A3["分片3&lt;br/>过滤后取 10 条"] --> AM
     end</pre>
 
-<h3 id="6-6-特点"><a href="#6-6-特点" class="headerlink" title="6.6 特点"></a>6.6 特点</h3><table>
+<h4 id="3-4-6-特点"><a href="#3-4-6-特点" class="headerlink" title="3.4.6 特点"></a>3.4.6 特点</h4><table>
 <thead>
 <tr>
 <th>特性</th>
@@ -1479,13 +1479,13 @@
 <td><strong>App 无限滚动、下拉加载更多、逐页浏览</strong></td>
 </tr>
 </tbody></table>
-<h3 id="6-7-缺点"><a href="#6-7-缺点" class="headerlink" title="6.7 缺点"></a>6.7 缺点</h3><ul>
+<h4 id="3-4-7-缺点"><a href="#3-4-7-缺点" class="headerlink" title="3.4.7 缺点"></a>3.4.7 缺点</h4><ul>
 <li>不能跳页（用户不能点“第 100 页”）。</li>
 <li>排序字段必须唯一稳定，否则会漏数据或重复。</li>
 <li>前端需要保存上一页最后一条的 <code>sort</code> 值。</li>
 </ul>
 <hr>
-<h2 id="7-方案二：scroll"><a href="#7-方案二：scroll" class="headerlink" title="7. 方案二：scroll"></a>7. 方案二：scroll</h2><h3 id="7-1-核心思想"><a href="#7-1-核心思想" class="headerlink" title="7.1 核心思想"></a>7.1 核心思想</h3><p><code>scroll</code> 相当于给索引<strong>拍一张快照</strong>，然后反复从这个快照里一批一批地取数据。</p>
+<h3 id="3-5-方案二：scroll"><a href="#3-5-方案二：scroll" class="headerlink" title="3.5 方案二：scroll"></a>3.5 方案二：scroll</h3><h4 id="3-5-1-核心思想"><a href="#3-5-1-核心思想" class="headerlink" title="3.5.1 核心思想"></a>3.5.1 核心思想</h4><p><code>scroll</code> 相当于给索引<strong>拍一张快照</strong>，然后反复从这个快照里一批一批地取数据。</p>
 <p>类比：</p>
 <ul>
 <li><code>search_after</code>：一边看书一边翻，书的内容可能被人改了。</li>
@@ -1499,7 +1499,7 @@
     Batch3 --> Empty[直到 hits 为空]
     Empty --> Clear[手动删除 scroll]</pre>
 
-<h3 id="7-2-完整示例"><a href="#7-2-完整示例" class="headerlink" title="7.2 完整示例"></a>7.2 完整示例</h3><p><strong>第一步：创建 scroll 快照</strong></p>
+<h4 id="3-5-2-完整示例"><a href="#3-5-2-完整示例" class="headerlink" title="3.5.2 完整示例"></a>3.5.2 完整示例</h4><p><strong>第一步：创建 scroll 快照</strong></p>
 <figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">POST /products/_search?scroll=1m</span><br><span class="line">&#123;</span><br><span class="line">  <span class="string">&quot;size&quot;</span>: 5,</span><br><span class="line">  <span class="string">&quot;query&quot;</span>: &#123; <span class="string">&quot;match_all&quot;</span>: &#123;&#125; &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
 
 <ul>
@@ -1521,7 +1521,7 @@
 <p>或清理所有：</p>
 <figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">DELETE /_search/scroll/_all</span><br></pre></td></tr></table></figure>
 
-<h3 id="7-3-客户端执行过程"><a href="#7-3-客户端执行过程" class="headerlink" title="7.3 客户端执行过程"></a>7.3 客户端执行过程</h3><pre class="mermaid">sequenceDiagram
+<h4 id="3-5-3-客户端执行过程"><a href="#3-5-3-客户端执行过程" class="headerlink" title="3.5.3 客户端执行过程"></a>3.5.3 客户端执行过程</h4><pre class="mermaid">sequenceDiagram
     participant C as 客户端
     participant ES as Elasticsearch
     C->>ES: POST /_search?scroll=1m
@@ -1533,7 +1533,7 @@
     C->>ES: DELETE /_search/scroll
     ES-->>C: 快照释放</pre>
 
-<h3 id="7-4-分布式取数过程"><a href="#7-4-分布式取数过程" class="headerlink" title="7.4 分布式取数过程"></a>7.4 分布式取数过程</h3><p><code>scroll</code> 最大的特点是：<strong>第一次请求时，每个分片会创建一个搜索上下文（search context）</strong>，保存当时的数据视图（快照），并维护自己的游标位置。之后每次请求都从各分片的上下文里继续取。</p>
+<h4 id="3-5-4-分布式取数过程"><a href="#3-5-4-分布式取数过程" class="headerlink" title="3.5.4 分布式取数过程"></a>3.5.4 分布式取数过程</h4><p><code>scroll</code> 最大的特点是：<strong>第一次请求时，每个分片会创建一个搜索上下文（search context）</strong>，保存当时的数据视图（快照），并维护自己的游标位置。之后每次请求都从各分片的上下文里继续取。</p>
 <p><strong>初始化：创建 scroll 快照</strong></p>
 <pre class="mermaid">flowchart TB
     Client["客户端&lt;br/>POST /_search?scroll=1m&lt;br/>size=5"] --> Coord[协调节点]
@@ -1623,7 +1623,7 @@
 <li>协调节点<strong>不排序</strong>，只按分片顺序合并。</li>
 <li>每次请求返回一批，直到所有分片都取完。</li>
 </ul>
-<h3 id="7-5-特点"><a href="#7-5-特点" class="headerlink" title="7.5 特点"></a>7.5 特点</h3><table>
+<h4 id="3-5-5-特点"><a href="#3-5-5-特点" class="headerlink" title="3.5.5 特点"></a>3.5.5 特点</h4><table>
 <thead>
 <tr>
 <th>特性</th>
@@ -1655,13 +1655,13 @@
 <td><strong>数据导出、全量同步、批量重建索引、离线分析</strong></td>
 </tr>
 </tbody></table>
-<h3 id="7-6-缺点"><a href="#7-6-缺点" class="headerlink" title="7.6 缺点"></a>7.6 缺点</h3><ul>
+<h4 id="3-5-6-缺点"><a href="#3-5-6-缺点" class="headerlink" title="3.5.6 缺点"></a>3.5.6 缺点</h4><ul>
 <li>数据不实时（快照）。</li>
 <li>占用资源，超时未清理会一直挂着。</li>
 <li>不适合 Web 端实时分页。</li>
 </ul>
 <hr>
-<h2 id="8-方案三：PIT-search-after"><a href="#8-方案三：PIT-search-after" class="headerlink" title="8. 方案三：PIT + search_after"></a>8. 方案三：PIT + search_after</h2><h3 id="8-1-核心思想"><a href="#8-1-核心思想" class="headerlink" title="8.1 核心思想"></a>8.1 核心思想</h3><p><code>scroll</code> 是快照，但不实时、占资源；<code>search_after</code> 实时、快，但没有快照一致性。</p>
+<h3 id="3-6-方案三：PIT-search-after"><a href="#3-6-方案三：PIT-search-after" class="headerlink" title="3.6 方案三：PIT + search_after"></a>3.6 方案三：PIT + search_after</h3><h4 id="3-6-1-核心思想"><a href="#3-6-1-核心思想" class="headerlink" title="3.6.1 核心思想"></a>3.6.1 核心思想</h4><p><code>scroll</code> 是快照，但不实时、占资源；<code>search_after</code> 实时、快，但没有快照一致性。</p>
 <p><strong>Point In Time（PIT）</strong> 是 ES 7.10 引入的方案，把两者的优点结合：</p>
 <ul>
 <li>有快照一致性（同一个 PIT 内数据视图固定）。</li>
@@ -1675,7 +1675,7 @@
     Query2 --> Query3[继续...]
     Query3 --> Close[关闭 PIT]</pre>
 
-<h3 id="8-2-完整示例"><a href="#8-2-完整示例" class="headerlink" title="8.2 完整示例"></a>8.2 完整示例</h3><p><strong>第一步：创建 PIT</strong></p>
+<h4 id="3-6-2-完整示例"><a href="#3-6-2-完整示例" class="headerlink" title="3.6.2 完整示例"></a>3.6.2 完整示例</h4><p><strong>第一步：创建 PIT</strong></p>
 <figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">POST /products/_pit?keep_alive=1m</span><br></pre></td></tr></table></figure>
 
 <p>返回：</p>
@@ -1692,7 +1692,7 @@
 <p>或清理所有 PIT：</p>
 <figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">DELETE /_search/point_in_time/_all</span><br></pre></td></tr></table></figure>
 
-<h3 id="8-3-客户端执行过程"><a href="#8-3-客户端执行过程" class="headerlink" title="8.3 客户端执行过程"></a>8.3 客户端执行过程</h3><pre class="mermaid">sequenceDiagram
+<h4 id="3-6-3-客户端执行过程"><a href="#3-6-3-客户端执行过程" class="headerlink" title="3.6.3 客户端执行过程"></a>3.6.3 客户端执行过程</h4><pre class="mermaid">sequenceDiagram
     participant C as 客户端
     participant ES as Elasticsearch
     C->>ES: POST /products/_pit
@@ -1704,7 +1704,7 @@
     C->>ES: DELETE /_search/point_in_time
     ES-->>C: PIT 释放</pre>
 
-<h3 id="8-4-分布式取数过程"><a href="#8-4-分布式取数过程" class="headerlink" title="8.4 分布式取数过程"></a>8.4 分布式取数过程</h3><p><strong>打开 PIT</strong></p>
+<h4 id="3-6-4-分布式取数过程"><a href="#3-6-4-分布式取数过程" class="headerlink" title="3.6.4 分布式取数过程"></a>3.6.4 分布式取数过程</h4><p><strong>打开 PIT</strong></p>
 <p>PIT 打开时，每个分片创建一个 <strong>point-in-time 上下文</strong>，固定数据视图；但和 <code>scroll</code> 不同，<strong>PIT 不预先取数据，只固定视图</strong>。</p>
 <pre class="mermaid">flowchart TB
     Client["客户端&lt;br/>POST /products/_pit?keep_alive=1m"] --> Coord[协调节点]
@@ -1786,7 +1786,7 @@
 <li>每个分片只返回 size 条，与页码无关。</li>
 <li>协调节点汇总后全局排序，和普通 <code>search_after</code> 一致。</li>
 </ul>
-<h3 id="8-5-特点"><a href="#8-5-特点" class="headerlink" title="8.5 特点"></a>8.5 特点</h3><table>
+<h4 id="3-6-5-特点"><a href="#3-6-5-特点" class="headerlink" title="3.6.5 特点"></a>3.6.5 特点</h4><table>
 <thead>
 <tr>
 <th>特性</th>
@@ -1818,13 +1818,13 @@
 <td><strong>深分页搜索、导出、需要一致性视图的批量操作</strong></td>
 </tr>
 </tbody></table>
-<h3 id="8-6-优势"><a href="#8-6-优势" class="headerlink" title="8.6 优势"></a>8.6 优势</h3><ul>
+<h4 id="3-6-6-优势"><a href="#3-6-6-优势" class="headerlink" title="3.6.6 优势"></a>3.6.6 优势</h4><ul>
 <li>官方推荐的深分页方案（ES 7.10+）。</li>
 <li>兼顾快照一致性和高效翻页。</li>
 <li>比 <code>scroll</code> 更省资源。</li>
 </ul>
 <hr>
-<h2 id="9-三种方案对比与选型"><a href="#9-三种方案对比与选型" class="headerlink" title="9. 三种方案对比与选型"></a>9. 三种方案对比与选型</h2><h3 id="9-1-对比表"><a href="#9-1-对比表" class="headerlink" title="9.1 对比表"></a>9.1 对比表</h3><table>
+<h3 id="3-7-三种方案对比与选型"><a href="#3-7-三种方案对比与选型" class="headerlink" title="3.7 三种方案对比与选型"></a>3.7 三种方案对比与选型</h3><h4 id="3-7-1-对比表"><a href="#3-7-1-对比表" class="headerlink" title="3.7.1 对比表"></a>3.7.1 对比表</h4><table>
 <thead>
 <tr>
 <th>维度</th>
@@ -1919,7 +1919,7 @@
 <td>深分页搜索</td>
 </tr>
 </tbody></table>
-<h3 id="9-2-选型决策图"><a href="#9-2-选型决策图" class="headerlink" title="9.2 选型决策图"></a>9.2 选型决策图</h3><pre class="mermaid">flowchart TB
+<h4 id="3-7-2-选型决策图"><a href="#3-7-2-选型决策图" class="headerlink" title="3.7.2 选型决策图"></a>3.7.2 选型决策图</h4><pre class="mermaid">flowchart TB
     Q{要做什么？}
     Q -->|只看前几页| A[from + size]
     Q -->|App 无限滚动&lt;br/>逐页往后翻| B[search_after]
@@ -1930,7 +1930,7 @@
     C --> C1[先拍快照&lt;br/>用 scroll_id 批量取]
     D --> D1[先开 PIT&lt;br/>再 search_after 翻页]</pre>
 
-<h3 id="9-3-选型建议"><a href="#9-3-选型建议" class="headerlink" title="9.3 选型建议"></a>9.3 选型建议</h3><table>
+<h4 id="3-7-3-选型建议"><a href="#3-7-3-选型建议" class="headerlink" title="3.7.3 选型建议"></a>3.7.3 选型建议</h4><table>
 <thead>
 <tr>
 <th>场景</th>
@@ -1970,7 +1970,7 @@
 <td><code>PIT + search_after</code></td>
 </tr>
 </tbody></table>
-<h3 id="9-4-一句话记住三种方案"><a href="#9-4-一句话记住三种方案" class="headerlink" title="9.4 一句话记住三种方案"></a>9.4 一句话记住三种方案</h3><ul>
+<h4 id="3-7-4-一句话记住三种方案"><a href="#3-7-4-一句话记住三种方案" class="headerlink" title="3.7.4 一句话记住三种方案"></a>3.7.4 一句话记住三种方案</h4><ul>
 <li><strong>from + size</strong>：每个分片返回 <code>from + size</code> 条，协调节点汇总量随页码线性增长，深分页时资源爆炸。</li>
 <li><strong>search_after</strong>：每个分片先按书签过滤，只返回 <code>size</code> 条，协调节点汇总量恒定，性能与页码无关。</li>
 <li><strong>scroll</strong>：每个分片创建快照并维护游标，协调节点不排序，只按分片合并，适合批量导出，但占资源、不实时。</li>
@@ -1993,13 +1993,13 @@
 
           <div class="post-nav">
             <div class="post-nav-item">
-                <a href="/post/f8f36186.html" rel="prev" title="MySQL 分库分表与设计">
-                  <i class="fa fa-angle-left"></i> MySQL 分库分表与设计
+                <a href="/post/d65d7254.html" rel="prev" title="MySQL 索引实践与查询优化">
+                  <i class="fa fa-angle-left"></i> MySQL 索引实践与查询优化
                 </a>
             </div>
             <div class="post-nav-item">
-                <a href="/post/88fb6d0c.html" rel="next" title="MySQL 事务、MVCC 与日志">
-                  MySQL 事务、MVCC 与日志 <i class="fa fa-angle-right"></i>
+                <a href="/post/32511a71.html" rel="next" title="MySQL 架构与索引原理">
+                  MySQL 架构与索引原理 <i class="fa fa-angle-right"></i>
                 </a>
             </div>
           </div>
@@ -2039,7 +2039,7 @@
       <i class="fa fa-coffee"></i>
     </span>
       <span>Reading time total &asymp;</span>
-    <span title="Reading time total">22:09</span>
+    <span title="Reading time total">22:07</span>
   </span>
 </div>
   <div class="powered-by">Powered by <span class="exturl" data-url="aHR0cHM6Ly9oZXhvLmlv">Hexo</span> & <span class="exturl" data-url="aHR0cHM6Ly90aGVtZS1uZXh0LmpzLm9yZw==">NexT.Gemini</span>
