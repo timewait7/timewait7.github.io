@@ -19,31 +19,26 @@
 
 <script class="next-config" data-name="main" type="application/json">{"hostname":"timewait7.github.io","root":"/","images":"/images","scheme":"Gemini","darkmode":true,"version":"8.29.0","exturl":true,"sidebar":{"position":"left","width_expanded":320,"width_dual_column":240,"display":"post","padding":18,"offset":12},"hljswrap":true,"codeblock":{"theme":{"light":"default","dark":"stackoverflow-dark"},"prism":{"light":"prism","dark":"prism-dark"},"copy_button":{"enable":true,"style":"default"},"fold":{"enable":false,"height":500},"language":false},"bookmark":{"enable":false,"color":"#222","save":"auto"},"mediumzoom":true,"pangu":false,"comments":{"style":"tabs","active":null,"storage":true,"lazyload":true,"nav":null},"stickytabs":false,"motion":{"enable":false,"async":false,"duration":200,"transition":{"menu_item":"fadeInDown","post_block":"fadeIn","post_header":"fadeInDown","post_body":"fadeInDown","coll_header":"fadeInLeft","sidebar":"fadeInUp"}},"i18n":{"placeholder":"Searching...","empty":"We didn't find any results for the search: ${query}","hits_time":"${hits} results found in ${time} ms","hits":"${hits} results found"},"path":"/search.json","localsearch":{"enable":true,"top_n_per_article":1,"unescape":true,"preload":true}}</script><script src="/js/config.js" defer></script>
 
-    <meta name="description" content="IO 模型决定「数据没就绪时，你的线程在干什么」：阻塞模型让线程干等，非阻塞模型让线程反复问，多路复用让内核一次告诉你「谁好了」，异步模型让内核干完再叫你。本文串起三件事：五种模型的取舍、epoll 为什么是标准答案、以及 Java 侧（BIO&#x2F;NIO&#x2F;Netty&#x2F;虚拟线程）分别落在哪个模型上——并全程对照 Redis、nginx、Netty、Tomcat 这些你天天">
+    <meta name="description" content="阻塞、非阻塞、多路复用、信号驱动、异步——五种「等」的方式决定了服务器能扛多少连接；epoll 与 Reactor 是工程答案。  1. IO 模型1.1 五种 IO 模型：等的方式不同1.1.1 一张图看懂五个模型以「读 socket」为例，数据到达前线程的状态： flowchart TD     subgraph Blocking[&quot;Blocking IO&quot;]         B1[&quot;Thr">
 <meta property="og:type" content="article">
-<meta property="og:title" content="IO 模型：阻塞、多路复用与零拷贝">
+<meta property="og:title" content="IO 模型与 Reactor">
 <meta property="og:url" content="http://timewait7.github.io/post/1c69d2aa.html">
 <meta property="og:site_name" content="知行栈">
-<meta property="og:description" content="IO 模型决定「数据没就绪时，你的线程在干什么」：阻塞模型让线程干等，非阻塞模型让线程反复问，多路复用让内核一次告诉你「谁好了」，异步模型让内核干完再叫你。本文串起三件事：五种模型的取舍、epoll 为什么是标准答案、以及 Java 侧（BIO&#x2F;NIO&#x2F;Netty&#x2F;虚拟线程）分别落在哪个模型上——并全程对照 Redis、nginx、Netty、Tomcat 这些你天天">
+<meta property="og:description" content="阻塞、非阻塞、多路复用、信号驱动、异步——五种「等」的方式决定了服务器能扛多少连接；epoll 与 Reactor 是工程答案。  1. IO 模型1.1 五种 IO 模型：等的方式不同1.1.1 一张图看懂五个模型以「读 socket」为例，数据到达前线程的状态： flowchart TD     subgraph Blocking[&quot;Blocking IO&quot;]         B1[&quot;Thr">
 <meta property="og:locale" content="en_US">
-<meta property="article:published_time" content="2026-08-12T15:30:00.000Z">
-<meta property="article:modified_time" content="2026-08-14T14:12:40.010Z">
-<meta property="article:tag" content="面试">
-<meta property="article:tag" content="操作系统">
-<meta property="article:tag" content="IO 模型">
-<meta property="article:tag" content="epoll">
-<meta property="article:tag" content="NIO">
-<meta property="article:tag" content="Netty">
+<meta property="article:published_time" content="2026-12-06T05:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-06T05:00:00.000Z">
+<meta property="article:tag" content="网络">
 <meta name="twitter:card" content="summary">
 
 
 <link rel="canonical" href="http://timewait7.github.io/post/1c69d2aa.html">
 
 
-<script class="next-config" data-name="page" type="application/json">{"sidebar":"","isHome":false,"isPost":true,"lang":"en","comments":true,"permalink":"http://timewait7.github.io/post/1c69d2aa.html","path":"post/1c69d2aa.html","title":"IO 模型：阻塞、多路复用与零拷贝"}</script>
+<script class="next-config" data-name="page" type="application/json">{"sidebar":"","isHome":false,"isPost":true,"lang":"en","comments":true,"permalink":"http://timewait7.github.io/post/1c69d2aa.html","path":"post/1c69d2aa.html","title":"IO 模型与 Reactor"}</script>
 
 <script class="next-config" data-name="calendar" type="application/json">""</script>
-<title>IO 模型：阻塞、多路复用与零拷贝 | 知行栈</title>
+<title>IO 模型与 Reactor | 知行栈</title>
   
 
 
@@ -187,7 +182,7 @@
       <div class="sidebar-panel-container">
         <!--noindex-->
         <div class="post-toc-wrap sidebar-panel">
-            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#1-%E4%BA%94%E7%A7%8D-IO-%E6%A8%A1%E5%9E%8B%EF%BC%9A%E7%AD%89%E7%9A%84%E6%96%B9%E5%BC%8F%E4%B8%8D%E5%90%8C"><span class="nav-text">1. 五种 IO 模型：等的方式不同</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#1-1-%E4%B8%80%E5%BC%A0%E5%9B%BE%E7%9C%8B%E6%87%82%E4%BA%94%E4%B8%AA%E6%A8%A1%E5%9E%8B"><span class="nav-text">1.1 一张图看懂五个模型</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-2-%E9%98%BB%E5%A1%9E%E4%B8%8E%E9%9D%9E%E9%98%BB%E5%A1%9E%EF%BC%9Aread-%E7%9A%84%E4%B8%A4%E7%A7%8D%E7%AD%89%E5%BE%85"><span class="nav-text">1.2 阻塞与非阻塞：read 的两种等待</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-3-%E5%A4%9A%E8%B7%AF%E5%A4%8D%E7%94%A8%EF%BC%9A%E4%B8%80%E6%AC%A1%E7%AD%89%E4%B8%80%E5%A0%86"><span class="nav-text">1.3 多路复用：一次等一堆</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-4-%E5%BC%82%E6%AD%A5-IO%EF%BC%9A%E5%86%85%E6%A0%B8%E5%B9%B2%E5%AE%8C%E5%86%8D%E5%8F%AB%E4%BD%A0"><span class="nav-text">1.4 异步 IO：内核干完再叫你</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-5-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9Astrace-%E7%9C%8B%E4%B8%80%E6%AC%A1%E9%98%BB%E5%A1%9E%E8%AF%BB"><span class="nav-text">1.5 动手验证：strace 看一次阻塞读</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#2-epoll%EF%BC%9A%E5%A4%9A%E8%B7%AF%E5%A4%8D%E7%94%A8%E7%9A%84%E5%B7%A5%E7%A8%8B%E7%AD%94%E6%A1%88"><span class="nav-text">2. epoll：多路复用的工程答案</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#2-1-select-poll-%E7%9A%84%E4%B8%A4%E4%B8%AA%E9%97%AE%E9%A2%98"><span class="nav-text">2.1 select&#x2F;poll 的两个问题</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-2-epoll-%E7%9A%84%E4%B8%89%E6%9D%BF%E6%96%A7"><span class="nav-text">2.2 epoll 的三板斧</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-3-LT-%E4%B8%8E-ET%EF%BC%9A%E5%B0%B1%E7%BB%AA%E4%BA%8B%E4%BB%B6%E6%8A%A5%E5%87%A0%E6%AC%A1"><span class="nav-text">2.3 LT 与 ET：就绪事件报几次</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-4-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E6%9C%80%E5%B0%8F%E7%9A%84%E5%A4%9A%E8%B7%AF%E5%A4%8D%E7%94%A8%E6%9C%8D%E5%8A%A1%E5%99%A8"><span class="nav-text">2.4 动手验证：最小的多路复用服务器</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#3-Reactor%EF%BC%9A%E5%A4%9A%E8%B7%AF%E5%A4%8D%E7%94%A8%E7%9A%84%E7%BA%BF%E7%A8%8B%E6%A8%A1%E5%9E%8B"><span class="nav-text">3. Reactor：多路复用的线程模型</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#3-1-%E5%8D%95%E7%BA%BF%E7%A8%8B%E4%B8%8D%E5%A4%9F%EF%BC%8C%E4%B8%8A%E4%B8%BB%E4%BB%8E"><span class="nav-text">3.1 单线程不够，上主从</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-2-Netty-%E7%9A%84-boss-worker-%E4%B8%8E-epoll"><span class="nav-text">3.2 Netty 的 boss&#x2F;worker 与 epoll</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-3-%E8%99%9A%E6%8B%9F%E7%BA%BF%E7%A8%8B%EF%BC%9A%E6%8A%8A%E9%98%BB%E5%A1%9E%E5%86%99%E6%B3%95%E6%98%A0%E5%B0%84%E5%9B%9E%E5%A4%9A%E8%B7%AF%E5%A4%8D%E7%94%A8"><span class="nav-text">3.3 虚拟线程：把阻塞写法映射回多路复用</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-4-Tomcat-%E7%9A%84%E7%BA%BF%E7%A8%8B%E6%A8%A1%E5%9E%8B%EF%BC%9A%E5%8F%88%E4%B8%80%E4%B8%AA-Reactor-%E5%8F%98%E4%BD%93%EF%BC%88%E5%AE%9E%E6%88%98%E9%87%8D%E7%82%B9%EF%BC%89"><span class="nav-text">3.4 Tomcat 的线程模型：又一个 Reactor 变体（实战重点）</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-5-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E8%BF%9E%E6%8E%A5%E6%95%B0%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%95%B0%E7%9A%84%E5%AF%B9%E7%85%A7"><span class="nav-text">3.5 动手验证：连接数与线程数的对照</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#4-Java-%E4%BE%A7%E5%AE%9E%E8%B7%B5%EF%BC%9ABIO-NIO-AIO-%E6%80%8E%E4%B9%88%E9%80%89"><span class="nav-text">4. Java 侧实践：BIO&#x2F;NIO&#x2F;AIO 怎么选</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#4-1-%E4%B8%89%E7%A7%8D%E5%BD%A2%E6%80%81%E5%AF%B9%E7%85%A7"><span class="nav-text">4.1 三种形态对照</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-2-%E6%B7%B1%E6%8C%96%EF%BC%9AAIO-%E7%9A%84%E7%9C%9F%E7%9B%B8%E2%80%94%E2%80%94IOCP-%E4%B8%8E-Linux-%E7%9A%84%E5%B0%B4%E5%B0%AC"><span class="nav-text">4.2 深挖：AIO 的真相——IOCP 与 Linux 的尴尬</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9Astrace-%E6%8B%86%E7%A9%BF-Linux-%E4%B8%8A%E7%9A%84-AIO"><span class="nav-text">动手验证：strace 拆穿 Linux 上的 AIO</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-3-%E9%80%89%E5%9E%8B%E7%BB%93%E8%AE%BA"><span class="nav-text">4.3 选型结论</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-4-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E5%A4%8D%E7%8E%B0-Too-many-open-files"><span class="nav-text">4.4 动手验证：复现 Too many open files</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#5-%E6%80%BB%E7%BB%93%E4%B8%8E%E9%81%BF%E5%9D%91%E6%B8%85%E5%8D%95"><span class="nav-text">5. 总结与避坑清单</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#5-1-%E9%9D%A2%E8%AF%95%E9%80%9F%E7%AD%94%E8%A1%A8"><span class="nav-text">5.1 面试速答表</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-2-%E5%AE%9E%E6%88%98%E9%81%BF%E5%9D%91%E6%B8%85%E5%8D%95"><span class="nav-text">5.2 实战避坑清单</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-3-%E5%B7%A5%E5%85%B7%E9%80%9F%E6%9F%A5%E8%A1%A8"><span class="nav-text">5.3 工具速查表</span></a></li></ol></li></ol></div>
+            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#1-IO-%E6%A8%A1%E5%9E%8B"><span class="nav-text">1. IO 模型</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#1-1-%E4%BA%94%E7%A7%8D-IO-%E6%A8%A1%E5%9E%8B%EF%BC%9A%E7%AD%89%E7%9A%84%E6%96%B9%E5%BC%8F%E4%B8%8D%E5%90%8C"><span class="nav-text">1.1 五种 IO 模型：等的方式不同</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#1-1-1-%E4%B8%80%E5%BC%A0%E5%9B%BE%E7%9C%8B%E6%87%82%E4%BA%94%E4%B8%AA%E6%A8%A1%E5%9E%8B"><span class="nav-text">1.1.1 一张图看懂五个模型</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-1-2-%E9%98%BB%E5%A1%9E%E4%B8%8E%E9%9D%9E%E9%98%BB%E5%A1%9E%EF%BC%9Aread-%E7%9A%84%E4%B8%A4%E7%A7%8D%E7%AD%89%E5%BE%85"><span class="nav-text">1.1.2 阻塞与非阻塞：read 的两种等待</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-1-3-%E5%A4%9A%E8%B7%AF%E5%A4%8D%E7%94%A8%EF%BC%9A%E4%B8%80%E6%AC%A1%E7%AD%89%E4%B8%80%E5%A0%86"><span class="nav-text">1.1.3 多路复用：一次等一堆</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-1-4-%E5%BC%82%E6%AD%A5-IO%EF%BC%9A%E5%86%85%E6%A0%B8%E5%B9%B2%E5%AE%8C%E5%86%8D%E5%8F%AB%E4%BD%A0"><span class="nav-text">1.1.4 异步 IO：内核干完再叫你</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-1-5-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9Astrace-%E7%9C%8B%E4%B8%80%E6%AC%A1%E9%98%BB%E5%A1%9E%E8%AF%BB"><span class="nav-text">1.1.5 动手验证：strace 看一次阻塞读</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-2-epoll%EF%BC%9A%E5%A4%9A%E8%B7%AF%E5%A4%8D%E7%94%A8%E7%9A%84%E5%B7%A5%E7%A8%8B%E7%AD%94%E6%A1%88"><span class="nav-text">1.2 epoll：多路复用的工程答案</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#1-2-1-select-poll-%E7%9A%84%E4%B8%A4%E4%B8%AA%E9%97%AE%E9%A2%98"><span class="nav-text">1.2.1 select&#x2F;poll 的两个问题</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-2-2-epoll-%E7%9A%84%E4%B8%89%E6%9D%BF%E6%96%A7"><span class="nav-text">1.2.2 epoll 的三板斧</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-2-3-LT-%E4%B8%8E-ET%EF%BC%9A%E5%B0%B1%E7%BB%AA%E4%BA%8B%E4%BB%B6%E6%8A%A5%E5%87%A0%E6%AC%A1"><span class="nav-text">1.2.3 LT 与 ET：就绪事件报几次</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-2-4-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E6%9C%80%E5%B0%8F%E7%9A%84%E5%A4%9A%E8%B7%AF%E5%A4%8D%E7%94%A8%E6%9C%8D%E5%8A%A1%E5%99%A8"><span class="nav-text">1.2.4 动手验证：最小的多路复用服务器</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-3-Reactor%EF%BC%9A%E5%A4%9A%E8%B7%AF%E5%A4%8D%E7%94%A8%E7%9A%84%E7%BA%BF%E7%A8%8B%E6%A8%A1%E5%9E%8B"><span class="nav-text">1.3 Reactor：多路复用的线程模型</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#1-3-1-%E5%8D%95%E7%BA%BF%E7%A8%8B%E4%B8%8D%E5%A4%9F%EF%BC%8C%E4%B8%8A%E4%B8%BB%E4%BB%8E"><span class="nav-text">1.3.1 单线程不够，上主从</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-3-2-Netty-%E7%9A%84-boss-worker-%E4%B8%8E-epoll"><span class="nav-text">1.3.2 Netty 的 boss&#x2F;worker 与 epoll</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-3-3-%E8%99%9A%E6%8B%9F%E7%BA%BF%E7%A8%8B%EF%BC%9A%E6%8A%8A%E9%98%BB%E5%A1%9E%E5%86%99%E6%B3%95%E6%98%A0%E5%B0%84%E5%9B%9E%E5%A4%9A%E8%B7%AF%E5%A4%8D%E7%94%A8"><span class="nav-text">1.3.3 虚拟线程：把阻塞写法映射回多路复用</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-3-4-Tomcat-%E7%9A%84%E7%BA%BF%E7%A8%8B%E6%A8%A1%E5%9E%8B%EF%BC%9A%E5%8F%88%E4%B8%80%E4%B8%AA-Reactor-%E5%8F%98%E4%BD%93%EF%BC%88%E5%AE%9E%E6%88%98%E9%87%8D%E7%82%B9%EF%BC%89"><span class="nav-text">1.3.4 Tomcat 的线程模型：又一个 Reactor 变体（实战重点）</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-3-5-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E8%BF%9E%E6%8E%A5%E6%95%B0%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%95%B0%E7%9A%84%E5%AF%B9%E7%85%A7"><span class="nav-text">1.3.5 动手验证：连接数与线程数的对照</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-4-Java-%E4%BE%A7%E5%AE%9E%E8%B7%B5%EF%BC%9ABIO-NIO-AIO-%E6%80%8E%E4%B9%88%E9%80%89"><span class="nav-text">1.4 Java 侧实践：BIO&#x2F;NIO&#x2F;AIO 怎么选</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#1-4-1-%E4%B8%89%E7%A7%8D%E5%BD%A2%E6%80%81%E5%AF%B9%E7%85%A7"><span class="nav-text">1.4.1 三种形态对照</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-4-2-%E6%B7%B1%E6%8C%96%EF%BC%9AAIO-%E7%9A%84%E7%9C%9F%E7%9B%B8%E2%80%94%E2%80%94IOCP-%E4%B8%8E-Linux-%E7%9A%84%E5%B0%B4%E5%B0%AC"><span class="nav-text">1.4.2 深挖：AIO 的真相——IOCP 与 Linux 的尴尬</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-4-3-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9Astrace-%E6%8B%86%E7%A9%BF-Linux-%E4%B8%8A%E7%9A%84-AIO"><span class="nav-text">1.4.3 动手验证：strace 拆穿 Linux 上的 AIO</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-4-4-%E9%80%89%E5%9E%8B%E7%BB%93%E8%AE%BA"><span class="nav-text">1.4.4 选型结论</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-4-5-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E5%A4%8D%E7%8E%B0-Too-many-open-files"><span class="nav-text">1.4.5 动手验证：复现 Too many open files</span></a></li></ol></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#2-Netty-%E7%9A%84%E8%B5%B7%E7%82%B9%EF%BC%9ABIO-%E5%88%B0-NIO-%E4%B8%8E%E7%BA%BF%E7%A8%8B%E6%A8%A1%E5%9E%8B"><span class="nav-text">2. Netty 的起点：BIO 到 NIO 与线程模型</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#2-1-%E4%BB%8E-BIO-%E5%88%B0-NIO-%E5%88%B0-Netty"><span class="nav-text">2.1 从 BIO 到 NIO 到 Netty</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#2-1-1-BIO-%E7%9A%84%E9%98%BB%E5%A1%9E%E5%9B%B0%E5%A2%83"><span class="nav-text">2.1.1 BIO 的阻塞困境</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#2-1-2-NIO-%E7%9A%84%E5%A4%8D%E6%9D%82%E6%80%A7"><span class="nav-text">2.1.2 NIO 的复杂性</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#2-1-3-Netty-%E7%9A%84%E8%AE%BE%E8%AE%A1%E7%9B%AE%E6%A0%87"><span class="nav-text">2.1.3 Netty 的设计目标</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-2-Netty-%E7%BA%BF%E7%A8%8B%E6%A8%A1%E5%9E%8B"><span class="nav-text">2.2 Netty 线程模型</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#2-2-1-Reactor-%E6%A8%A1%E5%BC%8F%E5%9B%9E%E9%A1%BE"><span class="nav-text">2.2.1 Reactor 模式回顾</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#2-2-2-Netty-%E7%9A%84-BossGroup-WorkerGroup-%E5%AF%B9%E5%BA%94%E5%85%B3%E7%B3%BB"><span class="nav-text">2.2.2 Netty 的 BossGroup + WorkerGroup 对应关系</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#2-2-3-EventLoop-%E4%B8%8E-EventLoopGroup-%E6%BA%90%E7%A0%81%E7%BA%A7%E5%88%86%E6%9E%90"><span class="nav-text">2.2.3 EventLoop 与 EventLoopGroup 源码级分析</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#2-2-4-Channel-%E7%9A%84%E6%B3%A8%E5%86%8C%E3%80%81%E7%BB%91%E5%AE%9A%E3%80%81%E4%BA%8B%E4%BB%B6%E5%BE%AA%E7%8E%AF%E5%85%A8%E6%B5%81%E7%A8%8B"><span class="nav-text">2.2.4 Channel 的注册、绑定、事件循环全流程</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#2-2-5-%E7%BA%BF%E7%A8%8B%E6%A8%A1%E5%9E%8B%E8%B0%83%E4%BC%98"><span class="nav-text">2.2.5 线程模型调优</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-3-TCP-%E5%8F%82%E6%95%B0%E8%B0%83%E4%BC%98"><span class="nav-text">2.3 TCP 参数调优</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#2-3-1-SO-KEEPALIVE%E3%80%81TCP-NODELAY%E3%80%81SO-BACKLOG%E3%80%81SO-REUSEADDR"><span class="nav-text">2.3.1 SO_KEEPALIVE、TCP_NODELAY、SO_BACKLOG、SO_REUSEADDR</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#2-3-2-%E9%AB%98%E4%BD%8E%E6%B0%B4%E4%BD%8D%E6%9C%BA%E5%88%B6%EF%BC%88WRITE-BUFFER-WATER-MARK%EF%BC%89%E4%B8%8E-OOM-%E9%98%B2%E6%8A%A4"><span class="nav-text">2.3.2 高低水位机制（WRITE_BUFFER_WATER_MARK）与 OOM 防护</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#2-3-3-%E8%BF%9E%E6%8E%A5%E8%B6%85%E6%97%B6%E4%B8%8E%E8%AF%BB%E5%86%99%E8%B6%85%E6%97%B6%E9%85%8D%E7%BD%AE"><span class="nav-text">2.3.3 连接超时与读写超时配置</span></a></li></ol></li></ol></li></ol></div>
         </div>
         <!--/noindex-->
 
@@ -200,18 +195,18 @@
   <nav class="site-state">
       <div class="site-state-item site-state-posts">
         <a href="/archives/">
-          <span class="site-state-item-count">116</span>
+          <span class="site-state-item-count">49</span>
           <span class="site-state-item-name">posts</span>
         </a>
       </div>
       <div class="site-state-item site-state-categories">
           <a href="/categories/">
-        <span class="site-state-item-count">14</span>
+        <span class="site-state-item-count">13</span>
         <span class="site-state-item-name">categories</span></a>
       </div>
       <div class="site-state-item site-state-tags">
           <a href="/tags/">
-        <span class="site-state-item-count">205</span>
+        <span class="site-state-item-count">44</span>
         <span class="site-state-item-name">tags</span></a>
       </div>
   </nav>
@@ -265,31 +260,31 @@
   </div>
   <ul class="popular-posts">
     <li class="popular-posts-item">
+      <a class="popular-posts-link" href="/post/f5594162.html" rel="bookmark">
+        <time class="popular-posts-time">2026-08-22</time>
+        <br>
+      日常运维命令手册
+      </a>
+    </li>
+    <li class="popular-posts-item">
+      <a class="popular-posts-link" href="/post/b09d89b.html" rel="bookmark">
+        <time class="popular-posts-time">2026-12-06</time>
+        <br>
+      线程池与并发工具
+      </a>
+    </li>
+    <li class="popular-posts-item">
       <a class="popular-posts-link" href="/post/51687861.html" rel="bookmark">
-        <time class="popular-posts-time">2026-10-25</time>
+        <time class="popular-posts-time">2026-12-06</time>
         <br>
-      复制与高可用：延迟的量化与判定
+      MySQL 高可用与备份
       </a>
     </li>
     <li class="popular-posts-item">
-      <a class="popular-posts-link" href="/post/311a2032.html" rel="bookmark">
-        <time class="popular-posts-time">2026-10-26</time>
+      <a class="popular-posts-link" href="/post/32511a71.html" rel="bookmark">
+        <time class="popular-posts-time">2026-12-06</time>
         <br>
-      伪共享与缓存行：一个 @Contended 的 4 倍差距
-      </a>
-    </li>
-    <li class="popular-posts-item">
-      <a class="popular-posts-link" href="/post/d0aa1ba2.html" rel="bookmark">
-        <time class="popular-posts-time">2026-10-25</time>
-        <br>
-      一次请求的成本账：RTT、事件循环与命令执行
-      </a>
-    </li>
-    <li class="popular-posts-item">
-      <a class="popular-posts-link" href="/post/6a7a58b3.html" rel="bookmark">
-        <time class="popular-posts-time">2026-10-25</time>
-        <br>
-      持久化：RDB、AOF 与丢失窗口
+      MySQL 架构与索引原理
       </a>
     </li>
   </ul>
@@ -305,11 +300,11 @@
     <div class="main-inner post posts-expand">
     <ul class="sub-menu menu">
       
-  <li class="menu-item menu-item-后端开发"><a href="/docs/nav/backend-dev-nav.html" rel="section"><i class="fa fa-code fa-fw"></i>后端开发</a></li>
+  <li class="menu-item menu-item-后端开发"><a href="/docs/nav/backend-dev-nav.html" rel="section" class="menu-chain-active"><i class="fa fa-code fa-fw"></i>后端开发</a></li>
 
 
       
-  <li class="menu-item menu-item-计算机基础"><a href="/docs/nav/cs-foundation-nav.html" rel="section" class="menu-chain-active"><i class="fa fa-desktop fa-fw"></i>计算机基础</a></li>
+  <li class="menu-item menu-item-工程效率"><a href="/docs/nav/engineering-nav.html" rel="section"><i class="fa fa-toolbox fa-fw"></i>工程效率</a></li>
 
 
       
@@ -317,51 +312,55 @@
 
 
       
-  <li class="menu-item menu-item-项目实战"><a href="/docs/nav/5964f4da.html" rel="section"><i class="fa fa-flask fa-fw"></i>项目实战</a></li>
-
-
-      
   <li class="menu-item menu-item-misc"><a href="/docs/nav/misc-nav.html" rel="section"><i class="fa fa-box fa-fw"></i>Misc</a></li>
 
 
+    </ul>
+    <ul class="sub-menu menu">
       
-  <li class="menu-item menu-item-随笔·生活"><a href="/docs/nav/life-nav.html" rel="section"><i class="fa fa-feather fa-fw"></i>随笔·生活</a></li>
+  <li class="menu-item menu-item-计算机基础"><a href="/docs/nav/cs-foundation-nav.html" rel="section"><i class="fa fa-desktop fa-fw"></i>计算机基础</a></li>
+
+
+      
+  <li class="menu-item menu-item-java"><a href="/docs/nav/java-nav.html" rel="section"><i class="fa fa-coffee fa-fw"></i>Java</a></li>
+
+
+      
+  <li class="menu-item menu-item-网络与-io"><a href="/docs/nav/network-nav.html" rel="section" class="menu-chain-active"><i class="fa fa-globe fa-fw"></i>网络与 IO</a></li>
+
+
+      
+  <li class="menu-item menu-item-框架"><a href="/docs/nav/framework-nav.html" rel="section"><i class="fa fa-th-large fa-fw"></i>框架</a></li>
+
+
+      
+  <li class="menu-item menu-item-数据存储"><a href="/docs/nav/data-storage-nav.html" rel="section"><i class="fa fa-hdd fa-fw"></i>数据存储</a></li>
+
+
+      
+  <li class="menu-item menu-item-分布式与中间件"><a href="/docs/nav/distributed-nav.html" rel="section"><i class="fa fa-sitemap fa-fw"></i>分布式与中间件</a></li>
+
+
+      
+  <li class="menu-item menu-item-系统设计"><a href="/docs/nav/system-design-nav.html" rel="section"><i class="fa fa-pencil-ruler fa-fw"></i>系统设计</a></li>
 
 
     </ul>
     <ul class="sub-menu menu">
       
-  <li class="menu-item menu-item-操作系统"><a href="/docs/nav/os-nav.html" rel="section" class="menu-chain-active"><i class="fa fa-laptop fa-fw"></i>操作系统</a></li>
+  <li class="menu-item menu-item-网络协议：分层、tcp-与-http"><a href="/post/9e7ea59a.html" rel="section"><i class="fa fa-file-text fa-fw"></i>网络协议：分层、TCP 与 HTTP</a></li>
 
 
       
-  <li class="menu-item menu-item-计算机网络"><a href="/docs/nav/network-nav.html" rel="section"><i class="fa fa-globe fa-fw"></i>计算机网络</a></li>
+  <li class="menu-item menu-item-网络排查与全链路"><a href="/post/9cfe4229.html" rel="section"><i class="fa fa-file-text fa-fw"></i>网络排查与全链路</a></li>
 
 
       
-  <li class="menu-item menu-item-数据结构与算法"><a href="/docs/nav/dsa-nav.html" rel="section"><i class="fa fa-code-branch fa-fw"></i>数据结构与算法</a></li>
-
-
-    </ul>
-    <ul class="sub-menu menu">
-      
-  <li class="menu-item menu-item-进程与线程：从模型到调度"><a href="/post/7d52b3c4.html" rel="section"><i class="fa fa-file-text fa-fw"></i>进程与线程：从模型到调度</a></li>
+  <li class="menu-item menu-item-io-模型与-reactor"><a href="/post/1c69d2aa.html" rel="section"><i class="fa fa-file-text fa-fw"></i>IO 模型与 Reactor</a></li>
 
 
       
-  <li class="menu-item menu-item-内存管理：虚拟内存与分页"><a href="/post/aa1ba544.html" rel="section"><i class="fa fa-file-text fa-fw"></i>内存管理：虚拟内存与分页</a></li>
-
-
-      
-  <li class="menu-item menu-item-文件系统与磁盘-io"><a href="/post/fdff16da.html" rel="section"><i class="fa fa-file-text fa-fw"></i>文件系统与磁盘 IO</a></li>
-
-
-      
-  <li class="menu-item menu-item-io-模型：阻塞、多路复用与零拷贝"><a href="/post/1c69d2aa.html" rel="section"><i class="fa fa-file-text fa-fw"></i>IO 模型：阻塞、多路复用与零拷贝</a></li>
-
-
-      
-  <li class="menu-item menu-item-linux-资源排查实战"><a href="/post/22c01f5.html" rel="section"><i class="fa fa-file-text fa-fw"></i>Linux 资源排查实战</a></li>
+  <li class="menu-item menu-item-netty-内核与实战"><a href="/post/netty-2025.html" rel="section"><i class="fa fa-file-text fa-fw"></i>Netty 内核与实战</a></li>
 
 
     </ul>
@@ -388,12 +387,12 @@
     </span>
 
     <span hidden itemprop="post" itemscope itemtype="http://schema.org/CreativeWork">
-      <meta itemprop="name" content="IO 模型：阻塞、多路复用与零拷贝 | 知行栈">
+      <meta itemprop="name" content="IO 模型与 Reactor | 知行栈">
       <meta itemprop="description" content="">
     </span>
       <header class="post-header">
         <h1 class="post-title" itemprop="name headline">
-          IO 模型：阻塞、多路复用与零拷贝
+          IO 模型与 Reactor
         </h1>
 
         <div class="post-meta-container">
@@ -404,7 +403,7 @@
       </span>
       <span class="post-meta-item-text">Posted on</span>
 
-      <time title="Created: 2026-08-12 23:30:00" itemprop="dateCreated datePublished" datetime="2026-08-12T23:30:00+08:00">2026-08-12</time>
+      <time title="Created: 2026-12-06 13:00:00" itemprop="dateCreated datePublished" datetime="2026-12-06T13:00:00+08:00">2026-12-06</time>
     </span>
     <span class="post-meta-item">
       <span class="post-meta-item-icon">
@@ -412,7 +411,7 @@
       </span>
       <span class="post-meta-item-text">In</span>
         <span itemprop="about" itemscope itemtype="http://schema.org/Thing">
-          <a href="/categories/%E6%93%8D%E4%BD%9C%E7%B3%BB%E7%BB%9F/" itemprop="url" rel="index"><span itemprop="name">操作系统</span></a>
+          <a href="/categories/%E7%BD%91%E7%BB%9C%E4%B8%8E-IO/" itemprop="url" rel="index"><span itemprop="name">网络与 IO</span></a>
         </span>
     </span>
 
@@ -423,14 +422,14 @@
         <i class="far fa-file-word"></i>
       </span>
       <span class="post-meta-item-text">Word count in article: </span>
-      <span>6.2k</span>
+      <span>8.8k</span>
     </span>
     <span class="post-meta-item" title="Reading time">
       <span class="post-meta-item-icon">
         <i class="far fa-clock"></i>
       </span>
       <span class="post-meta-item-text">Reading time &asymp;</span>
-      <span>23 mins.</span>
+      <span>32 mins.</span>
     </span>
 </div>
 
@@ -440,11 +439,10 @@
     
     
     
-    <div class="post-body" itemprop="articleBody"><p><strong>IO 模型决定「数据没就绪时，你的线程在干什么」</strong>：阻塞模型让线程干等，非阻塞模型让线程反复问，多路复用让内核一次告诉你「谁好了」，异步模型让内核干完再叫你。本文串起三件事：五种模型的取舍、epoll 为什么是标准答案、以及 Java 侧（BIO&#x2F;NIO&#x2F;Netty&#x2F;虚拟线程）分别落在哪个模型上——并全程对照 Redis、nginx、Netty、Tomcat 这些你天天用的技术，看它们各自的线程模型怎么从本文的机制里长出来。</p>
-<blockquote>
-<p><strong>系列地图（操作系统）</strong>：① 进程与线程（执行单元与调度）→ ② 内存管理（地址空间与物理内存）→ ③ 文件系统与磁盘 IO（数据落盘）→ ④ <strong>IO 模型（本文：等待数据的方式）</strong> → ⑤ Linux 资源排查实战（前四篇工具收拢）。本文是前四篇的汇合点：阻塞线程的成本来自 ① 的切换开销与 ② 的栈内存，零拷贝数据路径来自 ③ 的页缓存。</p>
+    <div class="post-body" itemprop="articleBody"><blockquote>
+<p>阻塞、非阻塞、多路复用、信号驱动、异步——五种「等」的方式决定了服务器能扛多少连接；epoll 与 Reactor 是工程答案。</p>
 </blockquote>
-<h2 id="1-五种-IO-模型：等的方式不同"><a href="#1-五种-IO-模型：等的方式不同" class="headerlink" title="1. 五种 IO 模型：等的方式不同"></a>1. 五种 IO 模型：等的方式不同</h2><h3 id="1-1-一张图看懂五个模型"><a href="#1-1-一张图看懂五个模型" class="headerlink" title="1.1 一张图看懂五个模型"></a>1.1 一张图看懂五个模型</h3><p>以「读 socket」为例，数据到达前线程的状态：</p>
+<h2 id="1-IO-模型"><a href="#1-IO-模型" class="headerlink" title="1. IO 模型"></a>1. IO 模型</h2><h3 id="1-1-五种-IO-模型：等的方式不同"><a href="#1-1-五种-IO-模型：等的方式不同" class="headerlink" title="1.1 五种 IO 模型：等的方式不同"></a>1.1 五种 IO 模型：等的方式不同</h3><h4 id="1-1-1-一张图看懂五个模型"><a href="#1-1-1-一张图看懂五个模型" class="headerlink" title="1.1.1 一张图看懂五个模型"></a>1.1.1 一张图看懂五个模型</h4><p>以「读 socket」为例，数据到达前线程的状态：</p>
 <pre class="mermaid">flowchart TD
     subgraph Blocking["Blocking IO"]
         B1["Thread calls read()"] --> B2["Thread blocks until data ready"]
@@ -505,16 +503,16 @@
 <td>复杂（回调地狱）</td>
 </tr>
 </tbody></table>
-<h3 id="1-2-阻塞与非阻塞：read-的两种等待"><a href="#1-2-阻塞与非阻塞：read-的两种等待" class="headerlink" title="1.2 阻塞与非阻塞：read 的两种等待"></a>1.2 阻塞与非阻塞：read 的两种等待</h3><p><strong>阻塞 IO</strong>：<code>read()</code> 发出后线程挂起，数据就绪才返回——等待期间线程不占 CPU 但占「线程配额」，每个连接一个线程。</p>
+<h4 id="1-1-2-阻塞与非阻塞：read-的两种等待"><a href="#1-1-2-阻塞与非阻塞：read-的两种等待" class="headerlink" title="1.1.2 阻塞与非阻塞：read 的两种等待"></a>1.1.2 阻塞与非阻塞：read 的两种等待</h4><p><strong>阻塞 IO</strong>：<code>read()</code> 发出后线程挂起，数据就绪才返回——等待期间线程不占 CPU 但占「线程配额」，每个连接一个线程。</p>
 <p>这套「线程 &#x3D; 连接」的模型在 1999 年的 <strong>C10K 问题</strong>（万级并发连接）上撞了墙：1 万连接 &#x3D; 1 万线程。1 万线程意味着什么？用前两篇的知识算账：每线程默认 1MB 栈（第 2 篇），虚拟内存承诺 10GB；1 万线程轮流上 CPU，上下文切换每秒几十万次（第 1 篇），光调度就吃掉大半 CPU。<strong>所以 C10K 的解法不是「更多线程」，而是「更少线程」</strong>——epoll 让一个线程等 1 万 fd（§2），Reactor 让几个线程服务 1 万连接（§3）。</p>
 <p>回头看今天的技术，全是这套解法的后代：Redis 单线程事件循环扛 10 万 QPS、nginx 的 worker 数 &#x3D; CPU 核数、Netty 默认两组 EventLoop 线程池。<strong>它们的线程数差异（Redis&#x3D;1、nginx&#x2F;Netty&#x3D;核数级、BIO&#x3D;连接数）就是「切换成本 vs 并发需求」的三档答案</strong>——这也是为什么面试问「Redis 为什么单线程还快」，标准答案的第一句永远是「它不做阻塞 IO，一个线程足以喂饱 CPU」。</p>
 <p><strong>非阻塞 IO</strong>：<code>read()</code> 立即返回——没数据时返回 <code>EAGAIN</code>，应用必须自己重试。避免了线程浪费，但把「等」的责任推给了应用，纯轮询是 CPU 灾难，实战中只作为多路复用的补充（数据没就绪时转去等 epoll）。</p>
-<h3 id="1-3-多路复用：一次等一堆"><a href="#1-3-多路复用：一次等一堆" class="headerlink" title="1.3 多路复用：一次等一堆"></a>1.3 多路复用：一次等一堆</h3><p><strong>多路复用（I&#x2F;O multiplexing）让一个线程把「等待」交给内核</strong>：注册一堆 fd，内核在任何一个就绪时唤醒线程。select&#x2F;poll 是第一代实现，epoll 是 Linux 的工程答案（第 2 节展开）。Java NIO 的 <code>Selector</code> 就是对它的封装，Netty 底层就是它。</p>
-<h3 id="1-4-异步-IO：内核干完再叫你"><a href="#1-4-异步-IO：内核干完再叫你" class="headerlink" title="1.4 异步 IO：内核干完再叫你"></a>1.4 异步 IO：内核干完再叫你</h3><p><strong>异步 IO 是「提交请求就走，内核完成后再通知」</strong>：应用线程完全不参与等待。Linux 上的 <code>io_uring</code>（及早期 aio）是代表。注意区分：<strong>多路复用是「内核替你等」，异步是「内核替你干」</strong>——Netty 常被叫异步框架，其实是多路复用 + 回调，不是真异步。</p>
-<h3 id="1-5-动手验证：strace-看一次阻塞读"><a href="#1-5-动手验证：strace-看一次阻塞读" class="headerlink" title="1.5 动手验证：strace 看一次阻塞读"></a>1.5 动手验证：strace 看一次阻塞读</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">nc -l 8080 &amp;                                   <span class="comment"># 起一个不回复的服务器</span></span><br><span class="line">strace -p $(pgrep -f <span class="string">&#x27;nc -l 8080&#x27;</span>) -e trace=<span class="built_in">read</span>,recvfrom,poll -f &amp;</span><br><span class="line"><span class="built_in">sleep</span> 1; <span class="built_in">echo</span> hello | nc 127.0.0.1 8080        <span class="comment"># 客户端发数据</span></span><br></pre></td></tr></table></figure>
+<h4 id="1-1-3-多路复用：一次等一堆"><a href="#1-1-3-多路复用：一次等一堆" class="headerlink" title="1.1.3 多路复用：一次等一堆"></a>1.1.3 多路复用：一次等一堆</h4><p><strong>多路复用（I&#x2F;O multiplexing）让一个线程把「等待」交给内核</strong>：注册一堆 fd，内核在任何一个就绪时唤醒线程。select&#x2F;poll 是第一代实现，epoll 是 Linux 的工程答案（第 2 节展开）。Java NIO 的 <code>Selector</code> 就是对它的封装，Netty 底层就是它。</p>
+<h4 id="1-1-4-异步-IO：内核干完再叫你"><a href="#1-1-4-异步-IO：内核干完再叫你" class="headerlink" title="1.1.4 异步 IO：内核干完再叫你"></a>1.1.4 异步 IO：内核干完再叫你</h4><p><strong>异步 IO 是「提交请求就走，内核完成后再通知」</strong>：应用线程完全不参与等待。Linux 上的 <code>io_uring</code>（及早期 aio）是代表。注意区分：<strong>多路复用是「内核替你等」，异步是「内核替你干」</strong>——Netty 常被叫异步框架，其实是多路复用 + 回调，不是真异步。</p>
+<h4 id="1-1-5-动手验证：strace-看一次阻塞读"><a href="#1-1-5-动手验证：strace-看一次阻塞读" class="headerlink" title="1.1.5 动手验证：strace 看一次阻塞读"></a>1.1.5 动手验证：strace 看一次阻塞读</h4><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">nc -l 8080 &amp;                                   <span class="comment"># 起一个不回复的服务器</span></span><br><span class="line">strace -p $(pgrep -f <span class="string">&#x27;nc -l 8080&#x27;</span>) -e trace=<span class="built_in">read</span>,recvfrom,poll -f &amp;</span><br><span class="line"><span class="built_in">sleep</span> 1; <span class="built_in">echo</span> hello | nc 127.0.0.1 8080        <span class="comment"># 客户端发数据</span></span><br></pre></td></tr></table></figure>
 
 <p>strace 输出里能看到 <code>recvfrom(3, ...</code> 阻塞住——<code>poll</code>&#x2F;<code>recvfrom</code> 返回前的等待就是「阻塞」。把同样的观测换成 NIO 程序，会看到 <code>epoll_wait</code> 在循环——这就是两种模型在系统调用层的全部区别。</p>
-<h2 id="2-epoll：多路复用的工程答案"><a href="#2-epoll：多路复用的工程答案" class="headerlink" title="2. epoll：多路复用的工程答案"></a>2. epoll：多路复用的工程答案</h2><h3 id="2-1-select-poll-的两个问题"><a href="#2-1-select-poll-的两个问题" class="headerlink" title="2.1 select&#x2F;poll 的两个问题"></a>2.1 select&#x2F;poll 的两个问题</h3><table>
+<h3 id="1-2-epoll：多路复用的工程答案"><a href="#1-2-epoll：多路复用的工程答案" class="headerlink" title="1.2 epoll：多路复用的工程答案"></a>1.2 epoll：多路复用的工程答案</h3><h4 id="1-2-1-select-poll-的两个问题"><a href="#1-2-1-select-poll-的两个问题" class="headerlink" title="1.2.1 select&#x2F;poll 的两个问题"></a>1.2.1 select&#x2F;poll 的两个问题</h4><table>
 <thead>
 <tr>
 <th>维度</th>
@@ -549,7 +547,7 @@
 </tr>
 </tbody></table>
 <p>select 每次调用都要把几千个 fd 拷进内核、扫描一遍——<strong>连接多了以后，等待本身变成了性能瓶颈</strong>。epoll 把「注册」和「等待」拆开：注册一次，之后只等结果。</p>
-<h3 id="2-2-epoll-的三板斧"><a href="#2-2-epoll-的三板斧" class="headerlink" title="2.2 epoll 的三板斧"></a>2.2 epoll 的三板斧</h3><pre class="mermaid">flowchart LR
+<h4 id="1-2-2-epoll-的三板斧"><a href="#1-2-2-epoll-的三板斧" class="headerlink" title="1.2.2 epoll 的三板斧"></a>1.2.2 epoll 的三板斧</h4><pre class="mermaid">flowchart LR
     APP["App"] --> C1["epoll_create()&lt;br/>create red-black tree"]
     C1 --> C2["epoll_ctl()&lt;br/>register / modify / delete fd"]
     C2 --> C3["epoll_wait()&lt;br/>sleep; wake on ready"]
@@ -558,7 +556,7 @@
     READY --> C3</pre>
 
 <p>机制拆解：内核里一棵<strong>红黑树</strong>存所有注册的 fd（增删改 O(log n)），一个<strong>就绪链表</strong>存已经可读可写的 fd（由中断&#x2F;唤醒路径挂入）；<code>epoll_wait</code> 只把就绪链表拷给用户——<strong>等待与规模无关，这就是 O(1) 的真相</strong>。</p>
-<h3 id="2-3-LT-与-ET：就绪事件报几次"><a href="#2-3-LT-与-ET：就绪事件报几次" class="headerlink" title="2.3 LT 与 ET：就绪事件报几次"></a>2.3 LT 与 ET：就绪事件报几次</h3><table>
+<h4 id="1-2-3-LT-与-ET：就绪事件报几次"><a href="#1-2-3-LT-与-ET：就绪事件报几次" class="headerlink" title="1.2.3 LT 与 ET：就绪事件报几次"></a>1.2.3 LT 与 ET：就绪事件报几次</h4><table>
 <thead>
 <tr>
 <th>模式</th>
@@ -583,14 +581,14 @@
 <li><strong>Netty 默认 LT</strong>：EventLoop 池是多线程，且每次循环有读配额（默认 16MB）防止一个连接吃光 CPU——读不完的剩余数据回到队列、下次循环再读，此时 LT 的「反复上报」恰好保证事件不漏。所以 Netty 默认 LT 不是偷懒，是用重复唤醒换「不漏事件」的确定性。</li>
 </ul>
 <p><strong>生产后果</strong>：Netty 若手动改 ET，业务必须自己保证读尽——线上「偶发丢数据」事故的一大来源就是 ET 读循环少判了一次 EAGAIN；Redis 反而没有这个问题（单线程 + 读尽是写死的）。<strong>入门用 LT，性能临界再上 ET，前提是读循环写到 EAGAIN 为止</strong>。</p>
-<h3 id="2-4-动手验证：最小的多路复用服务器"><a href="#2-4-动手验证：最小的多路复用服务器" class="headerlink" title="2.4 动手验证：最小的多路复用服务器"></a>2.4 动手验证：最小的多路复用服务器</h3><p>一个线程管所有连接的完整骨架（NIO）：</p>
+<h4 id="1-2-4-动手验证：最小的多路复用服务器"><a href="#1-2-4-动手验证：最小的多路复用服务器" class="headerlink" title="1.2.4 动手验证：最小的多路复用服务器"></a>1.2.4 动手验证：最小的多路复用服务器</h4><p>一个线程管所有连接的完整骨架（NIO）：</p>
 <figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br></pre></td><td class="code"><pre><span class="line"><span class="type">Selector</span> <span class="variable">selector</span> <span class="operator">=</span> Selector.open();</span><br><span class="line"><span class="type">ServerSocketChannel</span> <span class="variable">ssc</span> <span class="operator">=</span> ServerSocketChannel.open();</span><br><span class="line">ssc.bind(<span class="keyword">new</span> <span class="title class_">InetSocketAddress</span>(<span class="number">8080</span>));</span><br><span class="line">ssc.configureBlocking(<span class="literal">false</span>);</span><br><span class="line">ssc.register(selector, SelectionKey.OP_ACCEPT);</span><br><span class="line"><span class="keyword">while</span> (<span class="literal">true</span>) &#123;</span><br><span class="line">    selector.select();                       <span class="comment">// 内核里有 fd 就绪才返回</span></span><br><span class="line">    <span class="type">var</span> <span class="variable">keys</span> <span class="operator">=</span> selector.selectedKeys();</span><br><span class="line">    <span class="type">var</span> <span class="variable">it</span> <span class="operator">=</span> keys.iterator();</span><br><span class="line">    <span class="keyword">while</span> (it.hasNext()) &#123;</span><br><span class="line">        <span class="type">var</span> <span class="variable">key</span> <span class="operator">=</span> it.next();</span><br><span class="line">        it.remove();                          <span class="comment">// 必须移除，否则重复处理</span></span><br><span class="line">        <span class="keyword">if</span> (key.isAcceptable()) &#123;</span><br><span class="line">            <span class="type">var</span> <span class="variable">ch</span> <span class="operator">=</span> ssc.accept();</span><br><span class="line">            ch.configureBlocking(<span class="literal">false</span>);</span><br><span class="line">            ch.register(selector, SelectionKey.OP_READ);</span><br><span class="line">        &#125; <span class="keyword">else</span> <span class="keyword">if</span> (key.isReadable()) &#123;</span><br><span class="line">            <span class="type">var</span> <span class="variable">buf</span> <span class="operator">=</span> ByteBuffer.allocate(<span class="number">1024</span>);</span><br><span class="line">            ((SocketChannel) key.channel()).read(buf);</span><br><span class="line">        &#125;</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
 
 <p>观测它确实在走 epoll：</p>
 <figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">strace -f -e trace=epoll_create,epoll_ctl,epoll_wait java -<span class="built_in">cp</span> . NioServer</span><br><span class="line"><span class="comment"># epoll_create / epoll_ctl(ADD, fd=..) / epoll_wait 循环，一个线程</span></span><br></pre></td></tr></table></figure>
 
 <p>再验证「一个线程能撑多少连接」的上限其实是 fd 配额：<code>ulimit -n</code>（默认 1024，生产要调大）、<code>/proc/sys/fs/file-max</code>（系统级）。压测机没调 <code>ulimit -n</code> 就报 <code>Too many open files</code>——<strong>高并发服务的第一道坑不是代码，是 nofile 配额</strong>。</p>
-<h2 id="3-Reactor：多路复用的线程模型"><a href="#3-Reactor：多路复用的线程模型" class="headerlink" title="3. Reactor：多路复用的线程模型"></a>3. Reactor：多路复用的线程模型</h2><h3 id="3-1-单线程不够，上主从"><a href="#3-1-单线程不够，上主从" class="headerlink" title="3.1 单线程不够，上主从"></a>3.1 单线程不够，上主从</h3><p>多路复用解决了「一个线程等一堆」，但业务处理也挤在这一个线程上：一个连接读数据慢，其他连接全被拖住。于是演进出 Reactor 系列：</p>
+<h3 id="1-3-Reactor：多路复用的线程模型"><a href="#1-3-Reactor：多路复用的线程模型" class="headerlink" title="1.3 Reactor：多路复用的线程模型"></a>1.3 Reactor：多路复用的线程模型</h3><h4 id="1-3-1-单线程不够，上主从"><a href="#1-3-1-单线程不够，上主从" class="headerlink" title="1.3.1 单线程不够，上主从"></a>1.3.1 单线程不够，上主从</h4><p>多路复用解决了「一个线程等一堆」，但业务处理也挤在这一个线程上：一个连接读数据慢，其他连接全被拖住。于是演进出 Reactor 系列：</p>
 <pre class="mermaid">flowchart TD
     subgraph Boss["Main reactor (accept)"]
         B["1 thread, epoll_wait on listen fd"]
@@ -626,14 +624,14 @@
 <td><strong>Netty 默认</strong>（boss + worker）</td>
 </tr>
 </tbody></table>
-<h3 id="3-2-Netty-的-boss-worker-与-epoll"><a href="#3-2-Netty-的-boss-worker-与-epoll" class="headerlink" title="3.2 Netty 的 boss&#x2F;worker 与 epoll"></a>3.2 Netty 的 boss&#x2F;worker 与 epoll</h3><p>Netty 的 <code>EventLoopGroup</code> 就是 Reactor 的实现：<code>bossGroup</code> 只负责 accept（epoll_wait 在监听 fd 上），<code>workerGroup</code> 负责已连接 socket 的读写。三个关键设计细节，每个都能对应上本节讲的机制：</p>
+<h4 id="1-3-2-Netty-的-boss-worker-与-epoll"><a href="#1-3-2-Netty-的-boss-worker-与-epoll" class="headerlink" title="1.3.2 Netty 的 boss&#x2F;worker 与 epoll"></a>1.3.2 Netty 的 boss&#x2F;worker 与 epoll</h4><p>Netty 的 <code>EventLoopGroup</code> 就是 Reactor 的实现：<code>bossGroup</code> 只负责 accept（epoll_wait 在监听 fd 上），<code>workerGroup</code> 负责已连接 socket 的读写。三个关键设计细节，每个都能对应上本节讲的机制：</p>
 <ol>
 <li><strong>EventLoop &#x3D; 线程 + epoll_wait 循环</strong>：默认 worker 线程数 &#x3D; CPU 核数 × 2。为什么不是越多越好？每个 EventLoop 是串行循环，线程数超过核数后，多出来的只是排队抢 CPU（第 1 篇的切换成本）——并发不涨，切换变多。</li>
 <li><strong>一个 channel 绑定一个 EventLoop，不轮询</strong>：同一连接的所有事件永远由同一个线程处理——天然免锁。这是「单线程串行」理念在 Netty 里的落地：Netty 内部几乎无锁，靠的就是这个绑定关系。</li>
 <li><strong>IO 线程红线</strong>：业务代码绝不能在 IO 线程里做阻塞操作（数据库查询、<code>Thread.sleep</code>、锁等待）——那会让这个 EventLoop 的几百个连接一起等，等于把「一线程管 N 连接」退化成「N 个连接共用一根喉咙」。这是 Netty 面试第一题，也是线上 Netty 服务卡顿的第一大原因。</li>
 </ol>
 <p>对照 Redis：Redis 是单 Reactor 单线程（纯内存操作，无阻塞 IO，一个线程够喂饱 CPU），Netty 是主从 Reactor 多线程（网络 IO + 业务混合，必须分线程）。<strong>Redis&#x3D;1、Netty&#x3D;核数×2、BIO&#x3D;连接数——三档线程数就是切换成本与并发需求的三档答案</strong>，与 C10K 一节的结论完全一致。</p>
-<h3 id="3-3-虚拟线程：把阻塞写法映射回多路复用"><a href="#3-3-虚拟线程：把阻塞写法映射回多路复用" class="headerlink" title="3.3 虚拟线程：把阻塞写法映射回多路复用"></a>3.3 虚拟线程：把阻塞写法映射回多路复用</h3><p>JDK 21 虚拟线程的妙处：<strong>业务代码写回阻塞风格，JVM 底层自动把「阻塞」变成「让出载体线程去服务别人」</strong>——本质是 JVM 内部实现了一个多路复用 + 线程调度器：</p>
+<h4 id="1-3-3-虚拟线程：把阻塞写法映射回多路复用"><a href="#1-3-3-虚拟线程：把阻塞写法映射回多路复用" class="headerlink" title="1.3.3 虚拟线程：把阻塞写法映射回多路复用"></a>1.3.3 虚拟线程：把阻塞写法映射回多路复用</h4><p>JDK 21 虚拟线程的妙处：<strong>业务代码写回阻塞风格，JVM 底层自动把「阻塞」变成「让出载体线程去服务别人」</strong>——本质是 JVM 内部实现了一个多路复用 + 线程调度器：</p>
 <pre class="mermaid">sequenceDiagram
     participant VT as Virtual thread
     participant Sched as JVM scheduler
@@ -645,7 +643,7 @@
     Sched->>Carrier: unpark, resume VT</pre>
 
 <p>对比：Netty 是「异步写法 + 多路复用」，虚拟线程是「阻塞写法 + JVM 替你多路复用」。<strong>都能扛高并发，选型取决于团队更熟哪种风格</strong>——虚拟线程省掉了回调状态机，但线程调度与锁竞争的可控性不如显式 Reactor。</p>
-<h3 id="3-4-Tomcat-的线程模型：又一个-Reactor-变体（实战重点）"><a href="#3-4-Tomcat-的线程模型：又一个-Reactor-变体（实战重点）" class="headerlink" title="3.4 Tomcat 的线程模型：又一个 Reactor 变体（实战重点）"></a>3.4 Tomcat 的线程模型：又一个 Reactor 变体（实战重点）</h3><p><strong>Tomcat 的 Connector（连接器）是独立于 Servlet 引擎的 IO 层</strong>，负责 socket 的建立与读写——从 8.5 起它默认跑在 NIO 上，是 Reactor 家族的第三个成员。但它的线程模型和 Netty 有本质区别，先看连接器演进：</p>
+<h4 id="1-3-4-Tomcat-的线程模型：又一个-Reactor-变体（实战重点）"><a href="#1-3-4-Tomcat-的线程模型：又一个-Reactor-变体（实战重点）" class="headerlink" title="1.3.4 Tomcat 的线程模型：又一个 Reactor 变体（实战重点）"></a>1.3.4 Tomcat 的线程模型：又一个 Reactor 变体（实战重点）</h4><p><strong>Tomcat 的 Connector（连接器）是独立于 Servlet 引擎的 IO 层</strong>，负责 socket 的建立与读写——从 8.5 起它默认跑在 NIO 上，是 Reactor 家族的第三个成员。但它的线程模型和 Netty 有本质区别，先看连接器演进：</p>
 <table>
 <thead>
 <tr>
@@ -736,7 +734,7 @@
 </tbody></table>
 <p><strong>深挖：为什么 Tomcat 用「池」而 Netty 用「绑定」？</strong> 机制差异是连接有没有状态——HTTP 请求之间无关联，Servlet 规范要求「一个请求在一个线程里从头执行到尾」，Tomcat 只需临时分配，用池；Netty 面向长连接协议开发，连接上挂着编解码器、半包缓冲等状态，必须钉死在一个线程上才能免锁，用绑定。<strong>生产后果</strong>：压测 1 万连接打进 Tomcat，真正干活的始终 ≤200 个线程，其余连接在排队——先等 worker 线程（池满），再等操作系统队列（acceptCount 默认 100，官方文档），队列也满就被内核直接拒连。所以压测里大量 <code>Connection reset</code>，第一嫌疑是 maxConnections（默认 8192，官方文档）和 acceptCount 这两个数，不是应用崩了。这正是一开始 C10K 结论的镜像：<strong>BIO 是线程&#x3D;连接，Tomcat 是线程&#x3D;并发请求（上限 200），连接再多也不长线程</strong>——收益是线程数可控，代价是请求排队。</p>
 <p>另外，§3.3 的虚拟线程在 Tomcat 有官方落点：10.1.10+ 提供 <code>StandardVirtualThreadExecutor</code>（JDK 21+），把 worker 换成虚拟线程后「一请求一虚拟线程」，maxThreads 不再是硬天花板；Tomcat 11 起默认启用（发布公告）。「阻塞写法 + 容器帮你多路复用」在 web 容器里落了地。细节上，Tomcat poller 的 Selector 默认 LT 语义（事件没处理完下次继续报），和 Netty 的取向一致——防漏事件优先（§2.3）。</p>
-<h3 id="3-5-动手验证：连接数与线程数的对照"><a href="#3-5-动手验证：连接数与线程数的对照" class="headerlink" title="3.5 动手验证：连接数与线程数的对照"></a>3.5 动手验证：连接数与线程数的对照</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">ss -lnt                          <span class="comment"># 本机所有监听与已建连接（State/Recv-Q/Send-Q）</span></span><br><span class="line">ss -s                            <span class="comment"># 连接统计：total、estab、timewait</span></span><br><span class="line"><span class="built_in">ulimit</span> -n                        <span class="comment"># 当前进程 fd 上限（每连接 ≈ 2 fd）</span></span><br><span class="line">lsof -p &lt;pid&gt; | grep -c TCP      <span class="comment"># 某进程实际连接数</span></span><br></pre></td></tr></table></figure>
+<h4 id="1-3-5-动手验证：连接数与线程数的对照"><a href="#1-3-5-动手验证：连接数与线程数的对照" class="headerlink" title="1.3.5 动手验证：连接数与线程数的对照"></a>1.3.5 动手验证：连接数与线程数的对照</h4><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">ss -lnt                          <span class="comment"># 本机所有监听与已建连接（State/Recv-Q/Send-Q）</span></span><br><span class="line">ss -s                            <span class="comment"># 连接统计：total、estab、timewait</span></span><br><span class="line"><span class="built_in">ulimit</span> -n                        <span class="comment"># 当前进程 fd 上限（每连接 ≈ 2 fd）</span></span><br><span class="line">lsof -p &lt;pid&gt; | grep -c TCP      <span class="comment"># 某进程实际连接数</span></span><br></pre></td></tr></table></figure>
 
 <p>对照实验：BIO 服务器 1000 连接 &#x3D; 1000+ 线程（<code>pstree -p &lt;pid&gt;</code> 数）；NIO&#x2F;Netty 服务器 1000 连接 &#x3D; 几个线程。<strong>线程数、连接数、fd 数三者的数量关系，就是 IO 模型在进程里的实锤</strong>。</p>
 <p>再对 Tomcat（任意本地 Spring Boot 应用，内置就是 Tomcat）做一次线程解剖：</p>
@@ -746,7 +744,7 @@
 <li><strong>预期观察点</strong>：<code>Acceptor</code> 1 个、<code>Poller</code> 1 个（Linux 默认）、<code>exec-N</code> 线程随并发增减且 ≤ maxThreads（默认 200）。</li>
 <li><strong>判定标准</strong>：默认配置压测 Failed&#x3D;0；把 <code>server.tomcat.threads.max=50</code>（Spring Boot 配置）改小重压，Failed 显著上升、exec 线程封顶在 50——<strong>线程池上限就是 Tomcat 吞吐的天花板，而连接数可以远大于 50</strong>。</li>
 </ul>
-<h2 id="4-Java-侧实践：BIO-NIO-AIO-怎么选"><a href="#4-Java-侧实践：BIO-NIO-AIO-怎么选" class="headerlink" title="4. Java 侧实践：BIO&#x2F;NIO&#x2F;AIO 怎么选"></a>4. Java 侧实践：BIO&#x2F;NIO&#x2F;AIO 怎么选</h2><h3 id="4-1-三种形态对照"><a href="#4-1-三种形态对照" class="headerlink" title="4.1 三种形态对照"></a>4.1 三种形态对照</h3><table>
+<h3 id="1-4-Java-侧实践：BIO-NIO-AIO-怎么选"><a href="#1-4-Java-侧实践：BIO-NIO-AIO-怎么选" class="headerlink" title="1.4 Java 侧实践：BIO&#x2F;NIO&#x2F;AIO 怎么选"></a>1.4 Java 侧实践：BIO&#x2F;NIO&#x2F;AIO 怎么选</h3><h4 id="1-4-1-三种形态对照"><a href="#1-4-1-三种形态对照" class="headerlink" title="1.4.1 三种形态对照"></a>1.4.1 三种形态对照</h4><table>
 <thead>
 <tr>
 <th>形态</th>
@@ -786,7 +784,7 @@
 </tr>
 </tbody></table>
 <p><strong>AIO 的坑在 4.2 深挖</strong>：Linux 上 JDK 的 AIO 底层还是多路复用模拟，没有真异步 IO 的收益，Netty 直接不用 AIO。</p>
-<h3 id="4-2-深挖：AIO-的真相——IOCP-与-Linux-的尴尬"><a href="#4-2-深挖：AIO-的真相——IOCP-与-Linux-的尴尬" class="headerlink" title="4.2 深挖：AIO 的真相——IOCP 与 Linux 的尴尬"></a>4.2 深挖：AIO 的真相——IOCP 与 Linux 的尴尬</h3><p><strong>AIO（异步 IO，JDK 7 的 NIO.2 异步通道）是「提交请求立即返回，内核完成后再回调」</strong>——回到 §1.4 的定义：多路复用是「内核替你等」，异步是「内核替你干」。这一节看「替你干」在三个平台上的三种真相：</p>
+<h4 id="1-4-2-深挖：AIO-的真相——IOCP-与-Linux-的尴尬"><a href="#1-4-2-深挖：AIO-的真相——IOCP-与-Linux-的尴尬" class="headerlink" title="1.4.2 深挖：AIO 的真相——IOCP 与 Linux 的尴尬"></a>1.4.2 深挖：AIO 的真相——IOCP 与 Linux 的尴尬</h4><p><strong>AIO（异步 IO，JDK 7 的 NIO.2 异步通道）是「提交请求立即返回，内核完成后再回调」</strong>——回到 §1.4 的定义：多路复用是「内核替你等」，异步是「内核替你干」。这一节看「替你干」在三个平台上的三种真相：</p>
 <table>
 <thead>
 <tr>
@@ -817,7 +815,7 @@
 </tbody></table>
 <p><strong>深挖：JDK 在 Linux 上的 AIO 是「多路复用 + 线程池」披了一层回调的壳</strong>（源码 <code>UnixAsynchronousChannelProvider</code> 走事件循环）。等于你自己写 NIO 再包回调，性能不比 NIO 好，还把线程的控制权交了出去——这正是 Netty 不用 AIO 的理由：Linux 上无性能收益（官方 wiki），且 AIO 回调跑在 JDK 内部线程池上，和 Netty「回调必须绑定 EventLoop」的线程模型冲突。IOCP 是真异步，因为 Windows 内核为此设计了完整的完成端口机制；Linux 内核直到 5.1 才有 io_uring 提供真异步，但它和 JDK AIO 的 API 不兼容，Java 生态还在追赶（netty-incubator-transport-native-io_uring）。</p>
 <p><strong>生产结论</strong>：Linux 上的 Java 高并发网络服务，多路复用（NIO &#x2F; Netty）仍是主线；AIO 的价值在 Windows 场景和文件 IO（<code>AsynchronousFileChannel</code>），不在 Linux 网络 IO——这也是 Tomcat 的 NIO2 连接器始终非默认（§3.4 表）的底层原因。</p>
-<h4 id="动手验证：strace-拆穿-Linux-上的-AIO"><a href="#动手验证：strace-拆穿-Linux-上的-AIO" class="headerlink" title="动手验证：strace 拆穿 Linux 上的 AIO"></a>动手验证：strace 拆穿 Linux 上的 AIO</h4><p>写一个最小的 AIO echo 服务器，用 strace 看它到底调了什么系统调用：</p>
+<h4 id="1-4-3-动手验证：strace-拆穿-Linux-上的-AIO"><a href="#1-4-3-动手验证：strace-拆穿-Linux-上的-AIO" class="headerlink" title="1.4.3 动手验证：strace 拆穿 Linux 上的 AIO"></a>1.4.3 动手验证：strace 拆穿 Linux 上的 AIO</h4><p>写一个最小的 AIO echo 服务器，用 strace 看它到底调了什么系统调用：</p>
 <figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// AioEchoServer.java：基于 AsynchronousServerSocketChannel 的最小 echo 服务器</span></span><br><span class="line"><span class="keyword">import</span> java.net.InetSocketAddress;</span><br><span class="line"><span class="keyword">import</span> java.nio.ByteBuffer;</span><br><span class="line"><span class="keyword">import</span> java.nio.channels.*;</span><br><span class="line"></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">AioEchoServer</span> &#123;</span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">static</span> <span class="keyword">void</span> <span class="title function_">main</span><span class="params">(String[] args)</span> <span class="keyword">throws</span> Exception &#123;</span><br><span class="line">        <span class="type">AsynchronousServerSocketChannel</span> <span class="variable">server</span> <span class="operator">=</span> AsynchronousServerSocketChannel.open()</span><br><span class="line">                .bind(<span class="keyword">new</span> <span class="title class_">InetSocketAddress</span>(<span class="number">8080</span>));</span><br><span class="line">        server.accept(<span class="literal">null</span>, <span class="keyword">new</span> <span class="title class_">CompletionHandler</span>&lt;AsynchronousSocketChannel, Void&gt;() &#123;</span><br><span class="line">            <span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">completed</span><span class="params">(AsynchronousSocketChannel ch, Void a)</span> &#123;</span><br><span class="line">                server.accept(<span class="literal">null</span>, <span class="built_in">this</span>);                 <span class="comment">// 立即继续接受下一个连接</span></span><br><span class="line">                <span class="type">ByteBuffer</span> <span class="variable">buf</span> <span class="operator">=</span> ByteBuffer.allocate(<span class="number">1024</span>);</span><br><span class="line">                ch.read(buf, buf, <span class="keyword">new</span> <span class="title class_">CompletionHandler</span>&lt;Integer, ByteBuffer&gt;() &#123;</span><br><span class="line">                    <span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">completed</span><span class="params">(Integer n, ByteBuffer b)</span> &#123;</span><br><span class="line">                        b.flip();</span><br><span class="line">                        ch.write(b, <span class="literal">null</span>, <span class="literal">null</span>);           <span class="comment">// 回显（真实场景需处理写完成回调）</span></span><br><span class="line">                    &#125;</span><br><span class="line">                    <span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">failed</span><span class="params">(Throwable e, ByteBuffer b)</span> &#123; &#125;</span><br><span class="line">                &#125;);</span><br><span class="line">            &#125;</span><br><span class="line">            <span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">failed</span><span class="params">(Throwable e, Void a)</span> &#123; &#125;</span><br><span class="line">        &#125;);</span><br><span class="line">        Thread.sleep(Long.MAX_VALUE);                      <span class="comment">// 保持进程存活</span></span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
 
 <figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">strace -f -e trace=epoll_create,epoll_ctl,epoll_wait,io_uring_enter,io_submit \</span><br><span class="line">  java AioEchoServer &amp;</span><br><span class="line"><span class="built_in">sleep</span> 2; <span class="built_in">echo</span> hello | nc 127.0.0.1 8080; <span class="built_in">sleep</span> 1; pkill -f AioEchoServer</span><br></pre></td></tr></table></figure>
@@ -826,7 +824,7 @@
 <li><strong>预期观察点</strong>：输出里是 <code>epoll_create / epoll_ctl / epoll_wait</code> 循环，没有任何 <code>io_submit</code> &#x2F; <code>io_uring_enter</code>。</li>
 <li><strong>判定标准</strong>：看到 <code>epoll_wait</code> 即证明 Linux 上 JDK AIO 是多路复用模拟——「异步」名不副实，性能天花板和自写 NIO 相同。</li>
 </ul>
-<h3 id="4-3-选型结论"><a href="#4-3-选型结论" class="headerlink" title="4.3 选型结论"></a>4.3 选型结论</h3><table>
+<h4 id="1-4-4-选型结论"><a href="#1-4-4-选型结论" class="headerlink" title="1.4.4 选型结论"></a>1.4.4 选型结论</h4><table>
 <thead>
 <tr>
 <th>场景</th>
@@ -850,169 +848,254 @@
 <td>NIO 裸写（极少）</td>
 </tr>
 </tbody></table>
-<h3 id="4-4-动手验证：复现-Too-many-open-files"><a href="#4-4-动手验证：复现-Too-many-open-files" class="headerlink" title="4.4 动手验证：复现 Too many open files"></a>4.4 动手验证：复现 Too many open files</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line"><span class="built_in">ulimit</span> -n 64                      <span class="comment"># 把 fd 配额压到 64</span></span><br><span class="line"><span class="comment"># 跑一个 BIO 服务器（每连接一线程），循环 accept 不关闭连接</span></span><br><span class="line"><span class="comment"># 到第 60 个左右报 java.net.SocketException: Too many open files</span></span><br></pre></td></tr></table></figure>
+<h4 id="1-4-5-动手验证：复现-Too-many-open-files"><a href="#1-4-5-动手验证：复现-Too-many-open-files" class="headerlink" title="1.4.5 动手验证：复现 Too many open files"></a>1.4.5 动手验证：复现 Too many open files</h4><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line"><span class="built_in">ulimit</span> -n 64                      <span class="comment"># 把 fd 配额压到 64</span></span><br><span class="line"><span class="comment"># 跑一个 BIO 服务器（每连接一线程），循环 accept 不关闭连接</span></span><br><span class="line"><span class="comment"># 到第 60 个左右报 java.net.SocketException: Too many open files</span></span><br></pre></td></tr></table></figure>
 
 <p>这个报错的完整链路：连接数 × 每连接 fd（socket + 管道）&gt; nofile → accept 失败 → 服务半残。**生产上所有高并发进程的启动脚本里都要有 <code>ulimit -n 65535</code> 或 systemd 的 <code>LimitNOFILE</code>**——漏了它，压测第一波流量就能干崩服务。</p>
-<h2 id="5-总结与避坑清单"><a href="#5-总结与避坑清单" class="headerlink" title="5. 总结与避坑清单"></a>5. 总结与避坑清单</h2><h3 id="5-1-面试速答表"><a href="#5-1-面试速答表" class="headerlink" title="5.1 面试速答表"></a>5.1 面试速答表</h3><table>
-<thead>
-<tr>
-<th>面试题</th>
-<th>一句话答案</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>BIO&#x2F;NIO&#x2F;AIO 区别？</td>
-<td>BIO 阻塞、一线程一连接；NIO 多路复用、一线程多连接；AIO 提交后回调（Linux JDK 上是模拟）</td>
-</tr>
-<tr>
-<td>epoll 为什么比 select 快？</td>
-<td>select 每次全量拷贝 + O(n) 扫描；epoll 注册一次、红黑树管理、只返回就绪链表（O(1)）</td>
-</tr>
-<tr>
-<td>LT 和 ET 区别？</td>
-<td>LT 反复报就绪（防漏）；ET 只报一次，必须读到 EAGAIN（高性能，写错丢事件）</td>
-</tr>
-<tr>
-<td>Netty 为什么快？</td>
-<td>主从 Reactor + epoll + 零拷贝 + 池化 ByteBuf，全是内核与 JVM 机制的叠加</td>
-</tr>
-<tr>
-<td>虚拟线程和 Netty 怎么选？</td>
-<td>都是「线程数低于连接数」；虚拟线程换阻塞写法，Netty 保留显式控制</td>
-</tr>
-<tr>
-<td>10 万连接怎么实现？</td>
-<td>多路复用（1 线程管 N 连接）+ 调大 nofile + 调大端口范围（ip_local_port_range）</td>
-</tr>
-<tr>
-<td>Tomcat 的连接器默认是什么？</td>
-<td>8.5 起默认 NIO（BIO 已移除）；acceptor 1 + poller 1（Linux）+ worker 线程池 200</td>
-</tr>
-<tr>
-<td>Tomcat 压测大量 Connection reset？</td>
-<td>连接数超 maxConnections（默认 8192）或操作系统队列超 acceptCount（默认 100），内核拒连</td>
-</tr>
-<tr>
-<td>Tomcat 和 Netty 线程模型差别？</td>
-<td>Tomcat 池化（每次请求临时抓线程，无状态免锁）；Netty 绑定（连接钉死一个 EventLoop，串行免锁）</td>
-</tr>
-<tr>
-<td>AIO 和 NIO 的区别？</td>
-<td>NIO 内核替你等（就绪后你读）；AIO 内核替你干（完成再回调）；Linux 上 JDK AIO 是 epoll 模拟</td>
-</tr>
-<tr>
-<td>Netty 为什么不用 AIO？</td>
-<td>Linux 上 JDK AIO &#x3D; 多路复用 + 线程池模拟，无性能收益，且回调线程不可控（官方 wiki）</td>
-</tr>
-</tbody></table>
-<h3 id="5-2-实战避坑清单"><a href="#5-2-实战避坑清单" class="headerlink" title="5.2 实战避坑清单"></a>5.2 实战避坑清单</h3><table>
-<thead>
-<tr>
-<th>症状</th>
-<th>原因</th>
-<th>处理</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>压测报 Too many open files</td>
-<td>nofile 配额默认 1024，连接数轻松超</td>
-<td>启动脚本 ulimit -n &#x2F; systemd LimitNOFILE</td>
-</tr>
-<tr>
-<td>Netty 服务偶发卡顿</td>
-<td>业务线程把阻塞操作（DB 查询）写进了 IO 线程</td>
-<td>业务逻辑丢业务线程池；IO 线程只做编解码</td>
-</tr>
-<tr>
-<td>连接数高但线程数也高</td>
-<td>还在用 BIO 或线程池开太大</td>
-<td>换 NIO&#x2F;Netty；或虚拟线程</td>
-</tr>
-<tr>
-<td>NIO 数据偶尔丢&#x2F;错乱</td>
-<td>ET 模式没读到 EAGAIN 就放弃</td>
-<td>读循环直到返回 0 或 EAGAIN；入门用 LT</td>
-</tr>
-<tr>
-<td>select 服务器连接&gt;1024 异常</td>
-<td>select 的 FD_SETSIZE 硬上限</td>
-<td>换 poll&#x2F;epoll（或 Netty）</td>
-</tr>
-<tr>
-<td>Tomcat 高并发大量 Connection reset &#x2F; 超时</td>
-<td>maxConnections（8192）、acceptCount（100）、maxThreads（200）默认值被压穿</td>
-<td><code>ss -lnt</code> 对照连接数；调大三参数，或 10.1+&#x2F;JDK 21 换虚拟线程执行器</td>
-</tr>
-<tr>
-<td>Tomcat exec 线程数堆到上限且请求排队</td>
-<td>maxThreads 设得太大，切线程成本吃掉 CPU（第 1 篇）</td>
-<td>调回合理值；优化业务耗时；换虚拟线程让池上限失去意义</td>
-</tr>
-<tr>
-<td>用 AsynchronousSocketChannel 性能反而不如 NIO</td>
-<td>Linux 上 JDK AIO 是 epoll 模拟</td>
-<td>换 NIO&#x2F;Netty；AIO 只在 Windows（IOCP）和文件 IO 有价值</td>
-</tr>
-</tbody></table>
-<h3 id="5-3-工具速查表"><a href="#5-3-工具速查表" class="headerlink" title="5.3 工具速查表"></a>5.3 工具速查表</h3><table>
-<thead>
-<tr>
-<th>工具</th>
-<th>看什么</th>
-<th>对应本节概念</th>
-</tr>
-</thead>
-<tbody><tr>
-<td><code>strace -e trace=epoll_wait,select</code></td>
-<td>当前程序用哪种多路复用</td>
-<td>1&#x2F;2. IO 模型、epoll</td>
-</tr>
-<tr>
-<td><code>ss -lnt</code> &#x2F; <code>ss -s</code></td>
-<td>连接数、状态分布</td>
-<td>3. 线程模型对照</td>
-</tr>
-<tr>
-<td><code>ulimit -n</code> &#x2F; <code>/proc/sys/fs/file-max</code></td>
-<td>fd 配额</td>
-<td>4. 连接上限</td>
-</tr>
-<tr>
-<td><code>lsof -p &lt;pid&gt; | grep -c TCP</code></td>
-<td>进程真实连接数</td>
-<td>3&#x2F;4. 连接观测</td>
-</tr>
-<tr>
-<td><code>pstree -p &lt;pid&gt;</code></td>
-<td>线程数（对照连接数）</td>
-<td>3. 线程模型</td>
-</tr>
-<tr>
-<td><code>jstack &lt;pid&gt; | grep http-nio</code></td>
-<td>Tomcat acceptor&#x2F;poller&#x2F;exec 线程名与数量</td>
-<td>3.4 Tomcat 线程模型（exec ≤ maxThreads）</td>
-</tr>
-<tr>
-<td><code>ab -n 20000 -c 500</code></td>
-<td>压测失败率与延迟</td>
-<td>3.4 连接上限与线程池天花板</td>
-</tr>
-<tr>
-<td><code>strace -f -e trace=epoll_wait</code></td>
-<td>Linux 上「异步」是不是真的</td>
-<td>4.2 AIO 模拟验证</td>
-</tr>
-</tbody></table>
-<p>五个收获：<strong>IO 模型本质是「谁在等数据」的分配问题</strong>；epoll 的快是「注册与等待分离」的快；线程模型解决「等到了之后谁来处理」（Netty 绑定、Tomcat 池化、Redis 单线程是三份答案）；AIO 的「内核替你干」在 Linux 上名不副实；Java 的 BIO&#x2F;NIO&#x2F;虚拟线程是同一套内核机制的三副面孔。</p>
-<p>实操建议：</p>
+<h2 id="2-Netty-的起点：BIO-到-NIO-与线程模型"><a href="#2-Netty-的起点：BIO-到-NIO-与线程模型" class="headerlink" title="2. Netty 的起点：BIO 到 NIO 与线程模型"></a>2. Netty 的起点：BIO 到 NIO 与线程模型</h2><h3 id="2-1-从-BIO-到-NIO-到-Netty"><a href="#2-1-从-BIO-到-NIO-到-Netty" class="headerlink" title="2.1 从 BIO 到 NIO 到 Netty"></a>2.1 从 BIO 到 NIO 到 Netty</h3><h4 id="2-1-1-BIO-的阻塞困境"><a href="#2-1-1-BIO-的阻塞困境" class="headerlink" title="2.1.1 BIO 的阻塞困境"></a>2.1.1 BIO 的阻塞困境</h4><p>传统的 BIO（Blocking IO）模型，服务端代码长这样：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br></pre></td><td class="code"><pre><span class="line"><span class="type">ServerSocket</span> <span class="variable">server</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">ServerSocket</span>(<span class="number">8080</span>);</span><br><span class="line"><span class="keyword">while</span> (<span class="literal">true</span>) &#123;</span><br><span class="line">    <span class="type">Socket</span> <span class="variable">socket</span> <span class="operator">=</span> server.accept();      <span class="comment">// 阻塞：没有新连接就一直停在这里</span></span><br><span class="line">    <span class="keyword">new</span> <span class="title class_">Thread</span>(() -&gt; &#123;</span><br><span class="line">        <span class="keyword">try</span> &#123;</span><br><span class="line">            <span class="type">BufferedReader</span> <span class="variable">in</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">BufferedReader</span>(<span class="keyword">new</span> <span class="title class_">InputStreamReader</span>(socket.getInputStream()));</span><br><span class="line">            <span class="type">PrintWriter</span> <span class="variable">out</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">PrintWriter</span>(socket.getOutputStream(), <span class="literal">true</span>);</span><br><span class="line">            String line;</span><br><span class="line">            <span class="keyword">while</span> ((line = in.readLine()) != <span class="literal">null</span>) &#123;   <span class="comment">// 阻塞：没有数据就一直停在这里</span></span><br><span class="line">                out.println(<span class="string">&quot;echo: &quot;</span> + line);</span><br><span class="line">            &#125;</span><br><span class="line">        &#125; <span class="keyword">catch</span> (IOException e) &#123; ... &#125;</span><br><span class="line">    &#125;).start();                            <span class="comment">// 一个连接，一个线程</span></span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>这个”一连接一线程”模型的三个致命问题：</p>
 <ol>
-<li>高并发服务上线前检查三件事：<code>ulimit -n</code>、<code>ip_local_port_range</code>、监听端口 backlog（<code>ss -lnt</code> 看 Send-Q 溢出）。</li>
-<li>用了 Netty&#x2F;自研 NIO，先立规矩：IO 线程零阻塞操作，所有耗时逻辑必须出线程池。</li>
-<li>新项目 IO 密集业务直接评估虚拟线程，连接管理交给框架（Netty&#x2F;RPC 框架），两套并存不冲突。</li>
-<li>Tomcat 上线前核对三参数：maxThreads、maxConnections、acceptCount（压测 Connection reset 先查它们）；JDK 21 + Tomcat 10.1 直接评估 <code>StandardVirtualThreadExecutor</code>。</li>
+<li><strong>线程数 &#x3D; 连接数</strong>。每个连接占一个线程，线程栈默认 1MB，1 万个连接就是 10GB 虚拟内存，还要加上线程上下文切换的 CPU 开销。连接数达到 C10K（1 万台客户端同时在线）时系统直接崩溃。</li>
+<li><strong>线程大量阻塞空转</strong>。大多数连接处于”等待数据”状态，线程阻塞在 <code>read()</code> 上不干活，却占着栈内存和调度资源。</li>
+<li><strong>连接数不可控</strong>。高并发下创建线程本身就会触发 OOM，且无法优雅降级。</li>
 </ol>
-<hr>
-<p><strong>下一篇预告（操作系统系列收官）</strong>：本文的线程、连接、fd 全部是排查对象——第 5 篇《Linux 资源排查实战》把前四篇的工具（ps&#x2F;jstack&#x2F;vmstat&#x2F;iostat&#x2F;strace&#x2F;ss）收拢成 CPU、内存、IO 三类故障的定位流程，用真实案例走一遍「症状 → 工具 → 根因 → 处理」的完整链路。</p>
+<h4 id="2-1-2-NIO-的复杂性"><a href="#2-1-2-NIO-的复杂性" class="headerlink" title="2.1.2 NIO 的复杂性"></a>2.1.2 NIO 的复杂性</h4><p>Java 1.4 引入 NIO，核心思想是<strong>用少量线程通过 Selector 多路复用管理大量连接</strong>：Selector 上注册感兴趣的连接，内核帮你监听，有事件了才通知。</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line"><span class="type">Selector</span> <span class="variable">selector</span> <span class="operator">=</span> Selector.open();</span><br><span class="line">serverChannel.register(selector, SelectionKey.OP_ACCEPT);</span><br><span class="line"><span class="keyword">while</span> (<span class="literal">true</span>) &#123;</span><br><span class="line">    selector.select();                    <span class="comment">// 阻塞，直到有就绪事件</span></span><br><span class="line">    <span class="keyword">for</span> (SelectionKey key : selector.selectedKeys()) &#123;</span><br><span class="line">        <span class="keyword">if</span> (key.isAcceptable()) &#123; ... &#125;</span><br><span class="line">        <span class="keyword">if</span> (key.isReadable()) &#123; ... &#125;</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>模型对了，但直接用 NIO 写生产代码，坑多到让人想辞职：</p>
+<ul>
+<li><strong>Selector 空轮询 bug</strong>（JDK 6462197 &#x2F; Linux epoll bug）：<code>select()</code> 在没有事件时也可能立即返回 0，导致 CPU 空转 100%。这个 bug 在部分 JDK + Linux 内核组合下依然存在，必须自己加”空轮询计数 + 重建 Selector”的兜底逻辑。</li>
+<li><strong>粘包&#x2F;半包</strong>：TCP 是字节流协议，没有消息边界。你 send 了两次 <code>&quot;hello&quot;</code>，对端可能一次收到 <code>&quot;hellohello&quot;</code>（粘包），也可能先收到 <code>&quot;hel&quot;</code>（半包）。每条消息的边界全靠自己解析。</li>
+<li><strong>ByteBuffer 难用</strong>：<code>flip()</code>、<code>compact()</code>、<code>rewind()</code>、<code>clear()</code> 四个方法转换位置状态，写错一次指针，数据就错乱；Buffer 还没有自动扩容能力。</li>
+<li><strong>缺乏高层次抽象</strong>：没有”处理器链”、没有编解码器、没有心跳、没有优雅停机，所有东西都得从零手写，还容易写错。</li>
+</ul>
+<h4 id="2-1-3-Netty-的设计目标"><a href="#2-1-3-Netty-的设计目标" class="headerlink" title="2.1.3 Netty 的设计目标"></a>2.1.3 Netty 的设计目标</h4><p>Netty 的设计目标一句话：<strong>把 NIO 的复杂度全部封装掉，给你一个事件驱动的高性能网络编程框架</strong>。它做到了：</p>
+<table>
+<thead>
+<tr>
+<th>痛点</th>
+<th>Netty 的解法</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>线程模型复杂</td>
+<td>统一的 EventLoop 事件循环模型，一个连接的所有 IO 都在同一线程串行执行</td>
+</tr>
+<tr>
+<td>Selector 空轮询</td>
+<td><code>rebuildSelector()</code> 自动重建 Selector，无感</td>
+</tr>
+<tr>
+<td>粘包半包</td>
+<td><code>ByteToMessageDecoder</code> + 各种现成 FrameDecoder</td>
+</tr>
+<tr>
+<td>ByteBuffer 难用</td>
+<td><code>ByteBuf</code> 读写双指针、自动扩容、池化、引用计数</td>
+</tr>
+<tr>
+<td>无处理器抽象</td>
+<td><code>ChannelPipeline</code> 责任链 + 丰富的 ChannelHandler</td>
+</tr>
+<tr>
+<td>内存开销大</td>
+<td>直接内存 + 对象池 + 零拷贝</td>
+</tr>
+<tr>
+<td>无配套能力</td>
+<td>心跳（IdleStateHandler）、断线重连、超时控制、优雅停机、内存泄漏检测一应俱全</td>
+</tr>
+</tbody></table>
+<p>还有一个隐性价值：<strong>Netty 屏蔽了底层 IO 模型的差异</strong>。同样的代码可以跑在 NIO（多路复用）、Epoll（Linux 原生）、OIO（阻塞，已废弃）、KQueue（Mac）、甚至 io_uring 上，换一个 <code>EventLoopGroup</code> 和 <code>Channel</code> 类型即可。</p>
+<h3 id="2-2-Netty-线程模型"><a href="#2-2-Netty-线程模型" class="headerlink" title="2.2 Netty 线程模型"></a>2.2 Netty 线程模型</h3><blockquote>
+<p><strong>面试官想问什么</strong>：Reactor 三种模式的演进逻辑是什么？BossGroup&#x2F;WorkerGroup 各干什么？为什么 boss 线程 1 个就够？EventLoop 和线程是什么关系？为什么说”一个 Channel 绑定一个 EventLoop 后不会变”？业务耗时操作写在 handler 里会有什么后果？</p>
+</blockquote>
+<h4 id="2-2-1-Reactor-模式回顾"><a href="#2-2-1-Reactor-模式回顾" class="headerlink" title="2.2.1 Reactor 模式回顾"></a>2.2.1 Reactor 模式回顾</h4><p>Reactor（反应堆）模式的核心：<strong>一个线程（或者几个线程）负责监听和分发所有 IO 事件，事件到了再调用对应的处理器</strong>，而不是为每个连接开一个线程。分三个演进阶段：</p>
+<p><strong>单 Reactor 单线程</strong>：一个线程既负责 accept 新连接，又负责读写和业务处理。问题：一个业务阻塞，所有连接都卡死。只适合 Demo。</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">Client → [Reactor 线程: accept + read + 业务] </span><br></pre></td></tr></table></figure>
+
+<p><strong>单 Reactor 多线程</strong>：Reactor 线程只负责 IO 事件的监听和分发，业务处理丢给工作线程池。问题：高并发下 Reactor 单线程依然是瓶颈（accept、read、write 都在它身上），且可能出现并发操作同一连接的问题。</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">Client → [Reactor 线程: accept + read] → [业务线程池]</span><br></pre></td></tr></table></figure>
+
+<p><strong>主从 Reactor 多线程（最成熟）</strong>：主 Reactor 只负责 accept 新连接，把连接交给从 Reactor；从 Reactor 负责该连接的读写，业务仍交给业务线程池。Netty 就是这种模型。</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">Client → [主 Reactor: accept] → [从 Reactor: read/write] → [业务线程池]</span><br></pre></td></tr></table></figure>
+
+<h4 id="2-2-2-Netty-的-BossGroup-WorkerGroup-对应关系"><a href="#2-2-2-Netty-的-BossGroup-WorkerGroup-对应关系" class="headerlink" title="2.2.2 Netty 的 BossGroup + WorkerGroup 对应关系"></a>2.2.2 Netty 的 BossGroup + WorkerGroup 对应关系</h4><p>Netty 中一个 <code>ServerBootstrap</code> 可以配两个 <code>EventLoopGroup</code>：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line"><span class="type">EventLoopGroup</span> <span class="variable">bossGroup</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">NioEventLoopGroup</span>(<span class="number">1</span>);      <span class="comment">// 主 Reactor</span></span><br><span class="line"><span class="type">EventLoopGroup</span> <span class="variable">workerGroup</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">NioEventLoopGroup</span>();     <span class="comment">// 从 Reactor</span></span><br><span class="line"></span><br><span class="line"><span class="type">ServerBootstrap</span> <span class="variable">b</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">ServerBootstrap</span>();</span><br><span class="line">b.group(bossGroup, workerGroup)</span><br><span class="line"> .channel(NioServerSocketChannel.class)</span><br><span class="line"> .childHandler(<span class="keyword">new</span> <span class="title class_">ChannelInitializer</span>&lt;SocketChannel&gt;() &#123; ... &#125;);</span><br></pre></td></tr></table></figure>
+
+<table>
+<thead>
+<tr>
+<th>组件</th>
+<th>对应 Reactor</th>
+<th>职责</th>
+<th>默认线程数</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>BossGroup</td>
+<td>主 Reactor</td>
+<td>只做一件事：accept 新连接，把连接扔给 WorkerGroup</td>
+<td>1</td>
+</tr>
+<tr>
+<td>WorkerGroup</td>
+<td>从 Reactor</td>
+<td>已建立连接的 read&#x2F;write&#x2F;编解码&#x2F;业务回调</td>
+<td><code>CPU 核数 * 2</code></td>
+</tr>
+<tr>
+<td>childHandler</td>
+<td>业务处理链</td>
+<td>每个新连接的 pipeline 初始化</td>
+<td>—</td>
+</tr>
+</tbody></table>
+<p><strong>Boss 和 Worker 处理的是不同的事件</strong>：BossGroup 的 EventLoop 上注册的是 <code>NioServerSocketChannel</code>，关注 <code>OP_ACCEPT</code>；WorkerGroup 的 EventLoop 上注册的是每个连接的 <code>NioSocketChannel</code>，关注 <code>OP_READ/OP_WRITE</code>。</p>
+<blockquote>
+<p><strong>生产经验</strong>：如果业务 handler 里都是纯异步操作（最常见的场景），可以直接用<strong>一个 group</strong>，把 accept 和 IO 混在一个 EventLoopGroup 里，省掉一半线程。但如果业务里可能出现阻塞操作，务必拆开，否则一个慢连接会拖垮 accept。</p>
+</blockquote>
+<h4 id="2-2-3-EventLoop-与-EventLoopGroup-源码级分析"><a href="#2-2-3-EventLoop-与-EventLoopGroup-源码级分析" class="headerlink" title="2.2.3 EventLoop 与 EventLoopGroup 源码级分析"></a>2.2.3 EventLoop 与 EventLoopGroup 源码级分析</h4><p><strong>类层级关系</strong>（Netty 4.1.x）：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line">EventExecutorGroup extends ScheduledExecutorService, Iterable&lt;EventExecutor&gt;</span><br><span class="line">        ├── EventLoopGroup                       # 返回 EventLoop 的 next()</span><br><span class="line">        │        └── MultithreadEventLoopGroup</span><br><span class="line">        │                 └── NioEventLoopGroup</span><br><span class="line">        └── EventExecutor                        # 单个事件执行器</span><br><span class="line">                 └── AbstractEventExecutor</span><br><span class="line">                          └── EventLoop</span><br><span class="line">                                   └── SingleThreadEventLoop</span><br><span class="line">                                            └── NioEventLoop</span><br></pre></td></tr></table></figure>
+
+<p>两个关键设计：</p>
+<ol>
+<li><strong>EventLoop 本身就是个线程池（单线程）+ 调度器</strong>。<code>EventExecutorGroup</code> 继承了 <code>ScheduledExecutorService</code>，所以 <code>eventLoop.schedule(...)</code>、<code>eventLoop.execute(...)</code> 都能用，心跳、超时、定时重连全靠它。<code>EventLoopGroup.next()</code> 在多个 EventLoop 之间做负载均衡（默认 <code>EventExecutorChooser</code> 是 2 的幂则用 <code>index &amp; (length - 1)</code> 位运算，否则取模）。</li>
+<li><strong>一个 EventLoop &#x3D; 一个线程 + 一个 Selector + 一个任务队列</strong>。</li>
+</ol>
+<p><code>NioEventLoop</code> 的核心成员：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">final</span> <span class="keyword">class</span> <span class="title class_">NioEventLoop</span> <span class="keyword">extends</span> <span class="title class_">SingleThreadEventLoop</span> &#123;</span><br><span class="line">    <span class="keyword">private</span> Selector selector;                    <span class="comment">// 这个线程专属的 Selector</span></span><br><span class="line">    <span class="keyword">private</span> Selector unwrappedSelector;           <span class="comment">// 未包装的原始 selector</span></span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> SelectorProvider provider;      <span class="comment">// 选择器提供者</span></span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> SelectStrategy selectStrategy;  <span class="comment">// 选择策略</span></span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">volatile</span> <span class="type">int</span> <span class="variable">ioRatio</span> <span class="operator">=</span> <span class="number">50</span>;            <span class="comment">// IO 事件与任务队列的时间占比</span></span><br><span class="line">    <span class="comment">// 任务队列: 无锁 MPSC 队列(多生产者单消费者), 其他线程往这个线程提交任务</span></span><br><span class="line">    <span class="comment">// 调度队列: 定时任务用的小顶堆(PriorityQueue)</span></span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>线程<strong>懒启动</strong>：<code>NioEventLoopGroup</code> 构造函数只创建对象数组，不创建线程。第一次调用 <code>eventLoop.execute(task)</code> 时，<code>SingleThreadEventExecutor.startThread()</code> 才用 <code>DefaultThreadFactory</code>（线程名形如 <code>nioEventLoopGroup-2-1</code>）创建并启动线程，线程体就是 <code>NioEventLoop.run()</code>：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">protected</span> <span class="keyword">void</span> <span class="title function_">run</span><span class="params">()</span> &#123;</span><br><span class="line">    <span class="keyword">for</span> (;;) &#123;</span><br><span class="line">        <span class="keyword">try</span> &#123;</span><br><span class="line">            <span class="type">int</span> <span class="variable">strategy</span> <span class="operator">=</span> selectStrategy.calculateStrategy(selectNowSupplier, hasTasks());</span><br><span class="line">            <span class="keyword">switch</span> (strategy) &#123;</span><br><span class="line">                <span class="keyword">case</span> SelectStrategy.CONTINUE: <span class="keyword">continue</span>;</span><br><span class="line">                <span class="keyword">case</span> SelectStrategy.SELECT:</span><br><span class="line">                    select(wakenUp.getAndSet(<span class="literal">false</span>));   <span class="comment">// 1. 阻塞 select</span></span><br><span class="line">            &#125;</span><br><span class="line">            processSelectedKeys();                      <span class="comment">// 2. 处理就绪事件(读/写/连接)</span></span><br><span class="line">            runAllTasks(ioTime * (<span class="number">100</span> - ioRatio) / ioRatio);  <span class="comment">// 3. 执行任务队列</span></span><br><span class="line">        &#125; ...</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>一轮循环三件事：<strong>select 等事件 → 处理就绪事件 → 执行任务队列</strong>。<code>ioRatio</code> 默认 50，意思是 IO 处理时间和任务处理时间各占一半——<code>runAllTasks</code> 的执行时间上限 &#x3D; 本轮 IO 耗时 × (100-50)&#x2F;50。如果一个 EventLoop 上堆积了大量任务，IO 会被压缩，所以<strong>不要在事件循环里提交重量级任务</strong>。</p>
+<p><strong>register 事件到底怎么进线程的？</strong> 下面这段是理解整个线程模型的关键：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// AbstractChannel.register()（节选）</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">final</span> <span class="keyword">void</span> <span class="title function_">register</span><span class="params">(EventLoop eventLoop, <span class="keyword">final</span> ChannelPromise promise)</span> &#123;</span><br><span class="line">    ...</span><br><span class="line">    AbstractChannel.<span class="built_in">this</span>.eventLoop = eventLoop;     <span class="comment">// ① 绑定 EventLoop, 之后永不改变</span></span><br><span class="line">    <span class="keyword">if</span> (eventLoop.inEventLoop()) &#123;                  <span class="comment">// ② 当前线程就是目标 EventLoop 线程?</span></span><br><span class="line">        register0(promise);                         <span class="comment">//    是: 直接执行</span></span><br><span class="line">    &#125; <span class="keyword">else</span> &#123;</span><br><span class="line">        eventLoop.execute(<span class="keyword">new</span> <span class="title class_">Runnable</span>() &#123;          <span class="comment">// ③ 否: 作为任务提交过去</span></span><br><span class="line">            <span class="meta">@Override</span> <span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">run</span><span class="params">()</span> &#123;</span><br><span class="line">                register0(promise);</span><br><span class="line">            &#125;</span><br><span class="line">        &#125;);</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>这就是<strong>线程绑定的全部秘密</strong>：<code>register()</code> 会把注册动作作为任务提交到目标 EventLoop 的队列里，由目标线程执行。于是”连接注册在哪个线程、后续 IO 就在哪个线程处理”，全程无锁。<code>doRegister()</code> 底层就一行：<code>javaChannel().register(eventLoop().unwrappedSelector(), 0, this)</code>，先以 <code>interestOps = 0</code> 注册，一个事件都不关心，后面再按需开启。</p>
+<h4 id="2-2-4-Channel-的注册、绑定、事件循环全流程"><a href="#2-2-4-Channel-的注册、绑定、事件循环全流程" class="headerlink" title="2.2.4 Channel 的注册、绑定、事件循环全流程"></a>2.2.4 Channel 的注册、绑定、事件循环全流程</h4><p>以服务端 <code>b.bind(8080)</code> 为例，完整链路：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br></pre></td><td class="code"><pre><span class="line">b.bind(8080)</span><br><span class="line">  → AbstractBootstrap.doBind(localAddress)</span><br><span class="line">      → initAndRegister()                             ① 创建并初始化 NioServerSocketChannel</span><br><span class="line">          → channelFactory.newChannel()               反射创建</span><br><span class="line">          → init(channel)                             设置 option/attr, 向 pipeline 追加 ServerBootstrapAcceptor</span><br><span class="line">          → bossGroup.register(channel)               ② 注册到 boss 的某个 EventLoop</span><br><span class="line">              → next().register(channel)              轮询选一个 EventLoop</span><br><span class="line">                  → eventLoop.execute(register0)      提交任务给 boss 线程</span><br><span class="line">                      → doRegister()                  javaChannel.register(selector, 0, this)</span><br><span class="line">                      → invokeHandlerAddedIfNeeded()  触发 ChannelInitializer.initChannel()</span><br><span class="line">                      → fireChannelRegistered()       入站事件: 管道广播&quot;已注册&quot;</span><br><span class="line">      → doBind0(...)                                  ③ 注册成功后执行 bind</span><br><span class="line">          → channel.eventLoop().execute(bind 任务)</span><br><span class="line">              → pipeline.fireChannelBind()            出站事件: 从 tail 向 head 传播</span><br><span class="line">                  → NioServerSocketChannel.doBind()    javaChannel().bind(addr, backlog)</span><br><span class="line">              → fireChannelActive()                   入站事件: 已绑定端口</span><br><span class="line">                  → headContext.read()                自动开启 OP_ACCEPT, 开始接客</span><br></pre></td></tr></table></figure>
+
+<p>注意顺序：<strong>先 register 再 bind</strong>。register 要确定这个 Channel 属于哪个 EventLoop，bind 是”提交给那个线程执行的任务”。两个动作都发生在 boss 线程里，串行执行，不会并发。</p>
+<p>连接建立后的事件循环：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">boss 线程 select() 返回 → processSelectedKeys()</span><br><span class="line">  → OP_ACCEPT → unsafe.read() → 创建 NioSocketChannel → 交给 ServerBootstrapAcceptor</span><br><span class="line">      → workerGroup.register(child)                  ③ 子连接注册到 worker 的 EventLoop</span><br><span class="line">          → fireChannelActive() → 开启 OP_READ</span><br><span class="line">worker 线程 select() 返回 → processSelectedKeys()</span><br><span class="line">  → OP_READ → unsafe.read() → fireChannelRead(ByteBuf) → pipeline 逐 handler 传播</span><br><span class="line">  → OP_WRITE → forceFlush() 刷出积压的写缓冲</span><br></pre></td></tr></table></figure>
+
+<h4 id="2-2-5-线程模型调优"><a href="#2-2-5-线程模型调优" class="headerlink" title="2.2.5 线程模型调优"></a>2.2.5 线程模型调优</h4><table>
+<thead>
+<tr>
+<th>配置</th>
+<th>建议</th>
+<th>原因</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>boss 线程数</td>
+<td><strong>1 个</strong></td>
+<td>一个 ServerSocketChannel 只能注册到<strong>一个</strong> Selector 上（Java NIO 限制），boss 设多个时连接只会落到其中一个 EventLoop，其余纯属浪费；accept 本身开销极小，1 个线程每秒可 accept 数万连接</td>
+</tr>
+<tr>
+<td>worker 线程数</td>
+<td>默认 <code>CPU * 2</code>，按压测调整</td>
+<td>网络层是 IO 密集，理论上可以超过 CPU 核数；但如果业务 handler 里有 CPU 密集计算，要调低，避免上下文切换开销大于收益</td>
+</tr>
+<tr>
+<td>ioRatio</td>
+<td>默认 50，任务多调低</td>
+<td>事件循环内任务过多时，IO 会被任务挤占；把耗时任务全部移出事件循环更治本</td>
+</tr>
+<tr>
+<td>线程池隔离</td>
+<td>业务线程池与 IO 线程池分离</td>
+<td>任何可能阻塞的操作（DB、RPC、加锁等待）必须丢到业务线程池，否则阻塞整个 EventLoop 上所有连接</td>
+</tr>
+<tr>
+<td>优雅停机</td>
+<td><code>shutdownGracefully()</code></td>
+<td>不接收新任务 → 等待存量任务执行完（quietPeriod 默认 2s）→ 关闭 Selector → 释放线程，期间连接上还在途的消息不会丢</td>
+</tr>
+</tbody></table>
+<blockquote>
+<p><strong>面试官追问</strong>：worker 线程数翻倍能提升 QPS 吗？不能直接答”能”。网络 IO 等待是异步的，瓶颈通常在 CPU 或业务线程池。正确姿势：先压测找瓶颈，worker 线程数用 <code>2 * CPU</code> 起步，QPS 不再增长时回头看是 CPU 用满（调小线程数）还是业务池打满（调大业务池）。</p>
+</blockquote>
+<h3 id="2-3-TCP-参数调优"><a href="#2-3-TCP-参数调优" class="headerlink" title="2.3 TCP 参数调优"></a>2.3 TCP 参数调优</h3><blockquote>
+<p><strong>生产经验</strong>：下面这些参数是线上事故血泪换来的，面试提到 Netty 配置时能答出”为什么”和”怎么测”才是高级水平。</p>
+</blockquote>
+<h4 id="2-3-1-SO-KEEPALIVE、TCP-NODELAY、SO-BACKLOG、SO-REUSEADDR"><a href="#2-3-1-SO-KEEPALIVE、TCP-NODELAY、SO-BACKLOG、SO-REUSEADDR" class="headerlink" title="2.3.1 SO_KEEPALIVE、TCP_NODELAY、SO_BACKLOG、SO_REUSEADDR"></a>2.3.1 SO_KEEPALIVE、TCP_NODELAY、SO_BACKLOG、SO_REUSEADDR</h4><table>
+<thead>
+<tr>
+<th>ChannelOption</th>
+<th>默认</th>
+<th>说明</th>
+<th>生产建议</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>SO_KEEPALIVE</code></td>
+<td>false</td>
+<td>操作系统级 TCP 保活：空闲 2 小时（<code>tcp_keepalive_time</code>）后每 75s 探测一次，探测 9 次无响应才断开。能兜底但太慢，<strong>不能替代应用层心跳</strong></td>
+<td>服务端开启，仅作兜底；真正的探活交给 IdleStateHandler</td>
+</tr>
+<tr>
+<td><code>TCP_NODELAY</code></td>
+<td>true（Netty 在主流平台默认开）</td>
+<td>关闭 Nagle 算法，小包立即发送，降低延迟。开启后对端要搭配开启，否则数据滞留在对端缓冲</td>
+<td>低延迟场景必须开启；批量写入场景可考虑关闭以省包</td>
+</tr>
+<tr>
+<td><code>SO_BACKLOG</code></td>
+<td>取系统 <code>net.core.somaxconn</code>（常见 128&#x2F;4096）</td>
+<td>半连接+全连接队列上限（Linux 上实际是 <code>min(backlog, somaxconn)</code>）。<strong>满时新连接直接被内核丢弃</strong>（客户端表现为 connect 超时），这就是高并发下偶发 connect 超时的元凶</td>
+<td>显式设置 1024~4096，同时确认系统 <code>somaxconn</code> ≥ 该值；<code>tcp_syncookies=1</code> 时可放大多倍</td>
+</tr>
+<tr>
+<td><code>SO_REUSEADDR</code></td>
+<td>服务端默认开启</td>
+<td>允许 TIME_WAIT 状态下的端口立即重绑定，重启服务不用等 60s</td>
+<td>保持默认，服务端必开</td>
+</tr>
+<tr>
+<td><code>SO_RCVBUF</code> &#x2F; <code>SO_SNDBUF</code></td>
+<td>内核默认（几十 KB）</td>
+<td>收&#x2F;发缓冲大小。注意 Linux 会对设置值自动翻倍，且不能小于系统最小阈值</td>
+<td>大吞吐场景调大（如 1MB 级），配合 <code>tcp_rmem/wmem</code> 调整；小请求场景没必要动</td>
+</tr>
+<tr>
+<td><code>ALLOCATOR</code></td>
+<td>PooledByteBufAllocator</td>
+<td>内存分配器，见第 7 节</td>
+<td>默认即可，出问题才调</td>
+</tr>
+</tbody></table>
+<p>代码示例：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br></pre></td><td class="code"><pre><span class="line"><span class="type">ServerBootstrap</span> <span class="variable">b</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">ServerBootstrap</span>();</span><br><span class="line">b.group(boss, worker)</span><br><span class="line"> .channel(NioServerSocketChannel.class)</span><br><span class="line"> .option(ChannelOption.SO_BACKLOG, <span class="number">2048</span>)                       <span class="comment">// 服务端 ServerSocket 的参数</span></span><br><span class="line"> .option(ChannelOption.SO_REUSEADDR, <span class="literal">true</span>)</span><br><span class="line"> .childOption(ChannelOption.TCP_NODELAY, <span class="literal">true</span>)                 <span class="comment">// 每个连接的参数</span></span><br><span class="line"> .childOption(ChannelOption.SO_KEEPALIVE, <span class="literal">true</span>)</span><br><span class="line"> .childOption(ChannelOption.SO_RCVBUF, <span class="number">1024</span> * <span class="number">1024</span>)</span><br><span class="line"> .childOption(ChannelOption.SO_SNDBUF, <span class="number">1024</span> * <span class="number">1024</span>);</span><br><span class="line"></span><br><span class="line"><span class="type">Bootstrap</span> <span class="variable">b</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">Bootstrap</span>();                                  <span class="comment">// 客户端</span></span><br><span class="line">b.option(ChannelOption.TCP_NODELAY, <span class="literal">true</span>)</span><br><span class="line"> .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, <span class="number">5000</span>);          <span class="comment">// 连接超时 5s</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>option vs childOption 的区别是面试高频题</strong>：<code>option</code> 作用于服务端自己的 <code>ServerSocketChannel</code>（如 backlog），<code>childOption</code> 作用于每个新建立的连接的 <code>SocketChannel</code>（如 TCP_NODELAY）。</p>
+<h4 id="2-3-2-高低水位机制（WRITE-BUFFER-WATER-MARK）与-OOM-防护"><a href="#2-3-2-高低水位机制（WRITE-BUFFER-WATER-MARK）与-OOM-防护" class="headerlink" title="2.3.2 高低水位机制（WRITE_BUFFER_WATER_MARK）与 OOM 防护"></a>2.3.2 高低水位机制（WRITE_BUFFER_WATER_MARK）与 OOM 防护</h4><p><strong>问题场景</strong>：服务端给下游大批量推送数据（如广播、报表导出），如果下游消费慢，数据会堆积在两个地方——Netty 的 <code>ChannelOutboundBuffer</code>（应用层写缓冲）和内核发送缓冲。<strong>写缓冲不设上限，数据持续堆积 &#x3D; 直接内存 OOM</strong>。</p>
+<p>Netty 的解法是<strong>高低水位</strong>：出站缓冲的预估字节数超过<strong>高水位</strong>时，<code>channel.isWritable()</code> 返回 false，并触发 <code>channelWritabilityChanged</code> 事件；降回<strong>低水位</strong>之下时恢复 true 并再次触发事件。</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 默认: 低 32KB / 高 64KB。高吞吐推送场景必须调大, 否则频繁触发 false</span></span><br><span class="line">b.childOption(ChannelOption.WRITE_BUFFER_WATER_MARK,</span><br><span class="line">        <span class="keyword">new</span> <span class="title class_">WriteBufferWaterMark</span>(<span class="number">64</span> * <span class="number">1024</span> * <span class="number">1024</span>, <span class="number">128</span> * <span class="number">1024</span> * <span class="number">1024</span>));</span><br></pre></td></tr></table></figure>
+
+<p>业务侧的正确姿势：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">PushHandler</span> <span class="keyword">extends</span> <span class="title class_">ChannelDuplexHandler</span> &#123;</span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> Queue&lt;Object&gt; pending = <span class="keyword">new</span> <span class="title class_">ArrayDeque</span>&lt;&gt;();   <span class="comment">// 积压队列(业务自己控制上限)</span></span><br><span class="line"></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">push</span><span class="params">(ChannelHandlerContext ctx, Object msg)</span> &#123;</span><br><span class="line">        <span class="keyword">if</span> (ctx.channel().isWritable()) &#123;</span><br><span class="line">            ctx.writeAndFlush(msg);                              <span class="comment">// 可写 → 直接发</span></span><br><span class="line">        &#125; <span class="keyword">else</span> &#123;</span><br><span class="line">            pending.offer(msg);                                  <span class="comment">// 不可写 → 先积压</span></span><br><span class="line">            <span class="keyword">if</span> (pending.size() &gt; <span class="number">10000</span>) &#123;                        <span class="comment">// 积压过多, 丢弃或降级</span></span><br><span class="line">                pending.clear();</span><br><span class="line">                ctx.close();                                     <span class="comment">// 极端情况断开, 防止 OOM</span></span><br><span class="line">            &#125;</span><br><span class="line">        &#125;</span><br><span class="line">    &#125;</span><br><span class="line"></span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">channelWritabilityChanged</span><span class="params">(ChannelHandlerContext ctx)</span> &#123;</span><br><span class="line">        <span class="keyword">if</span> (ctx.channel().isWritable()) &#123;                        <span class="comment">// 恢复可写 → 继续补发</span></span><br><span class="line">            Object msg;</span><br><span class="line">            <span class="keyword">while</span> ((msg = pending.poll()) != <span class="literal">null</span> &amp;&amp; ctx.channel().isWritable()) &#123;</span><br><span class="line">                ctx.writeAndFlush(msg);</span><br><span class="line">            &#125;</span><br><span class="line">        &#125;</span><br><span class="line">        ctx.fireChannelWritabilityChanged();</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>要点：</p>
+<ul>
+<li><strong>写缓冲的字节预估</strong>包括：未 flush 的消息 + 已提交但未写完的数据，是”大概值”，不精确但足够做流控；</li>
+<li><code>isWritable()</code> 判断的是”应用层写缓冲是否超过高水位”，<strong>与内核发送缓冲无关</strong>；</li>
+<li>大文件&#x2F;大数据响应，别一次 <code>writeAndFlush</code> 一个几十 MB 的大对象，用 <code>FileRegion</code>（见 7.4）或分块写；</li>
+<li>判断”写成功”用 <code>writeAndFlush(msg).addListener(ChannelFutureListener.FAIL_ON_EXCEPTION)</code>，而不是盲目相信 flush 完成。</li>
+</ul>
+<h4 id="2-3-3-连接超时与读写超时配置"><a href="#2-3-3-连接超时与读写超时配置" class="headerlink" title="2.3.3 连接超时与读写超时配置"></a>2.3.3 连接超时与读写超时配置</h4><p><strong>连接超时</strong>（<code>CONNECT_TIMEOUT_MILLIS</code>）：客户端专用，默认 30s，生产建议 3~5s。超过后 connect 任务失败，<code>future.cause()</code> 是 <code>ConnectTimeoutException</code>。</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">b.option(ChannelOption.CONNECT_TIMEOUT_MILLIS, <span class="number">5000</span>);</span><br><span class="line"><span class="comment">// 等价:</span></span><br><span class="line">b.option(ChannelOption.CONNECT_TIMEOUT_MILLIS, <span class="number">0</span>);  <span class="comment">// 0 = 永远不超时(不推荐)</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>读超时</strong>：Netty 提供 <code>ReadTimeoutHandler</code>，基于 EventLoop 的调度实现，不是操作系统超时：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 客户端: 3s 内没有读到任何数据, 抛 ReadTimeoutException</span></span><br><span class="line">p.addLast(<span class="keyword">new</span> <span class="title class_">ReadTimeoutHandler</span>(<span class="number">3</span>, TimeUnit.SECONDS));</span><br><span class="line"></span><br><span class="line"><span class="comment">// 兜底处理(注意 handler 顺序: 放在 ReadTimeoutHandler 后面)</span></span><br><span class="line">p.addLast(<span class="keyword">new</span> <span class="title class_">ChannelInboundHandlerAdapter</span>() &#123;</span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">exceptionCaught</span><span class="params">(ChannelHandlerContext ctx, Throwable cause)</span> &#123;</span><br><span class="line">        <span class="keyword">if</span> (cause <span class="keyword">instanceof</span> ReadTimeoutException) &#123;</span><br><span class="line">            <span class="comment">// 记录日志, 主动重连/关闭</span></span><br><span class="line">            ctx.close();</span><br><span class="line">        &#125; <span class="keyword">else</span> &#123;</span><br><span class="line">            ctx.fireExceptionCaught(cause);</span><br><span class="line">        &#125;</span><br><span class="line">    &#125;</span><br><span class="line">&#125;);</span><br></pre></td></tr></table></figure>
+
+<p><strong>写超时</strong>：<code>WriteTimeoutHandler</code>，在指定时间内写操作没完成（数据没刷完）就抛 <code>WriteTimeoutException</code>。注意它监控的是”写操作是否完成”，<strong>不是</strong>缓冲区里数据滞留时间。</p>
+<blockquote>
+<p><strong>生产经验</strong>：读超时的时间设置要与业务场景匹配。某次事故：推送大文件接口走了普通读超时链路，下载 3s 没读完就被 <code>ReadTimeoutHandler</code> 掐断，而文件传输本来就要几十秒。修复：大文件通道单独建 pipeline 或放大超时，心跳&#x2F;短请求通道保持短超时。<strong>超时配置永远按通道的流量特征分而治之</strong>。</p>
+</blockquote>
 
     </div>
 
@@ -1022,25 +1105,20 @@
 
     <footer class="post-footer">
           <div class="post-tags">
-              <a href="/tags/%E9%9D%A2%E8%AF%95/" rel="tag"># 面试</a>
-              <a href="/tags/%E6%93%8D%E4%BD%9C%E7%B3%BB%E7%BB%9F/" rel="tag"># 操作系统</a>
-              <a href="/tags/IO-%E6%A8%A1%E5%9E%8B/" rel="tag"># IO 模型</a>
-              <a href="/tags/epoll/" rel="tag"># epoll</a>
-              <a href="/tags/NIO/" rel="tag"># NIO</a>
-              <a href="/tags/Netty/" rel="tag"># Netty</a>
+              <a href="/tags/%E7%BD%91%E7%BB%9C/" rel="tag"># 网络</a>
           </div>
 
         
 
           <div class="post-nav">
             <div class="post-nav-item">
-                <a href="/post/fdff16da.html" rel="prev" title="文件系统与磁盘 IO">
-                  <i class="fa fa-angle-left"></i> 文件系统与磁盘 IO
+                <a href="/post/8333a03a.html" rel="prev" title="算法：复杂度与高频模板">
+                  <i class="fa fa-angle-left"></i> 算法：复杂度与高频模板
                 </a>
             </div>
             <div class="post-nav-item">
-                <a href="/post/22c01f5.html" rel="next" title="Linux 资源排查实战">
-                  Linux 资源排查实战 <i class="fa fa-angle-right"></i>
+                <a href="/post/netty-2025.html" rel="next" title="Netty 内核与实战">
+                  Netty 内核与实战 <i class="fa fa-angle-right"></i>
                 </a>
             </div>
           </div>
@@ -1073,14 +1151,14 @@
       <i class="fa fa-chart-line"></i>
     </span>
       <span>Word count total: </span>
-    <span title="Word count total">778k</span>
+    <span title="Word count total">372k</span>
   </span>
   <span class="post-meta-item">
     <span class="post-meta-item-icon">
       <i class="fa fa-coffee"></i>
     </span>
       <span>Reading time total &asymp;</span>
-    <span title="Reading time total">47:08</span>
+    <span title="Reading time total">22:33</span>
   </span>
 </div>
   <div class="powered-by">Powered by <span class="exturl" data-url="aHR0cHM6Ly9oZXhvLmlv">Hexo</span> & <span class="exturl" data-url="aHR0cHM6Ly90aGVtZS1uZXh0LmpzLm9yZw==">NexT.Gemini</span>

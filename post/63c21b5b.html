@@ -19,31 +19,26 @@
 
 <script class="next-config" data-name="main" type="application/json">{"hostname":"timewait7.github.io","root":"/","images":"/images","scheme":"Gemini","darkmode":true,"version":"8.29.0","exturl":true,"sidebar":{"position":"left","width_expanded":320,"width_dual_column":240,"display":"post","padding":18,"offset":12},"hljswrap":true,"codeblock":{"theme":{"light":"default","dark":"stackoverflow-dark"},"prism":{"light":"prism","dark":"prism-dark"},"copy_button":{"enable":true,"style":"default"},"fold":{"enable":false,"height":500},"language":false},"bookmark":{"enable":false,"color":"#222","save":"auto"},"mediumzoom":true,"pangu":false,"comments":{"style":"tabs","active":null,"storage":true,"lazyload":true,"nav":null},"stickytabs":false,"motion":{"enable":false,"async":false,"duration":200,"transition":{"menu_item":"fadeInDown","post_block":"fadeIn","post_header":"fadeInDown","post_body":"fadeInDown","coll_header":"fadeInLeft","sidebar":"fadeInUp"}},"i18n":{"placeholder":"Searching...","empty":"We didn't find any results for the search: ${query}","hits_time":"${hits} results found in ${time} ms","hits":"${hits} results found"},"path":"/search.json","localsearch":{"enable":true,"top_n_per_article":1,"unescape":true,"preload":true}}</script><script src="/js/config.js" defer></script>
 
-    <meta name="description" content="Redis 的主从切换没有「秒级」这么模糊的说法，实测是 3.33 秒（哨兵）和 6.9 秒（Cluster）。这两个数字都由同一个参数决定：多久判定一个节点「死了」。 本文搭了三套真实环境：一主一从、三哨兵、六节点 Cluster（3 主 3 从），把全量同步、部分重同步、故障转移、槽路由全部跑了一遍。  系列地图（Redis 实战路线，12 篇） ① 实验台与基线 → ② 一次请求的成本账 →">
+    <meta name="description" content="全量同步与部分重同步、哨兵切换的三秒、Cluster 的 16384 个槽——以及切一次主到底会丢什么。  1. 复制：全量同步与部分重同步1.1 PSYNC 的流程sequenceDiagram     participant S as Replica     participant M as Master     S-&gt;&gt;M: PSYNC ? -1（首次连接）     M--&gt;&gt;S: FUL">
 <meta property="og:type" content="article">
-<meta property="og:title" content="复制、哨兵与 Cluster：切一次主要多久">
+<meta property="og:title" content="Redis 复制、哨兵与 Cluster">
 <meta property="og:url" content="http://timewait7.github.io/post/63c21b5b.html">
 <meta property="og:site_name" content="知行栈">
-<meta property="og:description" content="Redis 的主从切换没有「秒级」这么模糊的说法，实测是 3.33 秒（哨兵）和 6.9 秒（Cluster）。这两个数字都由同一个参数决定：多久判定一个节点「死了」。 本文搭了三套真实环境：一主一从、三哨兵、六节点 Cluster（3 主 3 从），把全量同步、部分重同步、故障转移、槽路由全部跑了一遍。  系列地图（Redis 实战路线，12 篇） ① 实验台与基线 → ② 一次请求的成本账 →">
+<meta property="og:description" content="全量同步与部分重同步、哨兵切换的三秒、Cluster 的 16384 个槽——以及切一次主到底会丢什么。  1. 复制：全量同步与部分重同步1.1 PSYNC 的流程sequenceDiagram     participant S as Replica     participant M as Master     S-&gt;&gt;M: PSYNC ? -1（首次连接）     M--&gt;&gt;S: FUL">
 <meta property="og:locale" content="en_US">
-<meta property="article:published_time" content="2026-10-25T08:00:00.000Z">
-<meta property="article:modified_time" content="2026-10-24T14:40:51.281Z">
-<meta property="article:tag" content="面试">
+<meta property="article:published_time" content="2026-12-06T01:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-06T01:00:00.000Z">
 <meta property="article:tag" content="Redis">
-<meta property="article:tag" content="主从复制">
-<meta property="article:tag" content="哨兵">
-<meta property="article:tag" content="Cluster">
-<meta property="article:tag" content="高可用">
 <meta name="twitter:card" content="summary">
 
 
 <link rel="canonical" href="http://timewait7.github.io/post/63c21b5b.html">
 
 
-<script class="next-config" data-name="page" type="application/json">{"sidebar":"","isHome":false,"isPost":true,"lang":"en","comments":true,"permalink":"http://timewait7.github.io/post/63c21b5b.html","path":"post/63c21b5b.html","title":"复制、哨兵与 Cluster：切一次主要多久"}</script>
+<script class="next-config" data-name="page" type="application/json">{"sidebar":"","isHome":false,"isPost":true,"lang":"en","comments":true,"permalink":"http://timewait7.github.io/post/63c21b5b.html","path":"post/63c21b5b.html","title":"Redis 复制、哨兵与 Cluster"}</script>
 
 <script class="next-config" data-name="calendar" type="application/json">""</script>
-<title>复制、哨兵与 Cluster：切一次主要多久 | 知行栈</title>
+<title>Redis 复制、哨兵与 Cluster | 知行栈</title>
   
 
 
@@ -187,7 +182,7 @@
       <div class="sidebar-panel-container">
         <!--noindex-->
         <div class="post-toc-wrap sidebar-panel">
-            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#1-%E5%A4%8D%E5%88%B6%EF%BC%9A%E5%85%A8%E9%87%8F%E5%90%8C%E6%AD%A5%E4%B8%8E%E9%83%A8%E5%88%86%E9%87%8D%E5%90%8C%E6%AD%A5"><span class="nav-text">1. 复制：全量同步与部分重同步</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#1-1-PSYNC-%E7%9A%84%E6%B5%81%E7%A8%8B"><span class="nav-text">1.1 PSYNC 的流程</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-2-%E5%AE%9E%E6%B5%8B%EF%BC%9A%E5%85%A8%E9%87%8F%E5%90%8C%E6%AD%A5%E4%B8%8E%E9%83%A8%E5%88%86%E9%87%8D%E5%90%8C%E6%AD%A5"><span class="nav-text">1.2 实测：全量同步与部分重同步</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-3-%E5%A4%8D%E5%88%B6%E5%BB%B6%E8%BF%9F%E7%9A%84%E4%B8%89%E7%A7%8D%E6%9D%A5%E6%BA%90"><span class="nav-text">1.3 复制延迟的三种来源</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#2-%E5%93%A8%E5%85%B5%EF%BC%9A%E6%8A%8A%E3%80%8C%E4%B8%BB%E4%BB%8E%E3%80%8D%E5%8F%98%E6%88%90%E3%80%8C%E9%AB%98%E5%8F%AF%E7%94%A8%E3%80%8D"><span class="nav-text">2. 哨兵：把「主从」变成「高可用」</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#2-1-%E5%88%A4%E5%AE%9A%E4%B8%8E%E6%8A%95%E7%A5%A8"><span class="nav-text">2.1 判定与投票</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-2-%E5%AE%9E%E6%B5%8B%EF%BC%9A3-%E5%93%A8%E5%85%B5%EF%BC%8C3-33-%E7%A7%92%E5%AE%8C%E6%88%90%E5%88%87%E6%8D%A2"><span class="nav-text">2.2 实测：3 哨兵，3.33 秒完成切换</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-3-%E4%B8%80%E4%B8%AA%E7%9C%9F%E5%AE%9E%E7%9A%84%E5%9D%91%EF%BC%9A%E5%93%A8%E5%85%B5%E5%90%AF%E5%8A%A8%E6%97%B6%E8%A7%A3%E6%9E%90%E4%B8%8D%E4%BA%86%E4%B8%BB%E6%9C%BA%E5%90%8D"><span class="nav-text">2.3 一个真实的坑：哨兵启动时解析不了主机名</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-4-%E5%93%A8%E5%85%B5%E7%9A%84%E4%B8%89%E4%B8%AA%E5%8F%82%E6%95%B0"><span class="nav-text">2.4 哨兵的三个参数</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#3-Cluster%EF%BC%9A16384-%E4%B8%AA%E6%A7%BD"><span class="nav-text">3. Cluster：16384 个槽</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#3-1-%E6%A7%BD%E4%B8%8E%E9%87%8D%E5%AE%9A%E5%90%91"><span class="nav-text">3.1 槽与重定向</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-2-%E5%AE%9E%E6%B5%8B%EF%BC%9A3-%E4%B8%BB-3-%E4%BB%8E"><span class="nav-text">3.2 实测：3 主 3 从</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-3-%E5%AE%9E%E6%B5%8B%EF%BC%9ACluster-%E6%95%85%E9%9A%9C%E8%BD%AC%E7%A7%BB-6-9-%E7%A7%92"><span class="nav-text">3.3 实测：Cluster 故障转移 6.9 秒</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-4-%E4%B8%89%E7%A7%8D%E9%AB%98%E5%8F%AF%E7%94%A8%E6%96%B9%E6%A1%88%E5%AF%B9%E6%AF%94"><span class="nav-text">3.4 三种高可用方案对比</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#4-%E4%B8%80%E8%87%B4%E6%80%A7%E4%BB%A3%E4%BB%B7"><span class="nav-text">4. 一致性代价</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#4-1-%E5%BC%82%E6%AD%A5%E5%A4%8D%E5%88%B6%E7%9A%84%E4%B8%A2%E5%A4%B1%E7%AA%97%E5%8F%A3"><span class="nav-text">4.1 异步复制的丢失窗口</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-2-%E5%88%87%E6%8D%A2%E7%9E%AC%E9%97%B4%E4%BC%9A%E4%B8%A2%E9%94%81%EF%BC%88%E2%91%AA-%E7%9A%84%E4%BC%8F%E7%AC%94%EF%BC%89"><span class="nav-text">4.2 切换瞬间会丢锁（⑪ 的伏笔）</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#6-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E5%9B%9B%E4%B8%AA%E5%8F%AF%E5%A4%8D%E7%8E%B0%E5%AE%9E%E9%AA%8C"><span class="nav-text">6. 动手验证：四个可复现实验</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#6-1-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E6%90%AD%E4%B8%80%E4%B8%BB%E4%B8%80%E4%BB%8E%E5%B9%B6%E9%AA%8C%E8%AF%81%E8%BF%BD%E5%B9%B3"><span class="nav-text">6.1 动手验证：搭一主一从并验证追平</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-2-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E9%AA%8C%E8%AF%81%E9%83%A8%E5%88%86%E9%87%8D%E5%90%8C%E6%AD%A5"><span class="nav-text">6.2 动手验证：验证部分重同步</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-3-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E5%93%A8%E5%85%B5%E5%88%87%E6%8D%A2%E8%AE%A1%E6%97%B6"><span class="nav-text">6.3 动手验证：哨兵切换计时</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-4-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E9%AA%8C%E8%AF%81-Cluster-%E9%87%8D%E5%AE%9A%E5%90%91"><span class="nav-text">6.4 动手验证：验证 Cluster 重定向</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#5-%E6%80%BB%E7%BB%93"><span class="nav-text">5. 总结</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#5-1-%E9%9D%A2%E8%AF%95%E9%80%9F%E7%AD%94%E8%A1%A8"><span class="nav-text">5.1 面试速答表</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-2-%E5%AE%9E%E6%88%98%E9%81%BF%E5%9D%91%E8%A1%A8"><span class="nav-text">5.2 实战避坑表</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-3-%E5%B7%A5%E5%85%B7%E9%80%9F%E6%9F%A5%E8%A1%A8"><span class="nav-text">5.3 工具速查表</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-4-%E5%AE%9E%E6%93%8D%E5%BB%BA%E8%AE%AE"><span class="nav-text">5.4 实操建议</span></a></li></ol></li></ol></div>
+            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#1-%E5%A4%8D%E5%88%B6%EF%BC%9A%E5%85%A8%E9%87%8F%E5%90%8C%E6%AD%A5%E4%B8%8E%E9%83%A8%E5%88%86%E9%87%8D%E5%90%8C%E6%AD%A5"><span class="nav-text">1. 复制：全量同步与部分重同步</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#1-1-PSYNC-%E7%9A%84%E6%B5%81%E7%A8%8B"><span class="nav-text">1.1 PSYNC 的流程</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-2-%E5%AE%9E%E6%B5%8B%EF%BC%9A%E5%85%A8%E9%87%8F%E5%90%8C%E6%AD%A5%E4%B8%8E%E9%83%A8%E5%88%86%E9%87%8D%E5%90%8C%E6%AD%A5"><span class="nav-text">1.2 实测：全量同步与部分重同步</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-3-%E5%A4%8D%E5%88%B6%E5%BB%B6%E8%BF%9F%E7%9A%84%E4%B8%89%E7%A7%8D%E6%9D%A5%E6%BA%90"><span class="nav-text">1.3 复制延迟的三种来源</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#2-%E5%93%A8%E5%85%B5%EF%BC%9A%E6%8A%8A%E3%80%8C%E4%B8%BB%E4%BB%8E%E3%80%8D%E5%8F%98%E6%88%90%E3%80%8C%E9%AB%98%E5%8F%AF%E7%94%A8%E3%80%8D"><span class="nav-text">2. 哨兵：把「主从」变成「高可用」</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#2-1-%E5%88%A4%E5%AE%9A%E4%B8%8E%E6%8A%95%E7%A5%A8"><span class="nav-text">2.1 判定与投票</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-2-%E5%AE%9E%E6%B5%8B%EF%BC%9A3-%E5%93%A8%E5%85%B5%EF%BC%8C3-33-%E7%A7%92%E5%AE%8C%E6%88%90%E5%88%87%E6%8D%A2"><span class="nav-text">2.2 实测：3 哨兵，3.33 秒完成切换</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-3-%E4%B8%80%E4%B8%AA%E7%9C%9F%E5%AE%9E%E7%9A%84%E5%9D%91%EF%BC%9A%E5%93%A8%E5%85%B5%E5%90%AF%E5%8A%A8%E6%97%B6%E8%A7%A3%E6%9E%90%E4%B8%8D%E4%BA%86%E4%B8%BB%E6%9C%BA%E5%90%8D"><span class="nav-text">2.3 一个真实的坑：哨兵启动时解析不了主机名</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-4-%E5%93%A8%E5%85%B5%E7%9A%84%E4%B8%89%E4%B8%AA%E5%8F%82%E6%95%B0"><span class="nav-text">2.4 哨兵的三个参数</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#3-Cluster%EF%BC%9A16384-%E4%B8%AA%E6%A7%BD"><span class="nav-text">3. Cluster：16384 个槽</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#3-1-%E6%A7%BD%E4%B8%8E%E9%87%8D%E5%AE%9A%E5%90%91"><span class="nav-text">3.1 槽与重定向</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-2-%E5%AE%9E%E6%B5%8B%EF%BC%9A3-%E4%B8%BB-3-%E4%BB%8E"><span class="nav-text">3.2 实测：3 主 3 从</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-3-%E5%AE%9E%E6%B5%8B%EF%BC%9ACluster-%E6%95%85%E9%9A%9C%E8%BD%AC%E7%A7%BB-6-9-%E7%A7%92"><span class="nav-text">3.3 实测：Cluster 故障转移 6.9 秒</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-4-%E4%B8%89%E7%A7%8D%E9%AB%98%E5%8F%AF%E7%94%A8%E6%96%B9%E6%A1%88%E5%AF%B9%E6%AF%94"><span class="nav-text">3.4 三种高可用方案对比</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#4-%E4%B8%80%E8%87%B4%E6%80%A7%E4%BB%A3%E4%BB%B7"><span class="nav-text">4. 一致性代价</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#4-1-%E5%BC%82%E6%AD%A5%E5%A4%8D%E5%88%B6%E7%9A%84%E4%B8%A2%E5%A4%B1%E7%AA%97%E5%8F%A3"><span class="nav-text">4.1 异步复制的丢失窗口</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-2-%E5%88%87%E6%8D%A2%E7%9E%AC%E9%97%B4%E4%BC%9A%E4%B8%A2%E9%94%81%EF%BC%88%E2%91%AA-%E7%9A%84%E4%BC%8F%E7%AC%94%EF%BC%89"><span class="nav-text">4.2 切换瞬间会丢锁（⑪ 的伏笔）</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#5-%E5%8D%95%E5%AE%9E%E4%BE%8B%E7%9A%84%E4%B8%89%E4%B8%AA%E4%B8%8A%E9%99%90"><span class="nav-text">5. 单实例的三个上限</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#5-1-QPS%EF%BC%9A8-%E4%B8%AA%E8%BF%9E%E6%8E%A5%E5%B0%B1%E5%88%B0%E9%A1%B6%E4%BA%86"><span class="nav-text">5.1 QPS：8 个连接就到顶了</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-2-%E5%86%85%E5%AD%98%EF%BC%9A%E6%8C%89-key-%E6%95%B0%E7%AE%97%EF%BC%8C%E4%B8%8D%E6%98%AF%E6%8C%89-value-%E5%A4%A7%E5%B0%8F%E7%AE%97"><span class="nav-text">5.2 内存：按 key 数算，不是按 value 大小算</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-3-%E8%BF%9E%E6%8E%A5%E6%95%B0%EF%BC%9A10000-%E6%98%AF%E9%BB%98%E8%AE%A4%E4%B8%8A%E9%99%90"><span class="nav-text">5.3 连接数：10000 是默认上限</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-4-%E8%AF%A5%E6%89%A9%E5%AE%B9%E7%9A%84%E4%BF%A1%E5%8F%B7"><span class="nav-text">5.4 该扩容的信号</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#6-%E5%88%86%E7%89%87%EF%BC%9A%E4%BB%80%E4%B9%88%E6%97%B6%E5%80%99%E8%AF%A5%E4%B8%8A-Cluster"><span class="nav-text">6. 分片：什么时候该上 Cluster</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#6-1-%E5%86%B3%E7%AD%96%E8%B7%AF%E5%BE%84"><span class="nav-text">6.1 决策路径</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-2-%E4%B8%89%E7%A7%8D%E5%88%86%E7%89%87%E6%96%B9%E5%BC%8F"><span class="nav-text">6.2 三种分片方式</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-3-%E5%88%86%E7%89%87%E9%94%AE%EF%BC%9A%E4%B8%89%E4%B8%AA%E5%88%A4%E6%8D%AE"><span class="nav-text">6.3 分片键：三个判据</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-4-%E5%88%86%E7%89%87%E7%9A%84%E7%9C%9F%E5%AE%9E%E4%BB%A3%E4%BB%B7"><span class="nav-text">6.4 分片的真实代价</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#7-%E5%AE%B9%E9%87%8F%E8%A7%84%E5%88%92%E6%A8%A1%E6%9D%BF"><span class="nav-text">7. 容量规划模板</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#7-1-%E4%B8%80%E5%BC%A0%E8%A1%A8%E7%AE%97%E6%B8%85"><span class="nav-text">7.1 一张表算清</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-2-%E5%88%86%E7%89%87%E5%89%8D%E5%BF%85%E9%A1%BB%E5%81%9A%E7%9A%84%E4%B8%89%E4%BB%B6%E4%BA%8B"><span class="nav-text">7.2 分片前必须做的三件事</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#8-%E5%85%A8%E7%B3%BB%E5%88%97%E6%80%BB%E8%A1%A8%EF%BC%88%E6%94%B6%E5%AE%98%EF%BC%89"><span class="nav-text">8. 全系列总表（收官）</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#8-1-%E5%8D%81%E4%BA%8C%E7%AF%87%E4%B8%80%E8%A7%88"><span class="nav-text">8.1 十二篇一览</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-2-%E4%B8%89%E7%A7%8D%E8%83%BD%E5%8A%9B%E7%9A%84%E5%88%86%E5%B1%82"><span class="nav-text">8.2 三种能力的分层</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-3-%E8%87%AA%E6%A3%80%E6%B8%85%E5%8D%95%EF%BC%9A%E8%83%BD%E8%84%B1%E7%A8%BF%E5%9B%9E%E7%AD%94%E5%B0%B1%E7%AE%97%E8%BF%87%E5%85%B3"><span class="nav-text">8.3 自检清单：能脱稿回答就算过关</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-4-%E4%B8%89%E4%B8%AA%E6%9C%88%E7%9A%84%E5%AD%A6%E4%B9%A0%E8%8A%82%E5%A5%8F"><span class="nav-text">8.4 三个月的学习节奏</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-5-%E5%8D%81%E4%BA%8C%E7%AF%87%E7%9A%84%E5%9B%A0%E6%9E%9C%E9%93%BE"><span class="nav-text">8.5 十二篇的因果链</span></a></li></ol></li></ol></div>
         </div>
         <!--/noindex-->
 
@@ -200,18 +195,18 @@
   <nav class="site-state">
       <div class="site-state-item site-state-posts">
         <a href="/archives/">
-          <span class="site-state-item-count">116</span>
+          <span class="site-state-item-count">49</span>
           <span class="site-state-item-name">posts</span>
         </a>
       </div>
       <div class="site-state-item site-state-categories">
           <a href="/categories/">
-        <span class="site-state-item-count">14</span>
+        <span class="site-state-item-count">13</span>
         <span class="site-state-item-name">categories</span></a>
       </div>
       <div class="site-state-item site-state-tags">
           <a href="/tags/">
-        <span class="site-state-item-count">205</span>
+        <span class="site-state-item-count">44</span>
         <span class="site-state-item-name">tags</span></a>
       </div>
   </nav>
@@ -265,31 +260,31 @@
   </div>
   <ul class="popular-posts">
     <li class="popular-posts-item">
-      <a class="popular-posts-link" href="/post/35ae94a8.html" rel="bookmark">
-        <time class="popular-posts-time">2026-10-25</time>
+      <a class="popular-posts-link" href="/post/51687861.html" rel="bookmark">
+        <time class="popular-posts-time">2026-12-06</time>
         <br>
-      缓存与数据库一致性：更新顺序与不一致窗口
+      MySQL 高可用与备份
       </a>
     </li>
     <li class="popular-posts-item">
-      <a class="popular-posts-link" href="/post/fb7bfeea.html" rel="bookmark">
-        <time class="popular-posts-time">2026-10-25</time>
-        <br>
-      从这里开始：把 Redis 变成你的实验台
-      </a>
-    </li>
-    <li class="popular-posts-item">
-      <a class="popular-posts-link" href="/post/d0aa1ba2.html" rel="bookmark">
-        <time class="popular-posts-time">2026-10-25</time>
-        <br>
-      一次请求的成本账：RTT、事件循环与命令执行
-      </a>
-    </li>
-    <li class="popular-posts-item">
-      <a class="popular-posts-link" href="/post/7d52b3c4.html" rel="bookmark">
+      <a class="popular-posts-link" href="/post/22c01f5.html" rel="bookmark">
         <time class="popular-posts-time">2026-08-12</time>
         <br>
-      进程与线程：从模型到调度
+      Linux 资源排查实战
+      </a>
+    </li>
+    <li class="popular-posts-item">
+      <a class="popular-posts-link" href="/post/6a7a58b3.html" rel="bookmark">
+        <time class="popular-posts-time">2026-12-06</time>
+        <br>
+      Redis 单线程、持久化与原子性
+      </a>
+    </li>
+    <li class="popular-posts-item">
+      <a class="popular-posts-link" href="/post/aa676f55.html" rel="bookmark">
+        <time class="popular-posts-time">2026-12-06</time>
+        <br>
+      虚拟线程与结构化并发
       </a>
     </li>
   </ul>
@@ -309,7 +304,7 @@
 
 
       
-  <li class="menu-item menu-item-计算机基础"><a href="/docs/nav/cs-foundation-nav.html" rel="section"><i class="fa fa-desktop fa-fw"></i>计算机基础</a></li>
+  <li class="menu-item menu-item-工程效率"><a href="/docs/nav/engineering-nav.html" rel="section"><i class="fa fa-toolbox fa-fw"></i>工程效率</a></li>
 
 
       
@@ -317,21 +312,21 @@
 
 
       
-  <li class="menu-item menu-item-项目实战"><a href="/docs/nav/5964f4da.html" rel="section"><i class="fa fa-flask fa-fw"></i>项目实战</a></li>
-
-
-      
   <li class="menu-item menu-item-misc"><a href="/docs/nav/misc-nav.html" rel="section"><i class="fa fa-box fa-fw"></i>Misc</a></li>
-
-
-      
-  <li class="menu-item menu-item-随笔·生活"><a href="/docs/nav/life-nav.html" rel="section"><i class="fa fa-feather fa-fw"></i>随笔·生活</a></li>
 
 
     </ul>
     <ul class="sub-menu menu">
       
+  <li class="menu-item menu-item-计算机基础"><a href="/docs/nav/cs-foundation-nav.html" rel="section"><i class="fa fa-desktop fa-fw"></i>计算机基础</a></li>
+
+
+      
   <li class="menu-item menu-item-java"><a href="/docs/nav/java-nav.html" rel="section"><i class="fa fa-coffee fa-fw"></i>Java</a></li>
+
+
+      
+  <li class="menu-item menu-item-网络与-io"><a href="/docs/nav/network-nav.html" rel="section"><i class="fa fa-globe fa-fw"></i>网络与 IO</a></li>
 
 
       
@@ -343,19 +338,11 @@
 
 
       
-  <li class="menu-item menu-item-中间件"><a href="/docs/nav/middleware-nav.html" rel="section"><i class="fa fa-cubes fa-fw"></i>中间件</a></li>
-
-
-      
-  <li class="menu-item menu-item-分布式与微服务"><a href="/docs/nav/distributed-nav.html" rel="section"><i class="fa fa-sitemap fa-fw"></i>分布式与微服务</a></li>
+  <li class="menu-item menu-item-分布式与中间件"><a href="/docs/nav/distributed-nav.html" rel="section"><i class="fa fa-sitemap fa-fw"></i>分布式与中间件</a></li>
 
 
       
   <li class="menu-item menu-item-系统设计"><a href="/docs/nav/system-design-nav.html" rel="section"><i class="fa fa-pencil-ruler fa-fw"></i>系统设计</a></li>
-
-
-      
-  <li class="menu-item menu-item-部署运维"><a href="/docs/nav/devops-nav.html" rel="section"><i class="fa fa-terminal fa-fw"></i>部署运维</a></li>
 
 
     </ul>
@@ -369,61 +356,25 @@
 
 
       
-  <li class="menu-item menu-item-elasticsearch"><a href="/docs/nav/es-nav.html" rel="section"><i class="fa fa-search fa-fw"></i>ElasticSearch</a></li>
+  <li class="menu-item menu-item-elasticsearch"><a href="/docs/nav/es-nav.html" rel="section"><i class="fa fa-search fa-fw"></i>Elasticsearch</a></li>
 
 
     </ul>
     <ul class="sub-menu menu">
       
-  <li class="menu-item menu-item-redis-深度解析：从原理到精通"><a href="/post/bae4ff13.html" rel="section"><i class="fa fa-file-text fa-fw"></i>Redis 深度解析：从原理到精通</a></li>
+  <li class="menu-item menu-item-redis-数据结构与内存"><a href="/post/bae4ff13.html" rel="section"><i class="fa fa-file-text fa-fw"></i>Redis 数据结构与内存</a></li>
 
 
       
-  <li class="menu-item menu-item-①-从这里开始：把-redis-变成你的实验台"><a href="/post/fb7bfeea.html" rel="section"><i class="fa fa-file-text fa-fw"></i>① 从这里开始：把 Redis 变成你的实验台</a></li>
+  <li class="menu-item menu-item-redis-单线程、持久化与原子性"><a href="/post/6a7a58b3.html" rel="section"><i class="fa fa-file-text fa-fw"></i>Redis 单线程、持久化与原子性</a></li>
 
 
       
-  <li class="menu-item menu-item-②-一次请求的成本账：rtt、事件循环与命令执行"><a href="/post/d0aa1ba2.html" rel="section"><i class="fa fa-file-text fa-fw"></i>② 一次请求的成本账：RTT、事件循环与命令执行</a></li>
+  <li class="menu-item menu-item-redis-复制、哨兵与-cluster"><a href="/post/63c21b5b.html" rel="section"><i class="fa fa-file-text fa-fw"></i>Redis 复制、哨兵与 Cluster</a></li>
 
 
       
-  <li class="menu-item menu-item-③-数据结构：编码阈值与复杂度的真实代价"><a href="/post/342c4932.html" rel="section"><i class="fa fa-file-text fa-fw"></i>③ 数据结构：编码阈值与复杂度的真实代价</a></li>
-
-
-      
-  <li class="menu-item menu-item-④-内存、淘汰与碎片：maxmemory-设了为什么还会-oom"><a href="/post/b28e7721.html" rel="section"><i class="fa fa-file-text fa-fw"></i>④ 内存、淘汰与碎片：maxmemory 设了为什么还会 OOM</a></li>
-
-
-      
-  <li class="menu-item menu-item-⑤-单线程：为什么快，什么时候会卡"><a href="/post/d9138e00.html" rel="section"><i class="fa fa-file-text fa-fw"></i>⑤ 单线程：为什么快，什么时候会卡</a></li>
-
-
-      
-  <li class="menu-item menu-item-⑥-pipeline、事务与-lua：原子性和-rtt-怎么兼得"><a href="/post/884c75a8.html" rel="section"><i class="fa fa-file-text fa-fw"></i>⑥ Pipeline、事务与 Lua：原子性和 RTT 怎么兼得</a></li>
-
-
-      
-  <li class="menu-item menu-item-⑦-持久化：rdb、aof-与丢失窗口"><a href="/post/6a7a58b3.html" rel="section"><i class="fa fa-file-text fa-fw"></i>⑦ 持久化：RDB、AOF 与丢失窗口</a></li>
-
-
-      
-  <li class="menu-item menu-item-⑧-复制、哨兵与-cluster：切一次主要多久"><a href="/post/63c21b5b.html" rel="section"><i class="fa fa-file-text fa-fw"></i>⑧ 复制、哨兵与 Cluster：切一次主要多久</a></li>
-
-
-      
-  <li class="menu-item menu-item-⑨-缓存三大问题：穿透、击穿、雪崩的量化与解法"><a href="/post/1d7a96da.html" rel="section"><i class="fa fa-file-text fa-fw"></i>⑨ 缓存三大问题：穿透、击穿、雪崩的量化与解法</a></li>
-
-
-      
-  <li class="menu-item menu-item-⑩-缓存与数据库一致性：更新顺序与不一致窗口"><a href="/post/35ae94a8.html" rel="section"><i class="fa fa-file-text fa-fw"></i>⑩ 缓存与数据库一致性：更新顺序与不一致窗口</a></li>
-
-
-      
-  <li class="menu-item menu-item-⑪-分布式锁与限流：从-set-nx-到-redisson"><a href="/post/cb07eb8d.html" rel="section"><i class="fa fa-file-text fa-fw"></i>⑪ 分布式锁与限流：从 SET NX 到 Redisson</a></li>
-
-
-      
-  <li class="menu-item menu-item-⑫-容量规划与分片：什么时候才该上-cluster"><a href="/post/b815463e.html" rel="section"><i class="fa fa-file-text fa-fw"></i>⑫ 容量规划与分片：什么时候才该上 Cluster</a></li>
+  <li class="menu-item menu-item-redis-缓存、锁与限流"><a href="/post/1d7a96da.html" rel="section"><i class="fa fa-file-text fa-fw"></i>Redis 缓存、锁与限流</a></li>
 
 
     </ul>
@@ -450,12 +401,12 @@
     </span>
 
     <span hidden itemprop="post" itemscope itemtype="http://schema.org/CreativeWork">
-      <meta itemprop="name" content="复制、哨兵与 Cluster：切一次主要多久 | 知行栈">
+      <meta itemprop="name" content="Redis 复制、哨兵与 Cluster | 知行栈">
       <meta itemprop="description" content="">
     </span>
       <header class="post-header">
         <h1 class="post-title" itemprop="name headline">
-          复制、哨兵与 Cluster：切一次主要多久
+          Redis 复制、哨兵与 Cluster
         </h1>
 
         <div class="post-meta-container">
@@ -466,7 +417,7 @@
       </span>
       <span class="post-meta-item-text">Posted on</span>
 
-      <time title="Created: 2026-10-25 16:00:00" itemprop="dateCreated datePublished" datetime="2026-10-25T16:00:00+08:00">2026-10-25</time>
+      <time title="Created: 2026-12-06 09:00:00" itemprop="dateCreated datePublished" datetime="2026-12-06T09:00:00+08:00">2026-12-06</time>
     </span>
     <span class="post-meta-item">
       <span class="post-meta-item-icon">
@@ -485,14 +436,14 @@
         <i class="far fa-file-word"></i>
       </span>
       <span class="post-meta-item-text">Word count in article: </span>
-      <span>3.3k</span>
+      <span>4.2k</span>
     </span>
     <span class="post-meta-item" title="Reading time">
       <span class="post-meta-item-icon">
         <i class="far fa-clock"></i>
       </span>
       <span class="post-meta-item-text">Reading time &asymp;</span>
-      <span>12 mins.</span>
+      <span>15 mins.</span>
     </span>
 </div>
 
@@ -502,12 +453,8 @@
     
     
     
-    <div class="post-body" itemprop="articleBody"><p><strong>Redis 的主从切换没有「秒级」这么模糊的说法，实测是 3.33 秒（哨兵）和 6.9 秒（Cluster）</strong>。这两个数字都由同一个参数决定：多久判定一个节点「死了」。</p>
-<p>本文搭了三套真实环境：一主一从、三哨兵、六节点 Cluster（3 主 3 从），把全量同步、部分重同步、故障转移、槽路由全部跑了一遍。</p>
-<blockquote>
-<p><strong>系列地图（Redis 实战路线，12 篇）</strong></p>
-<p>① 实验台与基线 → ② 一次请求的成本账 → ③ 数据结构与编码 → ④ 内存、淘汰与碎片 → ⑤ 单线程与阻塞 → ⑥ Pipeline、事务与 Lua → ⑦ 持久化与丢失窗口 → ⑧ <strong>复制、哨兵与 Cluster（本文）</strong> → ⑨ 缓存三大问题 → ⑩ 缓存与数据库一致性 → ⑪ 分布式锁与限流 → ⑫ 容量规划与分片</p>
-<p>与前后篇的关系：⑦ 的 AOF 是「单机的后悔药」，本文的复制是「跨机器的副本」；本文的「切换窗口」是 ⑪ 分布式锁丢锁的根因，也是 ⑩ 缓存不一致的一个来源。</p>
+    <div class="post-body" itemprop="articleBody"><blockquote>
+<p>全量同步与部分重同步、哨兵切换的三秒、Cluster 的 16384 个槽——以及切一次主到底会丢什么。</p>
 </blockquote>
 <h2 id="1-复制：全量同步与部分重同步"><a href="#1-复制：全量同步与部分重同步" class="headerlink" title="1. 复制：全量同步与部分重同步"></a>1. 复制：全量同步与部分重同步</h2><h3 id="1-1-PSYNC-的流程"><a href="#1-1-PSYNC-的流程" class="headerlink" title="1.1 PSYNC 的流程"></a>1.1 <code>PSYNC</code> 的流程</h3><pre class="mermaid">sequenceDiagram
     participant S as Replica
@@ -913,174 +860,534 @@
 <li>客户端 B 用同样的 key 加锁，成功。</li>
 </ol>
 <p>于是 A 和 B 同时认为自己持有锁。这就是 ⑪ 要讲的「RedLock 争议」的现实版。</p>
-<h2 id="6-动手验证：四个可复现实验"><a href="#6-动手验证：四个可复现实验" class="headerlink" title="6. 动手验证：四个可复现实验"></a>6. 动手验证：四个可复现实验</h2><h3 id="6-1-动手验证：搭一主一从并验证追平"><a href="#6-1-动手验证：搭一主一从并验证追平" class="headerlink" title="6.1 动手验证：搭一主一从并验证追平"></a>6.1 动手验证：搭一主一从并验证追平</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">docker network create repl-net2</span><br><span class="line">docker run -d --name r-master --network repl-net2 redis:7.4-alpine</span><br><span class="line">docker run -d --name r-replica --network repl-net2 redis:7.4-alpine --replicaof r-master 6379</span><br><span class="line"><span class="built_in">sleep</span> 4</span><br><span class="line">docker <span class="built_in">exec</span> r-master redis-cli INFO replication | grep -E <span class="string">&quot;connected_slaves|master_repl_offset&quot;</span></span><br><span class="line">docker <span class="built_in">exec</span> r-replica redis-cli INFO replication | grep -E <span class="string">&quot;master_link_status|slave_repl_offset&quot;</span></span><br></pre></td></tr></table></figure>
+<h2 id="5-单实例的三个上限"><a href="#5-单实例的三个上限" class="headerlink" title="5. 单实例的三个上限"></a>5. 单实例的三个上限</h2><pre class="mermaid">flowchart TD
+    A["Single Redis instance"] --> Q["QPS ceiling&lt;br/>~30 万 GET/s（本文）"]
+    A --> M["Memory ceiling&lt;br/>keys x per-key bytes"]
+    A --> C["Connection ceiling&lt;br/>maxclients 10000（实测）"]
+    Q --> S1["more clients != more QPS&lt;br/>only more latency"]
+    M --> S2["eviction / OOM / 碎片"]
+    C --> S3["Too many connections"]</pre>
 
-<p><strong>预期观察点</strong>：<code>master_link_status:up</code>，两边 offset 相等。</p>
-<p><strong>判定标准</strong>：offset 持续不相等 → 有复制阻塞；<code>link_status:down</code> 查网络与 <code>Last_IO_Error</code>。</p>
-<h3 id="6-2-动手验证：验证部分重同步"><a href="#6-2-动手验证：验证部分重同步" class="headerlink" title="6.2 动手验证：验证部分重同步"></a>6.2 动手验证：验证部分重同步</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">docker <span class="built_in">exec</span> r-master redis-cli INFO stats | grep -E <span class="string">&quot;sync_full|sync_partial_ok&quot;</span></span><br><span class="line">docker restart r-replica; <span class="built_in">sleep</span> 3</span><br><span class="line">docker <span class="built_in">exec</span> r-master redis-cli INFO stats | grep -E <span class="string">&quot;sync_full|sync_partial_ok&quot;</span></span><br></pre></td></tr></table></figure>
-
-<p><strong>预期观察点</strong>：<code>sync_full</code> 不变（仍为 1），<code>sync_partial_ok</code> 变成 1，说明走的是增量同步。</p>
-<p><strong>判定标准</strong>：<code>sync_full</code> 变成 2 → 退化成全量同步，检查 <code>repl-backlog-size</code> 是否太小。</p>
-<h3 id="6-3-动手验证：哨兵切换计时"><a href="#6-3-动手验证：哨兵切换计时" class="headerlink" title="6.3 动手验证：哨兵切换计时"></a>6.3 动手验证：哨兵切换计时</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 3 个哨兵（用 IP，别用容器名）</span></span><br><span class="line"><span class="keyword">for</span> i <span class="keyword">in</span> 1 2 3; <span class="keyword">do</span> docker run -d --name r-sent<span class="variable">$i</span> --network repl-net2 redis:7.4-alpine sh -c <span class="string">&quot;printf &#x27;port 26379\nsentinel monitor mymaster &lt;MASTER_IP&gt; 6379 2\nsentinel down-after-milliseconds mymaster 2000\n&#x27; &gt; /tmp/s.conf &amp;&amp; redis-sentinel /tmp/s.conf&quot;</span>; <span class="keyword">done</span></span><br><span class="line"><span class="built_in">sleep</span> 5</span><br><span class="line">S=$(<span class="built_in">date</span> +%s); docker <span class="built_in">kill</span> -s KILL r-master</span><br><span class="line"><span class="keyword">until</span> docker <span class="built_in">exec</span> r-sent1 redis-cli -p 26379 SENTINEL get-master-addr-by-name mymaster | grep -q <span class="string">&quot;&lt;REPLICA_IP&gt;&quot;</span>; <span class="keyword">do</span> <span class="built_in">sleep</span> 0.2; <span class="keyword">done</span></span><br><span class="line"><span class="built_in">echo</span> <span class="string">&quot;failover <span class="subst">$(( $(date +%s)</span> - S ))s&quot;</span></span><br></pre></td></tr></table></figure>
-
-<p><strong>预期观察点</strong>：本文 3.33 s 完成切换；新主 <code>role:master</code> 且可写。</p>
-<p><strong>判定标准</strong>：超过 10 s → 检查 quorum 是否满足、哨兵数量是否够、<code>down-after</code> 是否过大。</p>
-<h3 id="6-4-动手验证：验证-Cluster-重定向"><a href="#6-4-动手验证：验证-Cluster-重定向" class="headerlink" title="6.4 动手验证：验证 Cluster 重定向"></a>6.4 动手验证：验证 Cluster 重定向</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 6 节点集群（3 主 3 从）</span></span><br><span class="line">docker <span class="built_in">exec</span> r-c1 redis-cli --cluster create &lt;IP1&gt;:6379 &lt;IP2&gt;:6379 &lt;IP3&gt;:6379 &lt;IP4&gt;:6379 &lt;IP5&gt;:6379 &lt;IP6&gt;:6379 --cluster-replicas 1 --cluster-yes</span><br><span class="line">docker <span class="built_in">exec</span> r-c1 redis-cli CLUSTER INFO | grep cluster_state</span><br><span class="line">docker <span class="built_in">exec</span> r-c1 redis-cli SET user:1 alice      <span class="comment"># 错误节点 -&gt; MOVED</span></span><br><span class="line">docker <span class="built_in">exec</span> r-c1 redis-cli -c SET user:1 alice   <span class="comment"># -c 自动跟随</span></span><br><span class="line">docker <span class="built_in">exec</span> r-c1 redis-cli -c MGET user:1 user:2 <span class="comment"># 跨槽 -&gt; CROSSSLOT</span></span><br></pre></td></tr></table></figure>
-
-<p><strong>预期观察点</strong>：错误节点返回 <code>MOVED &lt;slot&gt; &lt;ip:port&gt;</code>；<code>-c</code> 自动跟随成功；跨槽 <code>MGET</code> 报 <code>CROSSSLOT</code>。</p>
-<p><strong>判定标准</strong>：集群刚创建时 <code>cluster_state</code> 可能是 <code>fail</code>，等几秒收敛；长时间 fail 查 <code>CLUSTER NODES</code> 是否有节点没握手。</p>
-<h2 id="5-总结"><a href="#5-总结" class="headerlink" title="5. 总结"></a>5. 总结</h2><h3 id="5-1-面试速答表"><a href="#5-1-面试速答表" class="headerlink" title="5.1 面试速答表"></a>5.1 面试速答表</h3><table>
+<h3 id="5-1-QPS：8-个连接就到顶了"><a href="#5-1-QPS：8-个连接就到顶了" class="headerlink" title="5.1 QPS：8 个连接就到顶了"></a>5.1 QPS：8 个连接就到顶了</h3><p>单实例、10 万 key 已预热、GET 压测：</p>
+<table>
 <thead>
 <tr>
-<th>面试题</th>
-<th>一句话答案</th>
+<th>并发连接</th>
+<th>QPS</th>
+<th>p50</th>
 </tr>
 </thead>
 <tbody><tr>
-<td>Redis 复制的流程</td>
-<td><code>PSYNC</code> → 首次 <code>FULLRESYNC</code> 传 RDB + 缓冲命令；断线重连 <code>CONTINUE</code> 增量同步</td>
+<td>1</td>
+<td>32,916</td>
+<td>0.031 ms</td>
 </tr>
 <tr>
-<td>全量同步什么时候发生</td>
-<td>首次连接，或断线超出 <code>repl-backlog-size</code>（默认 1 MB）</td>
+<td>8</td>
+<td><strong>275,103</strong></td>
+<td>0.023 ms</td>
 </tr>
 <tr>
-<td>怎么判断从库追平了</td>
-<td><code>master_repl_offset</code> 与 <code>slave_repl_offset</code> 相等（比 <code>lag</code> 精确）</td>
+<td>32</td>
+<td>310,078</td>
+<td>0.055 ms</td>
 </tr>
 <tr>
-<td>哨兵怎么判定主库挂了</td>
-<td>超时 <code>down-after</code> → 主观下线；达到 <code>quorum</code> → 客观下线 → 选 leader 切换</td>
+<td>64</td>
+<td>322,581</td>
+<td>0.103 ms</td>
 </tr>
 <tr>
-<td>哨兵切换要多久</td>
-<td>本文 3.33 s（down-after 2 s、quorum 2）</td>
-</tr>
-<tr>
-<td>哨兵配置的坑</td>
-<td>启动时要能解析主机名，否则 FATAL；用 IP 或稳定域名</td>
-</tr>
-<tr>
-<td>Cluster 有多少槽</td>
-<td>16384，3 主各分 ~5461 个</td>
-</tr>
-<tr>
-<td>客户端请求错节点会怎样</td>
-<td>返回 <code>MOVED &lt;slot&gt; &lt;ip:port&gt;</code>，客户端需重定向</td>
-</tr>
-<tr>
-<td>跨槽多 key 操作</td>
-<td>报 <code>CROSSSLOT</code>，用 <code>&#123;&#125;</code> hash tag 让 key 同槽</td>
-</tr>
-<tr>
-<td>Cluster failover 多久</td>
-<td>本文 6.9 s（node-timeout 5 s）</td>
-</tr>
-<tr>
-<td>为什么 Cluster 比哨兵慢</td>
-<td>判定依赖 <code>cluster-node-timeout</code> + gossip + 选举</td>
-</tr>
-<tr>
-<td>什么时候该上 Cluster</td>
-<td>数据量超过单机内存时；只是为了高可用用哨兵就够</td>
-</tr>
-<tr>
-<td>Redis 复制是同步的吗</td>
-<td>异步，主库不等从库确认；可用 <code>min-replicas-to-write</code> 换一致性</td>
+<td>128</td>
+<td>328,947</td>
+<td><strong>0.199 ms</strong></td>
 </tr>
 </tbody></table>
-<h3 id="5-2-实战避坑表"><a href="#5-2-实战避坑表" class="headerlink" title="5.2 实战避坑表"></a>5.2 实战避坑表</h3><table>
-<thead>
-<tr>
-<th>症状</th>
-<th>原因</th>
-<th>处理</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>从库频繁全量同步</td>
-<td>backlog 太小 &#x2F; 断线太久</td>
-<td>调大 <code>repl-backlog-size</code></td>
-</tr>
-<tr>
-<td>哨兵不切换</td>
-<td>quorum 不满足 &#x2F; 只部署了 1 个哨兵</td>
-<td>至少 3 个哨兵，奇数</td>
-</tr>
-<tr>
-<td>哨兵启动失败</td>
-<td>主机名解析不了</td>
-<td>用 IP 或稳定域名</td>
-</tr>
-<tr>
-<td>客户端切换后连不上</td>
-<td>客户端缓存了旧主地址</td>
-<td>用支持哨兵&#x2F;集群的客户端（Jedis&#x2F;Lettuce 的 sentinel 模式）</td>
-</tr>
-<tr>
-<td>Cluster 里 MGET 报错</td>
-<td>跨槽</td>
-<td>hash tag 或拆分</td>
-</tr>
-<tr>
-<td>切换后数据少了</td>
-<td>异步复制丢失窗口</td>
-<td><code>min-replicas-to-write</code> 或接受</td>
-</tr>
-<tr>
-<td>切换后出现双写</td>
-<td>旧主未彻底下线</td>
-<td>旧主降级为从库，<code>REPLICAOF</code> 新主</td>
-</tr>
-</tbody></table>
-<h3 id="5-3-工具速查表"><a href="#5-3-工具速查表" class="headerlink" title="5.3 工具速查表"></a>5.3 工具速查表</h3><table>
-<thead>
-<tr>
-<th>工具</th>
-<th>看什么</th>
-<th>判定标准</th>
-</tr>
-</thead>
-<tbody><tr>
-<td><code>INFO replication</code></td>
-<td>role、link_status、offset</td>
-<td>offset 相等 &#x3D; 追平</td>
-</tr>
-<tr>
-<td><code>SENTINEL get-master-addr-by-name</code></td>
-<td>当前主地址</td>
-<td>切换后应返回新主</td>
-</tr>
-<tr>
-<td><code>SENTINEL replicas</code></td>
-<td>已知副本</td>
-<td>数量要与部署一致</td>
-</tr>
-<tr>
-<td><code>CLUSTER INFO</code></td>
-<td>cluster_state、slots_ok</td>
-<td><code>ok</code> 且 16384 全覆盖</td>
-</tr>
-<tr>
-<td><code>CLUSTER SLOTS</code></td>
-<td>槽与节点映射</td>
-<td>用于排查重定向</td>
-</tr>
-<tr>
-<td><code>CLUSTER NODES</code></td>
-<td>拓扑与角色</td>
-<td>看谁 fail、谁被提升</td>
-</tr>
-</tbody></table>
-<h3 id="5-4-实操建议"><a href="#5-4-实操建议" class="headerlink" title="5.4 实操建议"></a>5.4 实操建议</h3><ol>
-<li><strong>先算清你是否真的需要 Cluster</strong>。数据装得下就哨兵，装不下才 Cluster。</li>
-<li><strong>哨兵部署 3 个以上且奇数</strong>，<code>quorum</code> 取多数；配置里用 IP。</li>
-<li><strong>监控 offset 差</strong>而不是只看 <code>lag</code>，前者能提前发现复制阻塞。</li>
-<li><strong><code>min-replicas-to-write</code> 是显式取舍</strong>，开了就别抱怨「从库挂了主库不能写」。</li>
-<li><strong>切换演练每季度一次</strong>，并验证客户端能自动发现新主（很多故障卡在客户端缓存）。</li>
+<p><strong>读法</strong>：</p>
+<ol>
+<li><strong>8 个连接就把单核吃满了</strong>（27.5 万 rps）；</li>
+<li>从 8 加到 128，QPS 只涨 19%，<strong>p50 涨了 8.6 倍</strong>；</li>
+<li>所以「加连接数」在单实例上不是扩容，是<strong>用延迟换一点点吞吐</strong>。</li>
 </ol>
+<blockquote>
+<p>这是 loopback 的数字，生产环境受网络与客户端影响会更低；但「拐点在个位数到几十个连接」这个结论是普适的——因为 Redis 执行命令只有一个线程。</p>
+</blockquote>
+<h3 id="5-2-内存：按-key-数算，不是按-value-大小算"><a href="#5-2-内存：按-key-数算，不是按-value-大小算" class="headerlink" title="5.2 内存：按 key 数算，不是按 value 大小算"></a>5.2 内存：按 key 数算，不是按 value 大小算</h3><p>实测（<code>MEMORY USAGE</code> 抽样）：</p>
+<table>
+<thead>
+<tr>
+<th>value 大小</th>
+<th>单 key 实际占用</th>
+<th>额外开销</th>
+<th>1 亿 key 估算</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>64 B</td>
+<td><strong>128 B</strong></td>
+<td>64 B</td>
+<td>11.9 GB</td>
+</tr>
+<tr>
+<td>1 KB</td>
+<td><strong>1,328 B</strong></td>
+<td>304 B</td>
+<td>123.7 GB</td>
+</tr>
+<tr>
+<td>10 KB</td>
+<td><strong>12,336 B</strong></td>
+<td>2,096 B</td>
+<td><strong>1,148.9 GB</strong></td>
+</tr>
+</tbody></table>
+<p>三个必须知道的点：</p>
+<ol>
+<li><strong>小 value 的开销占比最高</strong>（64B 的 value 实际占 128B，开销 100%）；</li>
+<li><strong>大 value 有 jemalloc size class 效应</strong>（10 KB → 12 KB 桶，多 20%）；</li>
+<li><strong>1 亿个 10 KB 的 key 要 1.1 TB 内存</strong>——这时候必须分片，不是为了 QPS。</li>
+</ol>
+<p>容量公式：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">需要内存 ≈ key 数 × (value 向上取整到 jemalloc size class + 64~300 B)</span><br><span class="line">再乘：副本数（主从）× 1.1~1.3（碎片与 fork 余量）</span><br></pre></td></tr></table></figure>
+
+<h3 id="5-3-连接数：10000-是默认上限"><a href="#5-3-连接数：10000-是默认上限" class="headerlink" title="5.3 连接数：10000 是默认上限"></a>5.3 连接数：10000 是默认上限</h3><table>
+<thead>
+<tr>
+<th>指标</th>
+<th>实测</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>maxclients</code></td>
+<td><strong>10000</strong></td>
+</tr>
+<tr>
+<td>单连接内存开销</td>
+<td>约几十 KB（输入&#x2F;输出缓冲 + 客户端结构）</td>
+</tr>
+</tbody></table>
+<p>10000 个连接 × 几十 KB 也是几百 MB，所以「连接数」既是限制也是内存成本。</p>
+<h3 id="5-4-该扩容的信号"><a href="#5-4-该扩容的信号" class="headerlink" title="5.4 该扩容的信号"></a>5.4 该扩容的信号</h3><table>
+<thead>
+<tr>
+<th>信号</th>
+<th>阈值</th>
+<th>该做什么</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>QPS 到拐点</td>
+<td>单实例 ~30 万（本文）</td>
+<td>加从库（读扩展）或分片</td>
+</tr>
+<tr>
+<td>内存接近上限</td>
+<td><code>used_memory &gt; maxmemory</code> 的 80%</td>
+<td>加内存、调淘汰、清理大 key</td>
+</tr>
+<tr>
+<td>淘汰持续发生</td>
+<td><code>evicted_keys</code> 持续增长</td>
+<td>先算真实容量（本文 1.2）</td>
+</tr>
+<tr>
+<td>单 key 过大</td>
+<td>&gt; 10 KB 或集合 &gt; 5000</td>
+<td>拆 key（③）</td>
+</tr>
+<tr>
+<td>fork 停顿明显</td>
+<td><code>rdb_last_fork_usec</code> 增长</td>
+<td>减小实例内存、把持久化挪到从库</td>
+</tr>
+<tr>
+<td>连接数接近上限</td>
+<td>接近 10000</td>
+<td>加连接池上限管理，或分实例</td>
+</tr>
+</tbody></table>
+<h2 id="6-分片：什么时候该上-Cluster"><a href="#6-分片：什么时候该上-Cluster" class="headerlink" title="6. 分片：什么时候该上 Cluster"></a>6. 分片：什么时候该上 Cluster</h2><h3 id="6-1-决策路径"><a href="#6-1-决策路径" class="headerlink" title="6.1 决策路径"></a>6.1 决策路径</h3><pre class="mermaid">flowchart TD
+    A["Capacity alert"] --> B{"CPU-bound?&lt;br/>QPS at knee"}
+    B -- yes --> C["Read scaling:&lt;br/>replicas + client routing"]
+    C --> D{" writes also hot?"}
+    D -- yes --> E["Sharding"]
+    B -- no --> F{"memory-bound?"}
+    F -- yes --> G{"can we shrink keys?&lt;br/>TTL / big key split"}
+    G -- yes --> H["Fix data model first"]
+    G -- no --> E
+    E --> I["Choose shard key,&lt;br/>then reshard plan"]</pre>
+
+<p><strong>判断顺序</strong>：先确认是 CPU 还是内存瓶颈 → 能靠读扩展&#x2F;数据治理解决就不分片 → 都不行才分片。</p>
+<h3 id="6-2-三种分片方式"><a href="#6-2-三种分片方式" class="headerlink" title="6.2 三种分片方式"></a>6.2 三种分片方式</h3><table>
+<thead>
+<tr>
+<th>方式</th>
+<th>扩容影响</th>
+<th>客户端复杂度</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>客户端分片（取模）</td>
+<td>换 N 就全量迁移</td>
+<td>高（业务自己算路由）</td>
+<td>早期、分片数固定</td>
+</tr>
+<tr>
+<td>代理分片（Codis&#x2F;Twemproxy）</td>
+<td>中</td>
+<td>低（客户端无感）</td>
+<td>已有代理层</td>
+</tr>
+<tr>
+<td><strong>Redis Cluster</strong></td>
+<td>槽迁移，可在线</td>
+<td>中（要处理 MOVED&#x2F;ASK）</td>
+<td>主流选择</td>
+</tr>
+</tbody></table>
+<h3 id="6-3-分片键：三个判据"><a href="#6-3-分片键：三个判据" class="headerlink" title="6.3 分片键：三个判据"></a>6.3 分片键：三个判据</h3><table>
+<thead>
+<tr>
+<th>判据</th>
+<th>好</th>
+<th>坏</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>均匀</td>
+<td>用户 ID 哈希</td>
+<td>状态、地区</td>
+</tr>
+<tr>
+<td>查询能定位单片</td>
+<td><code>user:&#123;id&#125;:profile</code></td>
+<td>只有 <code>SCAN</code> 类需求</td>
+</tr>
+<tr>
+<td>允许跨片？</td>
+<td>单 key 操作</td>
+<td>跨片 <code>MGET</code>&#x2F;Lua（⑥ 实测 <code>CROSSSLOT</code>）</td>
+</tr>
+</tbody></table>
+<p><strong>hash tag 是分片设计的一部分</strong>：<code>&#123;user:1&#125;:name</code> 与 <code>&#123;user:1&#125;:age</code> 会落到同一个槽（⑧ 实测：都是 10778），这是「同一实体的多字段需要原子操作」的前提。</p>
+<h3 id="6-4-分片的真实代价"><a href="#6-4-分片的真实代价" class="headerlink" title="6.4 分片的真实代价"></a>6.4 分片的真实代价</h3><table>
+<thead>
+<tr>
+<th>代价</th>
+<th>具体表现</th>
+<th>缓解</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>跨片操作</td>
+<td><code>MGET</code>&#x2F;Lua 报 <code>CROSSSLOT</code></td>
+<td>hash tag、应用侧拆分</td>
+</tr>
+<tr>
+<td>多一次重定向</td>
+<td>请求打错节点返回 <code>MOVED</code>，客户端重试</td>
+<td>Smart client 缓存槽映射</td>
+</tr>
+<tr>
+<td>运维复杂</td>
+<td>扩缩容、槽迁移、故障转移</td>
+<td>用成熟方案 + 演练</td>
+</tr>
+<tr>
+<td>一致性变难</td>
+<td>跨片事务不可用</td>
+<td>业务拆分、最终一致</td>
+</tr>
+<tr>
+<td>监控维度变多</td>
+<td>要按节点看命中率&#x2F;内存</td>
+<td>统一看板</td>
+</tr>
+</tbody></table>
+<p><strong>一个常被忽略的成本</strong>：<code>MOVED</code> 重定向意味着一次请求变成两次往返。⑧ 的实测里，<code>SET user:1</code> 在错误节点上直接返回：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">MOVED 10778 172.19.0.7:6379</span><br></pre></td></tr></table></figure>
+
+<p>客户端要再发一次。按 ② 的「一次往返 31 µs」算，<strong>每次重定向多一次 RTT</strong>；如果客户端不做槽缓存，所有请求都多一次 RTT，吞吐直接腰斩。</p>
+<h2 id="7-容量规划模板"><a href="#7-容量规划模板" class="headerlink" title="7. 容量规划模板"></a>7. 容量规划模板</h2><pre class="mermaid">flowchart LR
+    A["Target QPS"] --> B["Instance QPS ceiling&lt;br/>e.g. 200k"]
+    B --> C["Shards by QPS"]
+    D["Key count"] --> E["Per-key bytes&lt;br/>e.g. 1.3 KB"]
+    E --> F["Raw memory"]
+    F --> G["x replica x frag factor"]
+    G --> H["Shards by memory"]
+    C --> I["max(QPS shards, memory shards)"]
+    H --> I</pre>
+
+<h3 id="7-1-一张表算清"><a href="#7-1-一张表算清" class="headerlink" title="7.1 一张表算清"></a>7.1 一张表算清</h3><table>
+<thead>
+<tr>
+<th>输入</th>
+<th>取值</th>
+<th>来源</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>目标 QPS</td>
+<td>例如 50 万</td>
+<td>业务预估</td>
+</tr>
+<tr>
+<td>单实例 QPS 上限</td>
+<td>例如 20 万（保守）</td>
+<td>本文 1.1 实测打折</td>
+</tr>
+<tr>
+<td>需要实例数（读）</td>
+<td>3 主 + 3 从</td>
+<td>主从分摊读</td>
+</tr>
+<tr>
+<td>key 数量</td>
+<td>例如 2 亿</td>
+<td>业务</td>
+</tr>
+<tr>
+<td>单 key 内存</td>
+<td>例如 1.3 KB（1KB value）</td>
+<td>本文 1.2</td>
+</tr>
+<tr>
+<td>裸内存</td>
+<td>2 亿 × 1.3 KB ≈ 260 GB</td>
+<td>计算</td>
+</tr>
+<tr>
+<td>加副本与碎片（×2.5）</td>
+<td>≈ 650 GB</td>
+<td>经验系数</td>
+</tr>
+<tr>
+<td>单机内存上限</td>
+<td>例如 64 GB</td>
+<td>硬件</td>
+</tr>
+<tr>
+<td>分片数</td>
+<td>650 &#x2F; 64 ≈ 11 → 12 片</td>
+<td>向上取整</td>
+</tr>
+</tbody></table>
+<p><strong>结论</strong>：这个场景需要 12 个分片（可以 12 主 + 12 从），而不是「加一台更大的机器」。</p>
+<h3 id="7-2-分片前必须做的三件事"><a href="#7-2-分片前必须做的三件事" class="headerlink" title="7.2 分片前必须做的三件事"></a>7.2 分片前必须做的三件事</h3><table>
+<thead>
+<tr>
+<th>事项</th>
+<th>为什么</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>清理大 key</td>
+<td>大 key 会让分片不均（③⑤）</td>
+</tr>
+<tr>
+<td>统一 TTL 策略</td>
+<td>避免集中失效（⑨）</td>
+</tr>
+<tr>
+<td>客户端支持 MOVED</td>
+<td>否则每次请求多一次 RTT</td>
+</tr>
+</tbody></table>
+<h2 id="8-全系列总表（收官）"><a href="#8-全系列总表（收官）" class="headerlink" title="8. 全系列总表（收官）"></a>8. 全系列总表（收官）</h2><h3 id="8-1-十二篇一览"><a href="#8-1-十二篇一览" class="headerlink" title="8.1 十二篇一览"></a>8.1 十二篇一览</h3><table>
+<thead>
+<tr>
+<th>#</th>
+<th>篇目</th>
+<th>一句话核心</th>
+<th>给你的能力</th>
+<th>关键实测</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>①</td>
+<td>从这里开始：把 Redis 变成你的实验台</td>
+<td>先数往返，再谈优化</td>
+<td>能搭环境、跑基线、分清三种成本</td>
+<td>PING 31 µs；1M key 139 B&#x2F;key</td>
+</tr>
+<tr>
+<td>②</td>
+<td>一次请求的成本账</td>
+<td>服务端执行只占 0.08%</td>
+<td>能判断瓶颈在网络还是执行</td>
+<td>pipeline 48×；unix socket 1.36×</td>
+</tr>
+<tr>
+<td>③</td>
+<td>数据结构与编码</td>
+<td>一个 field 能让内存涨 4.6 倍</td>
+<td>能选编码、避开断崖</td>
+<td>hash 512→513 涨 4.65×；zset 11.3×</td>
+</tr>
+<tr>
+<td>④</td>
+<td>内存、淘汰与碎片</td>
+<td><code>maxmemory</code> 不等于安全</td>
+<td>能配淘汰、能收碎片</td>
+<td>Lua 绕过 maxmemory 写出 34 MB；defrag 回收 128 MB</td>
+</tr>
+<tr>
+<td>⑤</td>
+<td>单线程与阻塞</td>
+<td>一条慢命令让所有人排队</td>
+<td>能定位并消除阻塞</td>
+<td><code>KEYS</code> 116 ms；<code>DEL</code> vs <code>UNLINK</code> 156 ms vs 7 µs</td>
+</tr>
+<tr>
+<td>⑥</td>
+<td>Pipeline、事务与 Lua</td>
+<td>Redis 事务不回滚</td>
+<td>能选对原子性方案</td>
+<td>1000 INCR：105→2.9 ms；Lua 扣减 100&#x2F;1000</td>
+</tr>
+<tr>
+<td>⑦</td>
+<td>持久化</td>
+<td><code>kill -9</code> 测不出 everysec 的丢失</td>
+<td>能配 RDB&#x2F;AOF、算丢失窗口</td>
+<td>always 487 µs&#x2F;op；AOF 18.6→4.3 MB</td>
+</tr>
+<tr>
+<td>⑧</td>
+<td>复制、哨兵与 Cluster</td>
+<td>切换时间由超时参数决定</td>
+<td>能搭高可用、判断切换窗口</td>
+<td>哨兵 3.33 s；Cluster 6.9 s</td>
+</tr>
+<tr>
+<td>⑨</td>
+<td>缓存三大问题</td>
+<td>缓存问题本质是数据库容量问题</td>
+<td>能防穿透&#x2F;击穿&#x2F;雪崩</td>
+<td>穿透 9,241 DB QPS；布隆误判 1.5%</td>
+</tr>
+<tr>
+<td>⑩</td>
+<td>缓存与数据库一致性</td>
+<td>先删缓存再更库 100% 出错</td>
+<td>能选对更新顺序</td>
+<td>60 轮并发：B 策略 60&#x2F;60 不一致</td>
+</tr>
+<tr>
+<td>⑪</td>
+<td>分布式锁与限流</td>
+<td>锁适合防重复，不适合防并发写</td>
+<td>能写出正确的锁与限流器</td>
+<td>脑裂双锁；固定窗口 2× 超发</td>
+</tr>
+<tr>
+<td>⑫</td>
+<td>容量规划与分片（本文）</td>
+<td>加并发不加吞吐</td>
+<td>能算容量、决定是否分片</td>
+<td>8 连接即拐点；1 亿 key 1.1 TB</td>
+</tr>
+</tbody></table>
+<h3 id="8-2-三种能力的分层"><a href="#8-2-三种能力的分层" class="headerlink" title="8.2 三种能力的分层"></a>8.2 三种能力的分层</h3><table>
+<thead>
+<tr>
+<th>层级</th>
+<th>能力</th>
+<th>对应篇目</th>
+<th>判断标准</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>L1 知识</td>
+<td>知道机制、参数、现象</td>
+<td>全部</td>
+<td>能画出来、能解释为什么</td>
+</tr>
+<tr>
+<td>L2 判断</td>
+<td>知道在什么量级下成立</td>
+<td>②③④⑦⑧⑫</td>
+<td>能给出数字与对照</td>
+</tr>
+<tr>
+<td>L3 责任</td>
+<td>独立处理过故障、切换、扩容</td>
+<td>⑤⑧⑪</td>
+<td>能签字、能复盘、能定预案</td>
+</tr>
+</tbody></table>
+<h3 id="8-3-自检清单：能脱稿回答就算过关"><a href="#8-3-自检清单：能脱稿回答就算过关" class="headerlink" title="8.3 自检清单：能脱稿回答就算过关"></a>8.3 自检清单：能脱稿回答就算过关</h3><ol>
+<li>一次 <code>GET</code> 的时间花在哪几段，服务端占多少？</li>
+<li>为什么 pipeline 能提升 10 倍以上，代价是什么？</li>
+<li>hash 从 512 涨到 513 个 field，内存为什么涨 4.6 倍？</li>
+<li><code>maxmemory</code> 设了为什么还会 OOM？</li>
+<li><code>KEYS *</code> 为什么会阻塞所有人，替代方案是什么？</li>
+<li>Redis 事务为什么不回滚，什么情况下会 <code>EXECABORT</code>？</li>
+<li><code>everysec</code> 到底会丢多少数据，<code>kill -9</code> 能测出来吗？</li>
+<li>哨兵切换要多久，由哪个参数决定？</li>
+<li>缓存穿透、击穿、雪崩各自的解法与代价？</li>
+<li>为什么「先删缓存再更库」是错的？</li>
+<li>分布式锁在什么情况下会出现两个持有者？</li>
+<li>什么时候该上 Cluster，分片键怎么选？</li>
+</ol>
+<h3 id="8-4-三个月的学习节奏"><a href="#8-4-三个月的学习节奏" class="headerlink" title="8.4 三个月的学习节奏"></a>8.4 三个月的学习节奏</h3><table>
+<thead>
+<tr>
+<th>周次</th>
+<th>内容</th>
+<th>产出</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1~2</td>
+<td>①②</td>
+<td>基线档案：延迟三层 + pipeline 曲线</td>
+</tr>
+<tr>
+<td>3~4</td>
+<td>③④</td>
+<td>编码断崖实验 + 淘汰策略命中率</td>
+</tr>
+<tr>
+<td>5~6</td>
+<td>⑤⑥</td>
+<td>阻塞探针 + 事务&#x2F;Lua 对照</td>
+</tr>
+<tr>
+<td>7~8</td>
+<td>⑦⑧</td>
+<td>三档 fsync + 哨兵切换演练</td>
+</tr>
+<tr>
+<td>9~10</td>
+<td>⑨⑩</td>
+<td>穿透压测 + 一致性轮次实验</td>
+</tr>
+<tr>
+<td>11~12</td>
+<td>⑪⑫</td>
+<td>锁失效复现 + 容量计算</td>
+</tr>
+</tbody></table>
+<p><strong>唯一的硬要求</strong>：每个实验的数字都记进 <code>redis-lab.md</code>。文章给的是结论，那份文件才是你自己的判断依据。</p>
 <hr>
-<p><strong>下一篇预告</strong>：⑨《缓存三大问题：穿透、击穿、雪崩》。前八篇都在讲 Redis 自己，下一篇讲它和数据库的配合：缓存挂了 MySQL 会怎样（会用 MySQL 容器实测 QPS 被打到多少）、互斥重建与逻辑过期哪个更抗打、热点 key 怎么发现与拆分。</p>
+<h3 id="8-5-十二篇的因果链"><a href="#8-5-十二篇的因果链" class="headerlink" title="8.5 十二篇的因果链"></a>8.5 十二篇的因果链</h3><pre class="mermaid">flowchart LR
+    A1["1 Baseline"] --> A2["2 Cost per call"]
+    A2 --> A3["3 Encoding"]
+    A3 --> A4["4 Memory"]
+    A4 --> A5["5 Single thread"]
+    A5 --> A6["6 Tx &amp; Lua"]
+    A6 --> A7["7 Persistence"]
+    A7 --> A8["8 Replication"]
+    A8 --> A9["9 Cache failures"]
+    A9 --> A10["10 Consistency"]
+    A10 --> A11["11 Lock &amp; limit"]
+    A11 --> A12["12 Capacity"]</pre>
+<hr>
+<blockquote>
+<p><strong>Redis 系列</strong>：<a href="/post/bae4ff13.html">数据结构与内存</a> · <a href="/post/6a7a58b3.html">单线程、持久化与原子性</a> · <a href="/post/63c21b5b.html">复制、哨兵与 Cluster</a> · <a href="/post/1d7a96da.html">缓存、锁与限流</a></p>
+</blockquote>
 
     </div>
 
@@ -1090,25 +1397,20 @@
 
     <footer class="post-footer">
           <div class="post-tags">
-              <a href="/tags/%E9%9D%A2%E8%AF%95/" rel="tag"># 面试</a>
               <a href="/tags/Redis/" rel="tag"># Redis</a>
-              <a href="/tags/%E4%B8%BB%E4%BB%8E%E5%A4%8D%E5%88%B6/" rel="tag"># 主从复制</a>
-              <a href="/tags/%E5%93%A8%E5%85%B5/" rel="tag"># 哨兵</a>
-              <a href="/tags/Cluster/" rel="tag"># Cluster</a>
-              <a href="/tags/%E9%AB%98%E5%8F%AF%E7%94%A8/" rel="tag"># 高可用</a>
           </div>
 
         
 
           <div class="post-nav">
             <div class="post-nav-item">
-                <a href="/post/6a7a58b3.html" rel="prev" title="持久化：RDB、AOF 与丢失窗口">
-                  <i class="fa fa-angle-left"></i> 持久化：RDB、AOF 与丢失窗口
+                <a href="/post/6a7a58b3.html" rel="prev" title="Redis 单线程、持久化与原子性">
+                  <i class="fa fa-angle-left"></i> Redis 单线程、持久化与原子性
                 </a>
             </div>
             <div class="post-nav-item">
-                <a href="/post/1d7a96da.html" rel="next" title="缓存三大问题：穿透、击穿、雪崩的量化与解法">
-                  缓存三大问题：穿透、击穿、雪崩的量化与解法 <i class="fa fa-angle-right"></i>
+                <a href="/post/51687861.html" rel="next" title="MySQL 高可用与备份">
+                  MySQL 高可用与备份 <i class="fa fa-angle-right"></i>
                 </a>
             </div>
           </div>
@@ -1141,14 +1443,14 @@
       <i class="fa fa-chart-line"></i>
     </span>
       <span>Word count total: </span>
-    <span title="Word count total">778k</span>
+    <span title="Word count total">372k</span>
   </span>
   <span class="post-meta-item">
     <span class="post-meta-item-icon">
       <i class="fa fa-coffee"></i>
     </span>
       <span>Reading time total &asymp;</span>
-    <span title="Reading time total">47:08</span>
+    <span title="Reading time total">22:33</span>
   </span>
 </div>
   <div class="powered-by">Powered by <span class="exturl" data-url="aHR0cHM6Ly9oZXhvLmlv">Hexo</span> & <span class="exturl" data-url="aHR0cHM6Ly90aGVtZS1uZXh0LmpzLm9yZw==">NexT.Gemini</span>

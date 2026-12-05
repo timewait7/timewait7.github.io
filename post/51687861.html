@@ -19,31 +19,26 @@
 
 <script class="next-config" data-name="main" type="application/json">{"hostname":"timewait7.github.io","root":"/","images":"/images","scheme":"Gemini","darkmode":true,"version":"8.29.0","exturl":true,"sidebar":{"position":"left","width_expanded":320,"width_dual_column":240,"display":"post","padding":18,"offset":12},"hljswrap":true,"codeblock":{"theme":{"light":"default","dark":"stackoverflow-dark"},"prism":{"light":"prism","dark":"prism-dark"},"copy_button":{"enable":true,"style":"default"},"fold":{"enable":false,"height":500},"language":false},"bookmark":{"enable":false,"color":"#222","save":"auto"},"mediumzoom":true,"pangu":false,"comments":{"style":"tabs","active":null,"storage":true,"lazyload":true,"nav":null},"stickytabs":false,"motion":{"enable":false,"async":false,"duration":200,"transition":{"menu_item":"fadeInDown","post_block":"fadeIn","post_header":"fadeInDown","post_body":"fadeInDown","coll_header":"fadeInLeft","sidebar":"fadeInUp"}},"i18n":{"placeholder":"Searching...","empty":"We didn't find any results for the search: ${query}","hits_time":"${hits} results found in ${time} ms","hits":"${hits} results found"},"path":"/search.json","localsearch":{"enable":true,"top_n_per_article":1,"unescape":true,"preload":true}}</script><script src="/js/config.js" defer></script>
 
-    <meta name="description" content="Seconds_Behind_Source 不可信，但绝大多数监控只看它。它的计算方式决定了两个盲区：从库应用线程停住时它显示 NULL（不是持续增长的数字），从库追平后它又恒为 0——两种情况都会让「延迟 &gt; 阈值」的告警失效。 本文搭了一套真实的 GTID 主从（两个容器），用实测把这件事钉死：在应用线程停住的 10 秒里，SBM 一直是 NULL，而心跳表测出的真实延迟从 11.38">
+    <meta name="description" content="复制为什么慢、切换要多久、误删之后能不能救回来——可用性是一串可以被量化的时间，最后用 sysbench 把拐点压出来。  1. 复制链路：三个线程、两份日志1.1 三线程模型flowchart LR     subgraph P[&quot;Primary&quot;]         W[&quot;Client writes&quot;] --&gt; BL[&quot;binlog&quot;]         W --&gt; ENG[&quot;InnoDB&quot;]">
 <meta property="og:type" content="article">
-<meta property="og:title" content="复制与高可用：延迟的量化与判定">
+<meta property="og:title" content="MySQL 高可用与备份">
 <meta property="og:url" content="http://timewait7.github.io/post/51687861.html">
 <meta property="og:site_name" content="知行栈">
-<meta property="og:description" content="Seconds_Behind_Source 不可信，但绝大多数监控只看它。它的计算方式决定了两个盲区：从库应用线程停住时它显示 NULL（不是持续增长的数字），从库追平后它又恒为 0——两种情况都会让「延迟 &gt; 阈值」的告警失效。 本文搭了一套真实的 GTID 主从（两个容器），用实测把这件事钉死：在应用线程停住的 10 秒里，SBM 一直是 NULL，而心跳表测出的真实延迟从 11.38">
+<meta property="og:description" content="复制为什么慢、切换要多久、误删之后能不能救回来——可用性是一串可以被量化的时间，最后用 sysbench 把拐点压出来。  1. 复制链路：三个线程、两份日志1.1 三线程模型flowchart LR     subgraph P[&quot;Primary&quot;]         W[&quot;Client writes&quot;] --&gt; BL[&quot;binlog&quot;]         W --&gt; ENG[&quot;InnoDB&quot;]">
 <meta property="og:locale" content="en_US">
-<meta property="article:published_time" content="2026-10-24T19:10:00.000Z">
-<meta property="article:modified_time" content="2026-10-24T13:36:16.669Z">
-<meta property="article:tag" content="面试">
+<meta property="article:published_time" content="2026-12-06T01:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-06T01:00:00.000Z">
 <meta property="article:tag" content="MySQL">
-<meta property="article:tag" content="延迟">
-<meta property="article:tag" content="主从复制">
-<meta property="article:tag" content="高可用">
-<meta property="article:tag" content="GTID">
 <meta name="twitter:card" content="summary">
 
 
 <link rel="canonical" href="http://timewait7.github.io/post/51687861.html">
 
 
-<script class="next-config" data-name="page" type="application/json">{"sidebar":"","isHome":false,"isPost":true,"lang":"en","comments":true,"permalink":"http://timewait7.github.io/post/51687861.html","path":"post/51687861.html","title":"复制与高可用：延迟的量化与判定"}</script>
+<script class="next-config" data-name="page" type="application/json">{"sidebar":"","isHome":false,"isPost":true,"lang":"en","comments":true,"permalink":"http://timewait7.github.io/post/51687861.html","path":"post/51687861.html","title":"MySQL 高可用与备份"}</script>
 
 <script class="next-config" data-name="calendar" type="application/json">""</script>
-<title>复制与高可用：延迟的量化与判定 | 知行栈</title>
+<title>MySQL 高可用与备份 | 知行栈</title>
   
 
 
@@ -187,7 +182,7 @@
       <div class="sidebar-panel-container">
         <!--noindex-->
         <div class="post-toc-wrap sidebar-panel">
-            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#1-%E5%A4%8D%E5%88%B6%E9%93%BE%E8%B7%AF%EF%BC%9A%E4%B8%89%E4%B8%AA%E7%BA%BF%E7%A8%8B%E3%80%81%E4%B8%A4%E4%BB%BD%E6%97%A5%E5%BF%97"><span class="nav-text">1. 复制链路：三个线程、两份日志</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#1-1-%E4%B8%89%E7%BA%BF%E7%A8%8B%E6%A8%A1%E5%9E%8B"><span class="nav-text">1.1 三线程模型</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-2-binlog-%E4%B8%89%E7%A7%8D%E6%A0%BC%E5%BC%8F"><span class="nav-text">1.2 binlog 三种格式</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-3-GTID%EF%BC%9A%E6%8A%8A%E3%80%8C%E6%89%BE%E4%BD%8D%E7%82%B9%E3%80%8D%E5%8F%98%E6%88%90%E3%80%8C%E5%AF%B9%E9%9B%86%E5%90%88%E3%80%8D"><span class="nav-text">1.3 GTID：把「找位点」变成「对集合」</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-4-%E5%AE%9E%E6%B5%8B%EF%BC%9A%E6%90%AD%E4%B8%80%E5%A5%97-GTID-%E4%B8%BB%E4%BB%8E"><span class="nav-text">1.4 实测：搭一套 GTID 主从</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#2-%E5%B9%B6%E8%A1%8C%E5%A4%8D%E5%88%B6%EF%BC%9A%E4%B8%BA%E4%BB%80%E4%B9%88%E9%BB%98%E8%AE%A4%E8%BF%98%E6%98%AF%E6%85%A2"><span class="nav-text">2. 并行复制：为什么默认还是慢</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#2-1-%E5%AE%9E%E6%B5%8B%E9%BB%98%E8%AE%A4%E5%80%BC"><span class="nav-text">2.1 实测默认值</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-2-%E5%A4%A7%E4%BA%8B%E5%8A%A1%E6%98%AF%E5%B9%B6%E8%A1%8C%E7%9A%84%E5%A4%A9%E6%95%8C"><span class="nav-text">2.2 大事务是并行的天敌</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-3-%E5%AE%9E%E6%B5%8B%EF%BC%9A100-%E4%B8%87%E8%A1%8C%E5%8D%95%E4%BA%8B%E5%8A%A1%E7%9A%84%E5%9B%9E%E6%94%BE"><span class="nav-text">2.3 实测：100 万行单事务的回放</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#3-%E5%BB%B6%E8%BF%9F%EF%BC%9A%E4%B8%A4%E4%B8%AA%E6%8C%87%E6%A0%87%EF%BC%8C%E4%B8%A4%E5%A5%97%E7%9B%B2%E5%8C%BA"><span class="nav-text">3. 延迟：两个指标，两套盲区</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#3-1-Seconds-Behind-Source-%E5%88%B0%E5%BA%95%E6%80%8E%E4%B9%88%E7%AE%97"><span class="nav-text">3.1 Seconds_Behind_Source 到底怎么算</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-2-%E5%AE%9E%E6%B5%8B%EF%BC%9A%E4%B8%A4%E4%B8%AA%E6%8C%87%E6%A0%87%E7%9A%84%E8%83%8C%E7%A6%BB"><span class="nav-text">3.2 实测：两个指标的背离</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-3-%E5%BF%83%E8%B7%B3%E8%A1%A8%EF%BC%9A%E6%80%8E%E4%B9%88%E6%B5%8B%E7%9C%9F%E5%BB%B6%E8%BF%9F"><span class="nav-text">3.3 心跳表：怎么测真延迟</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-4-%E5%BB%B6%E8%BF%9F%E7%9A%84%E5%9B%9B%E7%B1%BB%E6%A0%B9%E5%9B%A0"><span class="nav-text">3.4 延迟的四类根因</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-5-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E5%88%B6%E9%80%A0%E5%B9%B6%E8%A7%82%E6%B5%8B%E5%BB%B6%E8%BF%9F"><span class="nav-text">3.5 动手验证：制造并观测延迟</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#4-%E9%AB%98%E5%8F%AF%E7%94%A8%EF%BC%9A%E5%88%87%E6%8D%A2%E6%BC%94%E7%BB%83"><span class="nav-text">4. 高可用：切换演练</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#4-1-%E5%AE%9E%E6%B5%8B%EF%BC%9A%E6%8A%8A%E4%BB%8E%E5%BA%93%E6%8F%90%E5%8D%87%E4%B8%BA%E4%B8%BB%E5%BA%93"><span class="nav-text">4.1 实测：把从库提升为主库</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-2-%E4%B8%89%E7%A7%8D%E9%AB%98%E5%8F%AF%E7%94%A8%E6%96%B9%E6%A1%88"><span class="nav-text">4.2 三种高可用方案</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-3-%E8%84%91%E8%A3%82%E4%B8%8E-fencing"><span class="nav-text">4.3 脑裂与 fencing</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-4-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E5%86%99%E4%B8%80%E4%B8%AA%E5%8F%AF%E9%87%8D%E5%A4%8D%E7%9A%84%E5%88%87%E6%8D%A2%E6%BC%94%E7%BB%83"><span class="nav-text">4.4 动手验证：写一个可重复的切换演练</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#5-%E6%80%BB%E7%BB%93"><span class="nav-text">5. 总结</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#5-1-%E9%9D%A2%E8%AF%95%E9%80%9F%E7%AD%94%E8%A1%A8"><span class="nav-text">5.1 面试速答表</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-2-%E5%AE%9E%E6%88%98%E9%81%BF%E5%9D%91%E8%A1%A8"><span class="nav-text">5.2 实战避坑表</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-3-%E5%B7%A5%E5%85%B7%E9%80%9F%E6%9F%A5%E8%A1%A8"><span class="nav-text">5.3 工具速查表</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-4-%E5%AE%9E%E6%93%8D%E5%BB%BA%E8%AE%AE"><span class="nav-text">5.4 实操建议</span></a></li></ol></li></ol></div>
+            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#1-%E5%A4%8D%E5%88%B6%E9%93%BE%E8%B7%AF%EF%BC%9A%E4%B8%89%E4%B8%AA%E7%BA%BF%E7%A8%8B%E3%80%81%E4%B8%A4%E4%BB%BD%E6%97%A5%E5%BF%97"><span class="nav-text">1. 复制链路：三个线程、两份日志</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#1-1-%E4%B8%89%E7%BA%BF%E7%A8%8B%E6%A8%A1%E5%9E%8B"><span class="nav-text">1.1 三线程模型</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-2-binlog-%E4%B8%89%E7%A7%8D%E6%A0%BC%E5%BC%8F"><span class="nav-text">1.2 binlog 三种格式</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-3-GTID%EF%BC%9A%E6%8A%8A%E3%80%8C%E6%89%BE%E4%BD%8D%E7%82%B9%E3%80%8D%E5%8F%98%E6%88%90%E3%80%8C%E5%AF%B9%E9%9B%86%E5%90%88%E3%80%8D"><span class="nav-text">1.3 GTID：把「找位点」变成「对集合」</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-4-%E5%AE%9E%E6%B5%8B%EF%BC%9A%E6%90%AD%E4%B8%80%E5%A5%97-GTID-%E4%B8%BB%E4%BB%8E"><span class="nav-text">1.4 实测：搭一套 GTID 主从</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#2-%E5%B9%B6%E8%A1%8C%E5%A4%8D%E5%88%B6%EF%BC%9A%E4%B8%BA%E4%BB%80%E4%B9%88%E9%BB%98%E8%AE%A4%E8%BF%98%E6%98%AF%E6%85%A2"><span class="nav-text">2. 并行复制：为什么默认还是慢</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#2-1-%E5%AE%9E%E6%B5%8B%E9%BB%98%E8%AE%A4%E5%80%BC"><span class="nav-text">2.1 实测默认值</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-2-%E5%A4%A7%E4%BA%8B%E5%8A%A1%E6%98%AF%E5%B9%B6%E8%A1%8C%E7%9A%84%E5%A4%A9%E6%95%8C"><span class="nav-text">2.2 大事务是并行的天敌</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-3-%E5%AE%9E%E6%B5%8B%EF%BC%9A100-%E4%B8%87%E8%A1%8C%E5%8D%95%E4%BA%8B%E5%8A%A1%E7%9A%84%E5%9B%9E%E6%94%BE"><span class="nav-text">2.3 实测：100 万行单事务的回放</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#3-%E5%BB%B6%E8%BF%9F%EF%BC%9A%E4%B8%A4%E4%B8%AA%E6%8C%87%E6%A0%87%EF%BC%8C%E4%B8%A4%E5%A5%97%E7%9B%B2%E5%8C%BA"><span class="nav-text">3. 延迟：两个指标，两套盲区</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#3-1-Seconds-Behind-Source-%E5%88%B0%E5%BA%95%E6%80%8E%E4%B9%88%E7%AE%97"><span class="nav-text">3.1 Seconds_Behind_Source 到底怎么算</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-2-%E5%AE%9E%E6%B5%8B%EF%BC%9A%E4%B8%A4%E4%B8%AA%E6%8C%87%E6%A0%87%E7%9A%84%E8%83%8C%E7%A6%BB"><span class="nav-text">3.2 实测：两个指标的背离</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-3-%E5%BF%83%E8%B7%B3%E8%A1%A8%EF%BC%9A%E6%80%8E%E4%B9%88%E6%B5%8B%E7%9C%9F%E5%BB%B6%E8%BF%9F"><span class="nav-text">3.3 心跳表：怎么测真延迟</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-4-%E5%BB%B6%E8%BF%9F%E7%9A%84%E5%9B%9B%E7%B1%BB%E6%A0%B9%E5%9B%A0"><span class="nav-text">3.4 延迟的四类根因</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-5-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E5%88%B6%E9%80%A0%E5%B9%B6%E8%A7%82%E6%B5%8B%E5%BB%B6%E8%BF%9F"><span class="nav-text">3.5 动手验证：制造并观测延迟</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#4-%E9%AB%98%E5%8F%AF%E7%94%A8%EF%BC%9A%E5%88%87%E6%8D%A2%E6%BC%94%E7%BB%83"><span class="nav-text">4. 高可用：切换演练</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#4-1-%E5%AE%9E%E6%B5%8B%EF%BC%9A%E6%8A%8A%E4%BB%8E%E5%BA%93%E6%8F%90%E5%8D%87%E4%B8%BA%E4%B8%BB%E5%BA%93"><span class="nav-text">4.1 实测：把从库提升为主库</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-2-%E4%B8%89%E7%A7%8D%E9%AB%98%E5%8F%AF%E7%94%A8%E6%96%B9%E6%A1%88"><span class="nav-text">4.2 三种高可用方案</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-3-%E8%84%91%E8%A3%82%E4%B8%8E-fencing"><span class="nav-text">4.3 脑裂与 fencing</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-4-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E5%86%99%E4%B8%80%E4%B8%AA%E5%8F%AF%E9%87%8D%E5%A4%8D%E7%9A%84%E5%88%87%E6%8D%A2%E6%BC%94%E7%BB%83"><span class="nav-text">4.4 动手验证：写一个可重复的切换演练</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#5-%E5%85%88%E5%AE%9A%E7%9B%AE%E6%A0%87%EF%BC%8C%E5%86%8D%E9%80%89%E5%B7%A5%E5%85%B7"><span class="nav-text">5. 先定目标，再选工具</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#5-1-RPO-%E4%B8%8E-RTO"><span class="nav-text">5.1 RPO 与 RTO</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-2-%E9%80%BB%E8%BE%91%E5%A4%87%E4%BB%BD-vs-%E7%89%A9%E7%90%86%E5%A4%87%E4%BB%BD"><span class="nav-text">5.2 逻辑备份 vs 物理备份</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-3-%E5%85%A8%E5%A4%87%E3%80%81%E5%A2%9E%E9%87%8F%E3%80%81binlog"><span class="nav-text">5.3 全备、增量、binlog</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-4-%E4%B8%80%E8%87%B4%E6%80%A7%E5%BF%AB%E7%85%A7%E9%9D%A0%E4%BB%80%E4%B9%88"><span class="nav-text">5.4 一致性快照靠什么</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#6-%E5%AE%9E%E6%B5%8B%EF%BC%9A%E4%B8%80%E6%AC%A1%E5%AE%8C%E6%95%B4%E7%9A%84-PITR"><span class="nav-text">6. 实测：一次完整的 PITR</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#6-1-%E6%97%B6%E9%97%B4%E8%BD%B4"><span class="nav-text">6.1 时间轴</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-2-%E5%85%A8%E5%A4%87%EF%BC%9A0-09-%E7%A7%92%EF%BC%8C4-2MB"><span class="nav-text">6.2 全备：0.09 秒，4.2MB</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-3-%E4%BA%8B%E6%95%85%E7%8E%B0%E5%9C%BA"><span class="nav-text">6.3 事故现场</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-4-%E6%81%A2%E5%A4%8D%EF%BC%9A0-46-%E7%A7%92%EF%BC%8C%E6%95%B0%E6%8D%AE%E4%B8%80%E5%AD%97%E4%B8%8D%E5%B7%AE"><span class="nav-text">6.4 恢复：0.46 秒，数据一字不差</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-5-%E4%B8%80%E4%B8%AA%E6%84%8F%E5%A4%96%E5%8F%91%E7%8E%B0%EF%BC%9Aid-%E4%BB%8E-131071-%E5%BC%80%E5%A7%8B"><span class="nav-text">6.5 一个意外发现：id 从 131071 开始</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-6-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E8%87%AA%E5%B7%B1%E8%B7%91%E4%B8%80%E9%81%8D%E5%AE%8C%E6%95%B4-PITR"><span class="nav-text">6.6 动手验证：自己跑一遍完整 PITR</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#7-%E8%AF%AF%E5%88%A0-2-%E5%B0%8F%E6%97%B6%E5%90%8E%E6%89%8D%E5%8F%91%E7%8E%B0%EF%BC%9A%E4%B8%BA%E4%BB%80%E4%B9%88%E4%B8%8D%E8%83%BD%E6%95%B4%E5%BA%93%E5%9B%9E%E6%BB%9A"><span class="nav-text">7. 误删 2 小时后才发现：为什么不能整库回滚</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#8-%E5%A4%87%E4%BB%BD%E7%AD%96%E7%95%A5%EF%BC%9A%E6%8A%8A-RTO-%E5%8E%8B%E4%B8%8B%E6%9D%A5"><span class="nav-text">8. 备份策略：把 RTO 压下来</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#8-1-%E7%9B%AE%E6%A0%87%E4%B8%8E%E6%89%8B%E6%AE%B5"><span class="nav-text">8.1 目标与手段</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-2-%E4%BB%8E%E5%BA%93%E5%A4%87%E4%BB%BD%EF%BC%8C%E4%BD%86%E5%88%AB%E6%8A%8A%E5%A4%8D%E5%88%B6%E5%BD%93%E5%A4%87%E4%BB%BD"><span class="nav-text">8.2 从库备份，但别把复制当备份</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-3-%E5%A4%87%E4%BB%BD%E5%BF%85%E9%A1%BB%E5%81%9A%E7%9A%84%E4%B8%89%E4%BB%B6%E4%BA%8B"><span class="nav-text">8.3 备份必须做的三件事</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-4-%E5%B7%A5%E5%85%B7%E5%AF%B9%E6%AF%94"><span class="nav-text">8.4 工具对比</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#9-%E8%AF%BB%E5%86%99%E5%88%86%E7%A6%BB%EF%BC%9A%E5%8A%A8%E6%80%81%E6%95%B0%E6%8D%AE%E6%BA%90%E4%B8%8E%E5%BB%B6%E8%BF%9F%E4%B8%80%E8%87%B4%E6%80%A7"><span class="nav-text">9. 读写分离：动态数据源与延迟一致性</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#9-1-%E5%AE%9E%E7%8E%B0%E6%96%B9%E6%A1%88"><span class="nav-text">9.1 实现方案</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-2-%E4%B8%BB%E4%BB%8E%E5%BB%B6%E8%BF%9F%E4%B8%8B%E7%9A%84%E6%95%B0%E6%8D%AE%E4%B8%80%E8%87%B4%E6%80%A7%E5%A4%84%E7%90%86"><span class="nav-text">9.2 主从延迟下的数据一致性处理</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-3-Spring-%E4%B8%AD%E5%AE%9E%E7%8E%B0%E5%8A%A8%E6%80%81%E6%95%B0%E6%8D%AE%E6%BA%90"><span class="nav-text">9.3 Spring 中实现动态数据源</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-4-%E6%9C%AC%E8%8A%82%E5%B0%8F%E7%BB%93"><span class="nav-text">9.4 本节小结</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#10-%E9%AB%98%E5%8F%AF%E7%94%A8%E6%9E%B6%E6%9E%84%EF%BC%9AMHA%E3%80%81MGR%E3%80%81InnoDB-Cluster-%E4%B8%8E-Orchestrator"><span class="nav-text">10. 高可用架构：MHA、MGR、InnoDB Cluster 与 Orchestrator</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#10-1-MHA"><span class="nav-text">10.1 MHA</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#10-2-MGR%EF%BC%88%E7%BB%84%E5%A4%8D%E5%88%B6%E5%8D%95%E4%B8%BB%E6%A8%A1%E5%BC%8F%EF%BC%89"><span class="nav-text">10.2 MGR（组复制单主模式）</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#10-3-InnoDB-Cluster"><span class="nav-text">10.3 InnoDB Cluster</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#10-4-Orchestrator-VIP"><span class="nav-text">10.4 Orchestrator + VIP</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#10-5-%E5%90%84%E6%96%B9%E6%A1%88%E5%AF%B9%E6%AF%94"><span class="nav-text">10.5 各方案对比</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#10-6-%E6%9C%AC%E8%8A%82%E5%B0%8F%E7%BB%93"><span class="nav-text">10.6 本节小结</span></a></li></ol></li></ol></li><li class="nav-item nav-level-1"><a class="nav-link" href="#%E7%AC%AC%E4%B8%83%E9%83%A8%E5%88%86%EF%BC%9A%E6%89%A9%E5%B1%95%E7%AF%87"><span class="nav-text">第七部分：扩展篇</span></a><ol class="nav-child"><li class="nav-item nav-level-2"><a class="nav-link" href="#11-%E6%80%A7%E8%83%BD%E5%8E%8B%E6%B5%8B%EF%BC%9Asysbench-%E5%AE%9E%E6%88%98%E4%B8%8E%E6%8B%90%E7%82%B9%E5%88%86%E6%9E%90"><span class="nav-text">11. 性能压测：sysbench 实战与拐点分析</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#11-1-sysbench-%E5%AE%89%E8%A3%85"><span class="nav-text">11.1 sysbench 安装</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#11-2-OLTP-%E8%AF%BB%E5%86%99%E6%B5%8B%E8%AF%95"><span class="nav-text">11.2 OLTP 读写测试</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#11-3-%E6%8B%90%E7%82%B9%E5%88%86%E6%9E%90"><span class="nav-text">11.3 拐点分析</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#11-4-%E5%8E%8B%E6%B5%8B%E5%85%B3%E6%B3%A8%E7%9A%84%E5%85%B6%E4%BB%96%E6%8C%87%E6%A0%87"><span class="nav-text">11.4 压测关注的其他指标</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#11-5-%E5%8E%8B%E6%B5%8B%E6%8A%A5%E5%91%8A%E6%A8%A1%E6%9D%BF"><span class="nav-text">11.5 压测报告模板</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#11-6-%E6%9C%AC%E8%8A%82%E5%B0%8F%E7%BB%93"><span class="nav-text">11.6 本节小结</span></a></li></ol></li></ol></li><li class="nav-item nav-level-1"><a class="nav-link" href="#%E7%AC%AC%E5%8D%81%E4%B8%80%E9%83%A8%E5%88%86%EF%BC%9A%E5%AE%9E%E6%88%98%E6%A1%88%E4%BE%8B%E7%AF%87"><span class="nav-text">第十一部分：实战案例篇</span></a><ol class="nav-child"><li class="nav-item nav-level-2"><a class="nav-link" href="#12-%E4%B8%BB%E4%BB%8E%E5%BB%B6%E8%BF%9F%E6%8E%92%E6%9F%A5%EF%BC%9A%E4%BB%8E%E7%9B%91%E6%8E%A7%E5%88%B0%E6%A0%B9%E5%9B%A0%E5%88%B0%E4%BF%AE%E5%A4%8D"><span class="nav-text">12. 主从延迟排查：从监控到根因到修复</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#12-1-%E5%9C%BA%E6%99%AF"><span class="nav-text">12.1 场景</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#12-2-%E7%AC%AC%E4%B8%80%E6%AD%A5%EF%BC%9A%E7%A1%AE%E8%AE%A4%E5%BB%B6%E8%BF%9F"><span class="nav-text">12.2 第一步：确认延迟</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#12-3-%E7%AC%AC%E4%BA%8C%E6%AD%A5%EF%BC%9A%E5%AE%9A%E4%BD%8D%E5%BB%B6%E8%BF%9F%E6%A0%B9%E5%9B%A0"><span class="nav-text">12.3 第二步：定位延迟根因</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#12-4-%E7%AC%AC%E4%B8%89%E6%AD%A5%EF%BC%9A%E5%B8%B8%E8%A7%81%E6%A0%B9%E5%9B%A0%E4%B8%8E%E4%BF%AE%E5%A4%8D"><span class="nav-text">12.4 第三步：常见根因与修复</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#12-5-%E7%AC%AC%E5%9B%9B%E6%AD%A5%EF%BC%9A%E9%AA%8C%E8%AF%81%E4%BF%AE%E5%A4%8D"><span class="nav-text">12.5 第四步：验证修复</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#12-6-%E7%AC%AC%E4%BA%94%E6%AD%A5%EF%BC%9A%E9%A2%84%E9%98%B2"><span class="nav-text">12.6 第五步：预防</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#12-7-%E4%B8%9A%E5%8A%A1%E5%B1%82%E5%85%9C%E5%BA%95"><span class="nav-text">12.7 业务层兜底</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#12-8-%E6%9C%AC%E8%8A%82%E5%B0%8F%E7%BB%93"><span class="nav-text">12.8 本节小结</span></a></li></ol></li></ol></li><li class="nav-item nav-level-1"><a class="nav-link" href="#%E9%99%84%E5%BD%95"><span class="nav-text">附录</span></a></div>
         </div>
         <!--/noindex-->
 
@@ -200,18 +195,18 @@
   <nav class="site-state">
       <div class="site-state-item site-state-posts">
         <a href="/archives/">
-          <span class="site-state-item-count">116</span>
+          <span class="site-state-item-count">49</span>
           <span class="site-state-item-name">posts</span>
         </a>
       </div>
       <div class="site-state-item site-state-categories">
           <a href="/categories/">
-        <span class="site-state-item-count">14</span>
+        <span class="site-state-item-count">13</span>
         <span class="site-state-item-name">categories</span></a>
       </div>
       <div class="site-state-item site-state-tags">
           <a href="/tags/">
-        <span class="site-state-item-count">205</span>
+        <span class="site-state-item-count">44</span>
         <span class="site-state-item-name">tags</span></a>
       </div>
   </nav>
@@ -265,31 +260,31 @@
   </div>
   <ul class="popular-posts">
     <li class="popular-posts-item">
-      <a class="popular-posts-link" href="/post/f375ea2a.html" rel="bookmark">
-        <time class="popular-posts-time">2026-10-25</time>
+      <a class="popular-posts-link" href="/post/32511a71.html" rel="bookmark">
+        <time class="popular-posts-time">2026-12-06</time>
         <br>
-      备份与恢复：删库之后 30 分钟救回来
+      MySQL 架构与索引原理
       </a>
     </li>
     <li class="popular-posts-item">
-      <a class="popular-posts-link" href="/post/8e8e95b7.html" rel="bookmark">
-        <time class="popular-posts-time">2026-10-25</time>
+      <a class="popular-posts-link" href="/post/1d7a96da.html" rel="bookmark">
+        <time class="popular-posts-time">2026-12-06</time>
         <br>
-      InnoDB 内存与刷盘：物理 IO 的钱花在哪
+      Redis 缓存、锁与限流
       </a>
     </li>
     <li class="popular-posts-item">
-      <a class="popular-posts-link" href="/post/d65d7254.html" rel="bookmark">
-        <time class="popular-posts-time">2026-10-24</time>
+      <a class="popular-posts-link" href="/post/6a7a58b3.html" rel="bookmark">
+        <time class="popular-posts-time">2026-12-06</time>
         <br>
-      查询优化：优化器为什么会选错索引
+      Redis 单线程、持久化与原子性
       </a>
     </li>
     <li class="popular-posts-item">
-      <a class="popular-posts-link" href="/post/311a2032.html" rel="bookmark">
-        <time class="popular-posts-time">2026-10-26</time>
+      <a class="popular-posts-link" href="/post/f8f36186.html" rel="bookmark">
+        <time class="popular-posts-time">2026-12-06</time>
         <br>
-      伪共享与缓存行：一个 @Contended 的 4 倍差距
+      MySQL 分库分表与设计
       </a>
     </li>
   </ul>
@@ -309,7 +304,7 @@
 
 
       
-  <li class="menu-item menu-item-计算机基础"><a href="/docs/nav/cs-foundation-nav.html" rel="section"><i class="fa fa-desktop fa-fw"></i>计算机基础</a></li>
+  <li class="menu-item menu-item-工程效率"><a href="/docs/nav/engineering-nav.html" rel="section"><i class="fa fa-toolbox fa-fw"></i>工程效率</a></li>
 
 
       
@@ -317,21 +312,21 @@
 
 
       
-  <li class="menu-item menu-item-项目实战"><a href="/docs/nav/5964f4da.html" rel="section"><i class="fa fa-flask fa-fw"></i>项目实战</a></li>
-
-
-      
   <li class="menu-item menu-item-misc"><a href="/docs/nav/misc-nav.html" rel="section"><i class="fa fa-box fa-fw"></i>Misc</a></li>
-
-
-      
-  <li class="menu-item menu-item-随笔·生活"><a href="/docs/nav/life-nav.html" rel="section"><i class="fa fa-feather fa-fw"></i>随笔·生活</a></li>
 
 
     </ul>
     <ul class="sub-menu menu">
       
+  <li class="menu-item menu-item-计算机基础"><a href="/docs/nav/cs-foundation-nav.html" rel="section"><i class="fa fa-desktop fa-fw"></i>计算机基础</a></li>
+
+
+      
   <li class="menu-item menu-item-java"><a href="/docs/nav/java-nav.html" rel="section"><i class="fa fa-coffee fa-fw"></i>Java</a></li>
+
+
+      
+  <li class="menu-item menu-item-网络与-io"><a href="/docs/nav/network-nav.html" rel="section"><i class="fa fa-globe fa-fw"></i>网络与 IO</a></li>
 
 
       
@@ -343,19 +338,11 @@
 
 
       
-  <li class="menu-item menu-item-中间件"><a href="/docs/nav/middleware-nav.html" rel="section"><i class="fa fa-cubes fa-fw"></i>中间件</a></li>
-
-
-      
-  <li class="menu-item menu-item-分布式与微服务"><a href="/docs/nav/distributed-nav.html" rel="section"><i class="fa fa-sitemap fa-fw"></i>分布式与微服务</a></li>
+  <li class="menu-item menu-item-分布式与中间件"><a href="/docs/nav/distributed-nav.html" rel="section"><i class="fa fa-sitemap fa-fw"></i>分布式与中间件</a></li>
 
 
       
   <li class="menu-item menu-item-系统设计"><a href="/docs/nav/system-design-nav.html" rel="section"><i class="fa fa-pencil-ruler fa-fw"></i>系统设计</a></li>
-
-
-      
-  <li class="menu-item menu-item-部署运维"><a href="/docs/nav/devops-nav.html" rel="section"><i class="fa fa-terminal fa-fw"></i>部署运维</a></li>
 
 
     </ul>
@@ -369,61 +356,33 @@
 
 
       
-  <li class="menu-item menu-item-elasticsearch"><a href="/docs/nav/es-nav.html" rel="section"><i class="fa fa-search fa-fw"></i>ElasticSearch</a></li>
+  <li class="menu-item menu-item-elasticsearch"><a href="/docs/nav/es-nav.html" rel="section"><i class="fa fa-search fa-fw"></i>Elasticsearch</a></li>
 
 
     </ul>
     <ul class="sub-menu menu">
       
-  <li class="menu-item menu-item-mysql-深度解析：从原理到高可用与分库分表实战"><a href="/post/32511a71.html" rel="section"><i class="fa fa-file-text fa-fw"></i>MySQL 深度解析：从原理到高可用与分库分表实战</a></li>
+  <li class="menu-item menu-item-mysql-架构与索引原理"><a href="/post/32511a71.html" rel="section"><i class="fa fa-file-text fa-fw"></i>MySQL 架构与索引原理</a></li>
 
 
       
-  <li class="menu-item menu-item-①-从这里开始：把-mysql-变成你的实验台"><a href="/post/60f95c16.html" rel="section"><i class="fa fa-file-text fa-fw"></i>① 从这里开始：把 MySQL 变成你的实验台</a></li>
+  <li class="menu-item menu-item-mysql-索引实践与查询优化"><a href="/post/d65d7254.html" rel="section"><i class="fa fa-file-text fa-fw"></i>MySQL 索引实践与查询优化</a></li>
 
 
       
-  <li class="menu-item menu-item-②-一条-sql-的六层成本账：架构不是画流程图"><a href="/post/ffd9df8b.html" rel="section"><i class="fa fa-file-text fa-fw"></i>② 一条 SQL 的六层成本账：架构不是画流程图</a></li>
+  <li class="menu-item menu-item-mysql-事务、mvcc-与日志"><a href="/post/88fb6d0c.html" rel="section"><i class="fa fa-file-text fa-fw"></i>MySQL 事务、MVCC 与日志</a></li>
 
 
       
-  <li class="menu-item menu-item-③-schema-与索引：把逻辑读降下来"><a href="/post/e1724727.html" rel="section"><i class="fa fa-file-text fa-fw"></i>③ Schema 与索引：把逻辑读降下来</a></li>
+  <li class="menu-item menu-item-mysql-锁、死锁与-ddl"><a href="/post/d090a538.html" rel="section"><i class="fa fa-file-text fa-fw"></i>MySQL 锁、死锁与 DDL</a></li>
 
 
       
-  <li class="menu-item menu-item-④-查询优化：优化器为什么会选错索引"><a href="/post/d65d7254.html" rel="section"><i class="fa fa-file-text fa-fw"></i>④ 查询优化：优化器为什么会选错索引</a></li>
+  <li class="menu-item menu-item-mysql-高可用与备份"><a href="/post/51687861.html" rel="section"><i class="fa fa-file-text fa-fw"></i>MySQL 高可用与备份</a></li>
 
 
       
-  <li class="menu-item menu-item-⑤-事务与-mvcc：把「不可重复读」亲手复现出来"><a href="/post/88fb6d0c.html" rel="section"><i class="fa fa-file-text fa-fw"></i>⑤ 事务与 MVCC：把「不可重复读」亲手复现出来</a></li>
-
-
-      
-  <li class="menu-item menu-item-⑥-锁、死锁与-mdl：一次变更如何堵死整张表"><a href="/post/d090a538.html" rel="section"><i class="fa fa-file-text fa-fw"></i>⑥ 锁、死锁与 MDL：一次变更如何堵死整张表</a></li>
-
-
-      
-  <li class="menu-item menu-item-⑦-innodb-内存与刷盘：物理-io-的钱花在哪"><a href="/post/8e8e95b7.html" rel="section"><i class="fa fa-file-text fa-fw"></i>⑦ InnoDB 内存与刷盘：物理 IO 的钱花在哪</a></li>
-
-
-      
-  <li class="menu-item menu-item-⑧-复制与高可用：延迟的量化与判定"><a href="/post/51687861.html" rel="section"><i class="fa fa-file-text fa-fw"></i>⑧ 复制与高可用：延迟的量化与判定</a></li>
-
-
-      
-  <li class="menu-item menu-item-⑨-备份与恢复：删库之后-30-分钟救回来"><a href="/post/f375ea2a.html" rel="section"><i class="fa fa-file-text fa-fw"></i>⑨ 备份与恢复：删库之后 30 分钟救回来</a></li>
-
-
-      
-  <li class="menu-item menu-item-⑩-在线-ddl：一次加索引如何堵死整张表"><a href="/post/b5c3673.html" rel="section"><i class="fa fa-file-text fa-fw"></i>⑩ 在线 DDL：一次加索引如何堵死整张表</a></li>
-
-
-      
-  <li class="menu-item menu-item-⑪-java-侧：连接池打满与-@transactional-失效的真相"><a href="/post/4d87a909.html" rel="section"><i class="fa fa-file-text fa-fw"></i>⑪ Java 侧：连接池打满与 @Transactional 失效的真相</a></li>
-
-
-      
-  <li class="menu-item menu-item-⑫-容量与扩展：什么时候才该分库分表"><a href="/post/f8f36186.html" rel="section"><i class="fa fa-file-text fa-fw"></i>⑫ 容量与扩展：什么时候才该分库分表</a></li>
+  <li class="menu-item menu-item-mysql-分库分表与设计"><a href="/post/f8f36186.html" rel="section"><i class="fa fa-file-text fa-fw"></i>MySQL 分库分表与设计</a></li>
 
 
     </ul>
@@ -450,12 +409,12 @@
     </span>
 
     <span hidden itemprop="post" itemscope itemtype="http://schema.org/CreativeWork">
-      <meta itemprop="name" content="复制与高可用：延迟的量化与判定 | 知行栈">
+      <meta itemprop="name" content="MySQL 高可用与备份 | 知行栈">
       <meta itemprop="description" content="">
     </span>
       <header class="post-header">
         <h1 class="post-title" itemprop="name headline">
-          复制与高可用：延迟的量化与判定
+          MySQL 高可用与备份
         </h1>
 
         <div class="post-meta-container">
@@ -466,7 +425,7 @@
       </span>
       <span class="post-meta-item-text">Posted on</span>
 
-      <time title="Created: 2026-10-25 03:10:00" itemprop="dateCreated datePublished" datetime="2026-10-25T03:10:00+08:00">2026-10-25</time>
+      <time title="Created: 2026-12-06 09:00:00" itemprop="dateCreated datePublished" datetime="2026-12-06T09:00:00+08:00">2026-12-06</time>
     </span>
     <span class="post-meta-item">
       <span class="post-meta-item-icon">
@@ -485,14 +444,14 @@
         <i class="far fa-file-word"></i>
       </span>
       <span class="post-meta-item-text">Word count in article: </span>
-      <span>4.2k</span>
+      <span>7.9k</span>
     </span>
     <span class="post-meta-item" title="Reading time">
       <span class="post-meta-item-icon">
         <i class="far fa-clock"></i>
       </span>
       <span class="post-meta-item-text">Reading time &asymp;</span>
-      <span>15 mins.</span>
+      <span>29 mins.</span>
     </span>
 </div>
 
@@ -502,12 +461,8 @@
     
     
     
-    <div class="post-body" itemprop="articleBody"><p><strong><code>Seconds_Behind_Source</code> 不可信，但绝大多数监控只看它</strong>。它的计算方式决定了两个盲区：从库应用线程停住时它显示 <code>NULL</code>（不是持续增长的数字），从库追平后它又恒为 <code>0</code>——两种情况都会让「延迟 &gt; 阈值」的告警失效。</p>
-<p>本文搭了一套真实的 GTID 主从（两个容器），用实测把这件事钉死：在应用线程停住的 10 秒里，<code>SBM</code> 一直是 <code>NULL</code>，而心跳表测出的真实延迟从 11.38 秒线性涨到 21.71 秒。最后再做一次主从切换演练，看 GTID 怎么把「找位点」变成「对集合」。</p>
-<blockquote>
-<p><strong>系列地图（高性能 MySQL 实战路线，12 篇）</strong></p>
-<p>① 实验台与基线 → ② 六层成本账 → ③ 索引与 Schema → ④ 优化器与慢查询 → ⑤ 事务与 MVCC → ⑥ 锁与死锁 → ⑦ 内存与刷盘 → ⑧ <strong>复制与高可用（本文）</strong> → ⑨ 备份与恢复 → ⑩ 在线 DDL → ⑪ Java 侧连接池 → ⑫ 容量与分库分表</p>
-<p>与前后篇的关系：⑦ 讲的两阶段提交是 binlog 一致性的前提，本篇的 binlog 是复制流的源头；本文的延迟判定是 ⑨ 备份窗口与 RPO 的输入；⑫ 讨论「读扩展」时，主从是第一种解法。</p>
+    <div class="post-body" itemprop="articleBody"><blockquote>
+<p>复制为什么慢、切换要多久、误删之后能不能救回来——可用性是一串可以被量化的时间，最后用 sysbench 把拐点压出来。</p>
 </blockquote>
 <h2 id="1-复制链路：三个线程、两份日志"><a href="#1-复制链路：三个线程、两份日志" class="headerlink" title="1. 复制链路：三个线程、两份日志"></a>1. 复制链路：三个线程、两份日志</h2><h3 id="1-1-三线程模型"><a href="#1-1-三线程模型" class="headerlink" title="1.1 三线程模型"></a>1.1 三线程模型</h3><pre class="mermaid">flowchart LR
     subgraph P["Primary"]
@@ -952,154 +907,853 @@
 <li>提升后写入成功、<code>gtid_executed</code> 含原主库全部事务 → 切换成功；</li>
 <li>提升后 <code>read_only</code> 仍为 1 → 漏了 <code>super_read_only</code>（它优先级更高，必须先关）。</li>
 </ul>
-<h2 id="5-总结"><a href="#5-总结" class="headerlink" title="5. 总结"></a>5. 总结</h2><h3 id="5-1-面试速答表"><a href="#5-1-面试速答表" class="headerlink" title="5.1 面试速答表"></a>5.1 面试速答表</h3><table>
+<h2 id="5-先定目标，再选工具"><a href="#5-先定目标，再选工具" class="headerlink" title="5. 先定目标，再选工具"></a>5. 先定目标，再选工具</h2><h3 id="5-1-RPO-与-RTO"><a href="#5-1-RPO-与-RTO" class="headerlink" title="5.1 RPO 与 RTO"></a>5.1 RPO 与 RTO</h3><table>
 <thead>
 <tr>
-<th>面试题</th>
-<th>一句话答案</th>
+<th>指标</th>
+<th>定义</th>
+<th>通俗说法</th>
+<th>由什么决定</th>
 </tr>
 </thead>
 <tbody><tr>
-<td>主从复制的三个线程</td>
-<td>主库 binlog dump、从库 IO thread、从库 SQL thread（可多 worker）</td>
+<td>RPO（Recovery Point Objective）</td>
+<td>能容忍丢多少数据</td>
+<td>最多丢几分钟</td>
+<td>备份频率 + binlog 是否完整</td>
 </tr>
 <tr>
-<td>binlog 三种格式的取舍</td>
-<td>ROW 最安全但体积大，STATEMENT 省空间但不保证一致，生产用 ROW</td>
-</tr>
-<tr>
-<td>GTID 解决了什么</td>
-<td>把位点换成事务集合，切换不用算偏移量，主从对账靠 <code>gtid_executed</code></td>
-</tr>
-<tr>
-<td>并行复制按什么并行</td>
-<td><code>LOGICAL_CLOCK</code> 按主库提交组，组内并行、组间有序</td>
-</tr>
-<tr>
-<td>大事务为什么导致延迟</td>
-<td>一个事务只能由一个 worker 回放，无法拆到多线程</td>
-</tr>
-<tr>
-<td><code>SBM</code> 怎么算的</td>
-<td>当前回放事件的时间戳与从库当前时间之差</td>
-</tr>
-<tr>
-<td><code>SBM</code> 的两个盲区</td>
-<td>应用线程停住时为 <code>NULL</code>（不增长）；追平后恒为 0</td>
-</tr>
-<tr>
-<td>为什么 <code>SBM=0</code> 也可能有问题</td>
-<td>它只说「没有积压」，不说「数据新鲜」；主库停写时它必然为 0</td>
-</tr>
-<tr>
-<td>怎么测真实延迟</td>
-<td>心跳表：主库每秒写时间戳，从库算差值；或对比 <code>gtid_executed</code> 集合</td>
-</tr>
-<tr>
-<td>半同步保证什么</td>
-<td>至少一个副本收到 relay log 并 ACK，<strong>不保证已 apply</strong></td>
-</tr>
-<tr>
-<td>半同步 8.0.26 的参数名</td>
-<td><code>rpl_semi_sync_source_enabled</code> &#x2F; <code>rpl_semi_sync_replica_enabled</code></td>
-</tr>
-<tr>
-<td>切换时怎么防脑裂</td>
-<td>原主库 <code>super_read_only=ON</code>、统一入口、切换后校验 GTID</td>
+<td>RTO（Recovery Time Objective）</td>
+<td>恢复要多久</td>
+<td>多久能对外服务</td>
+<td>数据量 + 恢复方式 + 演练熟练度</td>
 </tr>
 </tbody></table>
-<h3 id="5-2-实战避坑表"><a href="#5-2-实战避坑表" class="headerlink" title="5.2 实战避坑表"></a>5.2 实战避坑表</h3><table>
+<pre class="mermaid">flowchart LR
+    T0["Last backup&lt;br/>03:00"] --> X["Incident&lt;br/>05:00"] --> R["Recovery done&lt;br/>05:20"]
+    T0 -.->|"RPO: 2 hours&lt;br/>of binlog replay"| X
+    X -.->|"RTO: 20 min"| R</pre>
+
+<p><strong>关键认知</strong>：RPO 由「备份 + binlog 保留策略」决定，RTO 由「恢复流程 + 演练次数」决定。只买备份工具、不做演练，RPO 达标而 RTO 不可控。</p>
+<h3 id="5-2-逻辑备份-vs-物理备份"><a href="#5-2-逻辑备份-vs-物理备份" class="headerlink" title="5.2 逻辑备份 vs 物理备份"></a>5.2 逻辑备份 vs 物理备份</h3><table>
 <thead>
 <tr>
-<th>症状</th>
-<th>原因</th>
-<th>处理</th>
+<th>维度</th>
+<th>逻辑备份（mysqldump）</th>
+<th>物理备份（xtrabackup &#x2F; clone）</th>
 </tr>
 </thead>
 <tbody><tr>
-<td>监控显示 <code>SBM=0</code> 但业务读到旧数据</td>
-<td>盲区二：追平≠新鲜，或读到了从库</td>
-<td>加心跳监控，读一致性走主库或强制读主</td>
+<td>产出</td>
+<td>SQL 文本（CREATE + INSERT）</td>
+<td>数据文件拷贝（.ibd 等）</td>
 </tr>
 <tr>
-<td>延迟告警从不触发</td>
-<td>盲区一：<code>SBM</code> 是 <code>NULL</code> 时比较不成立</td>
-<td>对 <code>NULL</code> 单独告警，并对 <code>Replica_SQL_Running</code> 告警</td>
+<td>速度</td>
+<td>慢（要转成 SQL 再执行）</td>
+<td>快（直接拷页）</td>
 </tr>
 <tr>
-<td>从库延迟阶梯式跳变</td>
-<td>主库有大事务</td>
-<td>拆批提交，单批 ≤5000 行</td>
+<td>恢复粒度</td>
+<td>可只恢复某张表</td>
+<td>整实例，或单表（需 export&#x2F;import tablespace）</td>
 </tr>
 <tr>
-<td>从库 CPU 打满但延迟还涨</td>
-<td>单线程回放</td>
-<td>加 <code>replica_parallel_workers</code>，确认 <code>LOGICAL_CLOCK</code></td>
+<td>跨版本</td>
+<td>兼容性好（8.0 → 8.4 没问题）</td>
+<td>大版本间通常不行</td>
 </tr>
 <tr>
-<td>切换后数据少了一截</td>
-<td>提升前没等追平</td>
-<td>用 <code>gtid_executed</code> 相等作为判定，别用 <code>SBM</code></td>
+<td>空间</td>
+<td>小（纯文本，压缩后更小）</td>
+<td>大（含索引、碎片）</td>
 </tr>
 <tr>
-<td>提升后仍只读</td>
-<td><code>super_read_only</code> 优先级更高</td>
-<td>两个都要关</td>
-</tr>
-<tr>
-<td>半同步开着但延迟暴涨</td>
-<td><code>rpl_semi_sync_source_timeout</code> 太大或副本慢</td>
-<td>调小超时，监控退化计数</td>
+<td>适合</td>
+<td>中小库、单表恢复、跨环境迁移</td>
+<td>大库（TB 级）、要求 RTO 极短</td>
 </tr>
 </tbody></table>
-<h3 id="5-3-工具速查表"><a href="#5-3-工具速查表" class="headerlink" title="5.3 工具速查表"></a>5.3 工具速查表</h3><table>
+<h3 id="5-3-全备、增量、binlog"><a href="#5-3-全备、增量、binlog" class="headerlink" title="5.3 全备、增量、binlog"></a>5.3 全备、增量、binlog</h3><table>
+<thead>
+<tr>
+<th>类型</th>
+<th>内容</th>
+<th>频率</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>全备</td>
+<td>某时刻的完整数据</td>
+<td>每天&#x2F;每周</td>
+<td>恢复的起点</td>
+</tr>
+<tr>
+<td>增量</td>
+<td>上次备份以来的变化</td>
+<td>每小时</td>
+<td>缩短重放链</td>
+</tr>
+<tr>
+<td>binlog</td>
+<td>每个事务的变更流</td>
+<td>持续</td>
+<td>恢复到任意时间点（PITR）</td>
+</tr>
+</tbody></table>
+<p><strong>只有全备 + binlog 才能做 PITR</strong>。只有全备，只能回到备份那一刻；只有 binlog，没有起点也恢复不了。</p>
+<h3 id="5-4-一致性快照靠什么"><a href="#5-4-一致性快照靠什么" class="headerlink" title="5.4 一致性快照靠什么"></a>5.4 一致性快照靠什么</h3><p><code>mysqldump --single-transaction</code> 的原理是：开一个 <code>REPEATABLE READ</code> 事务，拿到一致快照，然后边读边导，不锁表（InnoDB 表）。</p>
+<p>三个前提：</p>
+<table>
+<thead>
+<tr>
+<th>前提</th>
+<th>不满足的后果</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>表必须是 InnoDB</td>
+<td>MyISAM 表会不一致</td>
+</tr>
+<tr>
+<td>备份期间不能有 DDL</td>
+<td>会破坏快照一致性（DDL 隐式提交）</td>
+</tr>
+<tr>
+<td>需要 <code>--source-data</code> 记录位点</td>
+<td>不知道从哪里开始重放 binlog</td>
+</tr>
+</tbody></table>
+<p><code>--master-data</code> 在 8.0.26 之后更名 <code>--source-data</code>（实测 dump 里写入的是 <code>CHANGE MASTER TO MASTER_LOG_FILE=..., MASTER_LOG_POS=...</code> 注释）。</p>
+<h2 id="6-实测：一次完整的-PITR"><a href="#6-实测：一次完整的-PITR" class="headerlink" title="6. 实测：一次完整的 PITR"></a>6. 实测：一次完整的 PITR</h2><h3 id="6-1-时间轴"><a href="#6-1-时间轴" class="headerlink" title="6.1 时间轴"></a>6.1 时间轴</h3><pre class="mermaid">flowchart TD
+    A["T0: 全备&lt;br/>binlog.000002 pos 2411114"] --> B["T0~T1: 业务写入&lt;br/>+20000 行, UPDATE 5000 行"]
+    B --> C["T1: 误删 DROP TABLE&lt;br/>pos 3110658"]
+    C --> D["恢复①：导入全备&lt;br/>回到 T0 的 100000 行"]
+    D --> E["恢复②：重放 binlog&lt;br/>2411114 -> 3110658"]
+    E --> F["回到 T1 前一刻&lt;br/>120000 行, status2=14500"]</pre>
+
+<h3 id="6-2-全备：0-09-秒，4-2MB"><a href="#6-2-全备：0-09-秒，4-2MB" class="headerlink" title="6.2 全备：0.09 秒，4.2MB"></a>6.2 全备：0.09 秒，4.2MB</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">mysqldump -uroot -p --single-transaction --source-data=2 --databases shop &gt; /tmp/full.sql</span><br></pre></td></tr></table></figure>
+
+<p>实测：</p>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>值</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>耗时</td>
+<td><strong>0.09 s</strong></td>
+</tr>
+<tr>
+<td>大小</td>
+<td>4.2 MB</td>
+</tr>
+<tr>
+<td>记录位点</td>
+<td><code>binlog.000002</code>, pos <code>2411114</code></td>
+</tr>
+<tr>
+<td>数据量</td>
+<td>100,000 行</td>
+</tr>
+</tbody></table>
+<h3 id="6-3-事故现场"><a href="#6-3-事故现场" class="headerlink" title="6.3 事故现场"></a>6.3 事故现场</h3><p>模拟业务写入后误删：</p>
+<table>
+<thead>
+<tr>
+<th>时点</th>
+<th>操作</th>
+<th>位点 &#x2F; 数据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>T0</td>
+<td>全备</td>
+<td><code>binlog.000002:2411114</code>，100,000 行</td>
+</tr>
+<tr>
+<td>T0~T1</td>
+<td>插入 20,000 行 + 更新 5,000 行</td>
+<td>—</td>
+</tr>
+<tr>
+<td>T1 前</td>
+<td>记录位点</td>
+<td><code>binlog.000002:3110658</code>，120,000 行，<code>status=2</code> 共 14,500 行</td>
+</tr>
+<tr>
+<td>T1</td>
+<td><code>DROP TABLE shop.orders</code></td>
+<td>表消失</td>
+</tr>
+</tbody></table>
+<p><strong>关键动作</strong>：删表之前（或发现事故的第一时间）先记下位点。如果事故已经发生，也可以从 binlog 里找到 DROP 事件的位置，用 <code>mysqlbinlog | grep -n &quot;DROP TABLE&quot;</code> 定位。</p>
+<h3 id="6-4-恢复：0-46-秒，数据一字不差"><a href="#6-4-恢复：0-46-秒，数据一字不差" class="headerlink" title="6.4 恢复：0.46 秒，数据一字不差"></a>6.4 恢复：0.46 秒，数据一字不差</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 1) 导入全备</span></span><br><span class="line">mysql -uroot -p &lt; /tmp/full.sql</span><br><span class="line"></span><br><span class="line"><span class="comment"># 2) 重放 binlog 到误删前位点</span></span><br><span class="line">mysqlbinlog --start-position=2411114 --stop-position=3110658 /var/lib/mysql/binlog.000002 | mysql -uroot -p</span><br></pre></td></tr></table></figure>
+
+<p>实测：</p>
+<table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>耗时</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>导入全备</td>
+<td>~0.35 s</td>
+<td>100,000 行</td>
+</tr>
+<tr>
+<td>重放 binlog（683 KB 区间）</td>
+<td><strong>0.11 s</strong></td>
+<td>+20,000 行</td>
+</tr>
+<tr>
+<td>合计（RTO）</td>
+<td><strong>0.46 s</strong></td>
+<td>120,000 行</td>
+</tr>
+<tr>
+<td>校验 <code>status=2</code></td>
+<td>—</td>
+<td>14,500（与误删前一致）</td>
+</tr>
+</tbody></table>
+<p><strong>校验必须做</strong>，而且要校验「业务含义」而不是只看行数：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">SELECT</span> <span class="built_in">COUNT</span>(<span class="operator">*</span>) <span class="keyword">AS</span> total, <span class="built_in">SUM</span>(status <span class="operator">=</span> <span class="number">2</span>) <span class="keyword">AS</span> updated_rows, <span class="built_in">MAX</span>(id) <span class="keyword">AS</span> max_id <span class="keyword">FROM</span> orders;</span><br></pre></td></tr></table></figure>
+
+<h3 id="6-5-一个意外发现：id-从-131071-开始"><a href="#6-5-一个意外发现：id-从-131071-开始" class="headerlink" title="6.5 一个意外发现：id 从 131071 开始"></a>6.5 一个意外发现：id 从 131071 开始</h3><p>恢复后 <code>MAX(id)</code> 是 <strong>151070</strong>，而不是我预期的 120000。原因不在恢复，而在写入方式：<code>INSERT ... SELECT</code> 属于「批量插入」，InnoDB 在 <code>innodb_autoinc_lock_mode=2</code>（实测默认）下会按 2 的幂预分配自增值，所以第二段插入拿到的 id 从 <strong>131071</strong> 开始，中间留下大段空洞。</p>
+<p>这带来两个结论：</p>
+<ol>
+<li><strong>自增 id 不连续是正常现象</strong>，不要拿它当「有没有丢数据」的证据——校验要用 <code>COUNT(*)</code> 与业务聚合值；</li>
+<li>恢复时要确认<strong>行事件里的 id 是显式值</strong>（ROW 格式天然如此），所以恢复出来的 id 与原文一致，这一点实测验证过（<code>MAX(id)</code> 恢复前后都是 151070）。</li>
+</ol>
+<h3 id="6-6-动手验证：自己跑一遍完整-PITR"><a href="#6-6-动手验证：自己跑一遍完整-PITR" class="headerlink" title="6.6 动手验证：自己跑一遍完整 PITR"></a>6.6 动手验证：自己跑一遍完整 PITR</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 0) 准备：开 binlog 的实例（8.0 默认开启）</span></span><br><span class="line">docker run -d --name mysql-lab -e MYSQL_ROOT_PASSWORD=lab123 -p 3320:3306 mysql:8.0</span><br><span class="line"></span><br><span class="line"><span class="comment"># 1) 造数据 + 全备</span></span><br><span class="line">docker <span class="built_in">exec</span> -i mysql-lab mysql -uroot -plab123 -e <span class="string">&quot;</span></span><br><span class="line"><span class="string">CREATE DATABASE shop; USE shop;</span></span><br><span class="line"><span class="string">CREATE TABLE orders (id BIGINT PRIMARY KEY AUTO_INCREMENT, status TINYINT, amount DECIMAL(10,2)) ENGINE=InnoDB;</span></span><br><span class="line"><span class="string">INSERT INTO orders (status, amount) VALUES (1,10),(2,20),(1,30);&quot;</span></span><br><span class="line">docker <span class="built_in">exec</span> mysql-lab sh -c <span class="string">&quot;mysqldump -uroot -plab123 --single-transaction --source-data=2 --databases shop &gt; /tmp/full.sql&quot;</span></span><br><span class="line">docker <span class="built_in">exec</span> mysql-lab sh -c <span class="string">&quot;grep &#x27;CHANGE MASTER&#x27; /tmp/full.sql&quot;</span>   <span class="comment"># 记下位点</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 2) 制造事故</span></span><br><span class="line">docker <span class="built_in">exec</span> -i mysql-lab mysql -uroot -plab123 shop -e <span class="string">&quot;</span></span><br><span class="line"><span class="string">INSERT INTO orders (status, amount) VALUES (1,40),(2,50);&quot;</span></span><br><span class="line">docker <span class="built_in">exec</span> -i mysql-lab mysql -uroot -plab123 -N -e <span class="string">&quot;SHOW MASTER STATUS;&quot;</span>   <span class="comment"># 记下事故前位点</span></span><br><span class="line">docker <span class="built_in">exec</span> -i mysql-lab mysql -uroot -plab123 -e <span class="string">&quot;DROP TABLE shop.orders;&quot;</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 3) 恢复</span></span><br><span class="line">docker <span class="built_in">exec</span> mysql-lab sh -c <span class="string">&quot;mysql -uroot -plab123 &lt; /tmp/full.sql&quot;</span></span><br><span class="line">docker <span class="built_in">cp</span> mysql-lab:/var/lib/mysql/$(docker <span class="built_in">exec</span> mysql-lab sh -c <span class="string">&quot;ls /var/lib/mysql | grep &#x27;^binlog&#x27; | head -1&quot;</span>) /tmp/binlog.cur</span><br><span class="line">mysqlbinlog --start-position=&lt;备份位点&gt; --stop-position=&lt;事故前位点&gt; /tmp/binlog.cur | docker <span class="built_in">exec</span> -i mysql-lab mysql -uroot -plab123</span><br><span class="line"></span><br><span class="line"><span class="comment"># 4) 校验</span></span><br><span class="line">docker <span class="built_in">exec</span> -i mysql-lab mysql -uroot -plab123 shop -e <span class="string">&quot;SELECT COUNT(*), SUM(amount) FROM orders;&quot;</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>预期观察点</strong>：恢复后应该是 5 行、<code>SUM(amount)=150</code>，与删除前完全一致。</p>
+<p><strong>判定标准</strong>：</p>
+<ul>
+<li>行数对但金额不对 → 重放区间端点选错（包含了不该重放的事务，或多重放了一遍）；</li>
+<li>重放报 <code>ERROR 1062 Duplicate entry</code> → 起点位置选在了全备位点之前，导致重复应用；</li>
+<li>恢复耗时远超预期 → 全备太大或 binlog 区间太长，考虑增量备份。</li>
+</ul>
+<blockquote>
+<p>说明：官方 <code>mysql:8.0</code> 镜像里**没有 <code>mysqlbinlog</code>**（我实测 <code>command not found</code>），所以要么把 binlog 拷出来用宿主机的 <code>mysqlbinlog</code>，要么单独装客户端工具。这一点很少有文章提到，但真到恢复时会卡住。</p>
+</blockquote>
+<h2 id="7-误删-2-小时后才发现：为什么不能整库回滚"><a href="#7-误删-2-小时后才发现：为什么不能整库回滚" class="headerlink" title="7. 误删 2 小时后才发现：为什么不能整库回滚"></a>7. 误删 2 小时后才发现：为什么不能整库回滚</h2><p>如果事故发生在 2 小时前，而此时库里已经有 2 小时的新写入，直接「全备 + 重放到 2 小时前」会导致<strong>这 2 小时的数据全部回退</strong>。</p>
+<p>正确做法是「只捞那一张表」：</p>
+<pre class="mermaid">flowchart TD
+    A["Detect loss at T+2h"] --> B["Spin up a temp instance"]
+    B --> C["Restore full backup&lt;br/>+ binlog to T-1s"]
+    C --> D["Dump only the lost table&lt;br/>from temp instance"]
+    D --> E["Import that table&lt;br/>into production or a new name"]
+    E --> F["Rename / verify / switch"]</pre>
+
+<table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>命令要点</th>
+<th>注意</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1 起临时实例</td>
+<td>同版本、同字符集</td>
+<td>别在生产实例上折腾</td>
+</tr>
+<tr>
+<td>2 恢复到误删前</td>
+<td><code>--stop-position</code> 精确到 DROP 之前</td>
+<td>位点用 <code>SHOW MASTER STATUS</code> 或 binlog 里定位</td>
+</tr>
+<tr>
+<td>3 只导出目标表</td>
+<td><code>mysqldump shop orders --where=&quot;id&lt;=...&quot;</code></td>
+<td>表大就分批导</td>
+</tr>
+<tr>
+<td>4 导入生产</td>
+<td>导入到新表名，校验后 <code>RENAME TABLE</code></td>
+<td>避免直接覆盖</td>
+</tr>
+<tr>
+<td>5 校验</td>
+<td>行数 + 关键聚合值 + 抽样对比</td>
+<td>三项缺一不可</td>
+</tr>
+</tbody></table>
+<p><strong>为什么不能直接覆盖</strong>：事故后业务可能已经写入了「补偿数据」或「手工修正」，直接覆盖会把它们冲掉。</p>
+<h2 id="8-备份策略：把-RTO-压下来"><a href="#8-备份策略：把-RTO-压下来" class="headerlink" title="8. 备份策略：把 RTO 压下来"></a>8. 备份策略：把 RTO 压下来</h2><h3 id="8-1-目标与手段"><a href="#8-1-目标与手段" class="headerlink" title="8.1 目标与手段"></a>8.1 目标与手段</h3><pre class="mermaid">flowchart TD
+    Q{"How big is the data?"} -->|"under 10GB"| A["mysqldump daily&lt;br/>RTO: minutes"]
+    Q -->|"10GB to 200GB"| B["xtrabackup full&lt;br/>plus incremental&lt;br/>RTO: 10+ min"]
+    Q -->|"over 200GB"| C["weekly full plus daily incremental&lt;br/>plus storage snapshot&lt;br/>RTO: tens of min"]
+    A --> V["Verify: restore in a temp instance"]
+    B --> V
+    C --> V</pre>
+
+<table>
+<thead>
+<tr>
+<th>数据规模</th>
+<th>全备频率</th>
+<th>binlog 保留</th>
+<th>理论 RTO</th>
+<th>手段</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>&lt; 10 GB</td>
+<td>每天 1 次</td>
+<td>7 天</td>
+<td>分钟级</td>
+<td>mysqldump</td>
+</tr>
+<tr>
+<td>10~200 GB</td>
+<td>每天 1 次 + 增量</td>
+<td>7~14 天</td>
+<td>十几分钟</td>
+<td>xtrabackup 增量</td>
+</tr>
+<tr>
+<td>&gt; 200 GB</td>
+<td>每周全备 + 每天增量</td>
+<td>14 天</td>
+<td>几十分钟</td>
+<td>xtrabackup &#x2F; 快照 &#x2F; 从库备份</td>
+</tr>
+</tbody></table>
+<h3 id="8-2-从库备份，但别把复制当备份"><a href="#8-2-从库备份，但别把复制当备份" class="headerlink" title="8.2 从库备份，但别把复制当备份"></a>8.2 从库备份，但别把复制当备份</h3><table>
+<thead>
+<tr>
+<th>做法</th>
+<th>优点</th>
+<th>陷阱</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>在从库上做备份</td>
+<td>不影响主库</td>
+<td>从库延迟 → 备份点是旧的</td>
+</tr>
+<tr>
+<td>用复制当备份</td>
+<td>实时</td>
+<td><strong>逻辑错误（误删、误更新）会同步到从库</strong>，一条 <code>DROP</code> 两边都没了</td>
+</tr>
+<tr>
+<td>定期快照</td>
+<td>快</td>
+<td>依赖存储层一致性</td>
+</tr>
+</tbody></table>
+<p><strong>结论</strong>：复制解决可用性，备份解决可恢复性，两者不能互相替代。误删表这个场景，复制帮不上忙，binlog + 全备才行。</p>
+<h3 id="8-3-备份必须做的三件事"><a href="#8-3-备份必须做的三件事" class="headerlink" title="8.3 备份必须做的三件事"></a>8.3 备份必须做的三件事</h3><table>
+<thead>
+<tr>
+<th>事项</th>
+<th>做法</th>
+<th>频率</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>校验备份可恢复</td>
+<td>在临时实例上真恢复一次</td>
+<td>每次备份后抽样，每月全量</td>
+</tr>
+<tr>
+<td>校验数据一致</td>
+<td>行数 + 关键聚合 + 抽样比对</td>
+<td>每次恢复</td>
+</tr>
+<tr>
+<td>记录 RTO</td>
+<td>每次演练记录耗时，趋势上升要查原因</td>
+<td>每季度</td>
+</tr>
+</tbody></table>
+<h3 id="8-4-工具对比"><a href="#8-4-工具对比" class="headerlink" title="8.4 工具对比"></a>8.4 工具对比</h3><table>
 <thead>
 <tr>
 <th>工具</th>
-<th>看什么</th>
-<th>判定标准</th>
+<th>类型</th>
+<th>特点</th>
+<th>备注</th>
 </tr>
 </thead>
 <tbody><tr>
-<td><code>SHOW REPLICA STATUS</code></td>
-<td><code>SBM</code>、两个 Running、<code>Last_SQL_Error</code></td>
-<td><code>SBM</code> 为 NULL 要看线程状态，别判 <code>&gt; 60</code></td>
+<td><code>mysqldump</code></td>
+<td>逻辑</td>
+<td>通用、可读、支持单表</td>
+<td>本文实测工具</td>
 </tr>
 <tr>
-<td><code>gtid_executed</code> &#x2F; <code>Retrieved_Gtid_Set</code></td>
-<td>两个集合是否相等</td>
-<td>相等才算追平</td>
+<td><code>mysqlpump</code></td>
+<td>逻辑</td>
+<td>并行导出，8.0.34 起废弃</td>
+<td>新项目别用</td>
 </tr>
 <tr>
-<td>心跳表</td>
-<td><code>NOW(6) - ts</code></td>
-<td>&gt; 5 秒即异常，且比 <code>SBM</code> 可信</td>
+<td><code>xtrabackup</code></td>
+<td>物理</td>
+<td>热备、增量、速度快</td>
+<td>需单独安装，本文未实测（镜像不自带）</td>
 </tr>
 <tr>
-<td><code>replication_applier_status_by_worker</code></td>
-<td>每个 worker 在做什么</td>
-<td>只有一个 worker 忙 &#x3D; 大事务</td>
-</tr>
-<tr>
-<td><code>SHOW BINARY LOGS</code></td>
-<td>binlog 文件与大小</td>
-<td>单个事务过大时会看到文件暴涨</td>
-</tr>
-<tr>
-<td><code>performance_schema.replication_*</code></td>
-<td>复制线程与延迟明细</td>
-<td>定位 IO&#x2F;SQL&#x2F;worker 层问题</td>
+<td>Clone Plugin</td>
+<td>物理</td>
+<td>8.0.17+ 内置，可从从库克隆</td>
+<td>适合快速搭新节点</td>
 </tr>
 </tbody></table>
-<h3 id="5-4-实操建议"><a href="#5-4-实操建议" class="headerlink" title="5.4 实操建议"></a>5.4 实操建议</h3><ol>
-<li><strong>监控必须同时采 <code>SBM</code> 和心跳延迟</strong>，并对 <code>SBM IS NULL</code> 单独告警——这是最容易被忽略的漏报。</li>
-<li><strong>切换的判定条件是 <code>gtid_executed</code> 相等</strong>，不是 <code>SBM=0</code>。前者是事实，后者是推测。</li>
-<li><strong>批处理一律拆小</strong>（每批 1000~5000 行），既降延迟又降回滚代价。</li>
-<li><strong>半同步不是「不丢数据」的保证</strong>，它只保证「至少一个副本收到」；要读到自己刚写的数据，还是得走主库。</li>
-<li><strong>切换演练每季度做一次</strong>，并且用真实的业务写入验证，而不是只看 <code>read_only=0</code>。</li>
+<blockquote>
+<p>诚实标注：本文只实测了 <code>mysqldump</code> 路径。<code>xtrabackup</code> 的命令与特性属于文档知识，生产选型时请在自己的环境里跑一次全备 + 恢复演练再定。</p>
+</blockquote>
+<h2 id="9-读写分离：动态数据源与延迟一致性"><a href="#9-读写分离：动态数据源与延迟一致性" class="headerlink" title="9. 读写分离：动态数据源与延迟一致性"></a>9. 读写分离：动态数据源与延迟一致性</h2><h3 id="9-1-实现方案"><a href="#9-1-实现方案" class="headerlink" title="9.1 实现方案"></a>9.1 实现方案</h3><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>代表</th>
+<th>优点</th>
+<th>缺点</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>客户端路由</td>
+<td>AbstractRoutingDataSource、ShardingSphere-JDBC</td>
+<td>延迟最低</td>
+<td>侵入应用</td>
+</tr>
+<tr>
+<td>中间件代理</td>
+<td>ShardingSphere-Proxy、MyCat、ProxySQL</td>
+<td>应用无感知</td>
+<td>多一跳网络</td>
+</tr>
+</tbody></table>
+<p><strong>核心规则</strong>：<code>SELECT</code> 走从库；写&#x2F;事务内 SQL 走主库。</p>
+<h3 id="9-2-主从延迟下的数据一致性处理"><a href="#9-2-主从延迟下的数据一致性处理" class="headerlink" title="9.2 主从延迟下的数据一致性处理"></a>9.2 主从延迟下的数据一致性处理</h3><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>原理</th>
+<th>可靠性</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>强制走主库</td>
+<td>写后紧接着读走主库</td>
+<td>高</td>
+</tr>
+<tr>
+<td>等待位点&#x2F;GTID</td>
+<td><code>WAIT_FOR_EXECUTED_GTID_SET</code></td>
+<td>高</td>
+</tr>
+<tr>
+<td>半同步复制</td>
+<td>从库 ACK 后再返回写成功</td>
+<td>较高</td>
+</tr>
+<tr>
+<td>sleep 固定时间</td>
+<td>靠猜</td>
+<td>低</td>
+</tr>
+</tbody></table>
+<h3 id="9-3-Spring-中实现动态数据源"><a href="#9-3-Spring-中实现动态数据源" class="headerlink" title="9.3 Spring 中实现动态数据源"></a>9.3 Spring 中实现动态数据源</h3><figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">RoutingDataSource</span> <span class="keyword">extends</span> <span class="title class_">AbstractRoutingDataSource</span> &#123;</span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">protected</span> Object <span class="title function_">determineCurrentLookupKey</span><span class="params">()</span> &#123;</span><br><span class="line">        <span class="keyword">return</span> DynamicDataSourceContextHolder.get();</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">DynamicDataSourceContextHolder</span> &#123;</span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">static</span> <span class="keyword">final</span> ThreadLocal&lt;String&gt; CONTEXT = <span class="keyword">new</span> <span class="title class_">ThreadLocal</span>&lt;&gt;();</span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">static</span> <span class="keyword">void</span> <span class="title function_">set</span><span class="params">(String key)</span> &#123; CONTEXT.set(key); &#125;</span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">static</span> String <span class="title function_">get</span><span class="params">()</span> &#123; <span class="keyword">return</span> CONTEXT.get(); &#125;</span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">static</span> <span class="keyword">void</span> <span class="title function_">clear</span><span class="params">()</span> &#123; CONTEXT.remove(); &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">@Aspect</span></span><br><span class="line"><span class="meta">@Component</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">DataSourceAspect</span> &#123;</span><br><span class="line">    <span class="meta">@Around(&quot;@annotation(ds)&quot;)</span></span><br><span class="line">    <span class="keyword">public</span> Object <span class="title function_">around</span><span class="params">(ProceedingJoinPoint pjp, DS ds)</span> <span class="keyword">throws</span> Throwable &#123;</span><br><span class="line">        DynamicDataSourceContextHolder.set(ds.value());</span><br><span class="line">        <span class="keyword">try</span> &#123;</span><br><span class="line">            <span class="keyword">return</span> pjp.proceed();</span><br><span class="line">        &#125; <span class="keyword">finally</span> &#123;</span><br><span class="line">            DynamicDataSourceContextHolder.clear();</span><br><span class="line">        &#125;</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><strong>坑位提醒</strong>：ThreadLocal 泄漏、切面顺序、事务绑定数据源。</p>
+<h3 id="9-4-本节小结"><a href="#9-4-本节小结" class="headerlink" title="9.4 本节小结"></a>9.4 本节小结</h3><table>
+<thead>
+<tr>
+<th>知识点</th>
+<th>一句话总结</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>读写分离</td>
+<td>SELECT 走从库，写&#x2F;事务走主库</td>
+</tr>
+<tr>
+<td>延迟一致性</td>
+<td>强制走主库 &#x2F; 等 GTID &#x2F; 半同步</td>
+</tr>
+<tr>
+<td>动态数据源</td>
+<td>AbstractRoutingDataSource + ThreadLocal</td>
+</tr>
+</tbody></table>
+<h2 id="10-高可用架构：MHA、MGR、InnoDB-Cluster-与-Orchestrator"><a href="#10-高可用架构：MHA、MGR、InnoDB-Cluster-与-Orchestrator" class="headerlink" title="10. 高可用架构：MHA、MGR、InnoDB Cluster 与 Orchestrator"></a>10. 高可用架构：MHA、MGR、InnoDB Cluster 与 Orchestrator</h2><h3 id="10-1-MHA"><a href="#10-1-MHA" class="headerlink" title="10.1 MHA"></a>10.1 MHA</h3><pre class="mermaid">sequenceDiagram
+    participant M as Manager
+    participant S1 as 从库 1
+    participant S2 as 从库 2
+    participant VIP as VIP
+
+    M->>M: 心跳检测主库失败 N 次
+    M->>M: 选择 relay log 最新的从库
+    M->>S1: apply_diff_relay_logs 补齐中继日志
+    S1->>S1: STOP SLAVE + 提升为可写主库
+    M->>S2: CHANGE MASTER TO 指向 S1
+    M->>VIP: Hook 脚本切换 VIP 到 S1</pre>
+
+<h3 id="10-2-MGR（组复制单主模式）"><a href="#10-2-MGR（组复制单主模式）" class="headerlink" title="10.2 MGR（组复制单主模式）"></a>10.2 MGR（组复制单主模式）</h3><ul>
+<li>组内只有 Primary 可写；</li>
+<li>Primary 故障后，组内<strong>自动选举</strong>新 Primary；</li>
+<li>限制：只支持 InnoDB、<strong>所有表必须有主键</strong>、外键受限。</li>
+</ul>
+<h3 id="10-3-InnoDB-Cluster"><a href="#10-3-InnoDB-Cluster" class="headerlink" title="10.3 InnoDB Cluster"></a>10.3 InnoDB Cluster</h3><pre class="mermaid">flowchart LR
+    C[Client] --> R[MySQL Router&lt;br/>6446 读写 / 6447 只读]
+    R -->|感知 primary 变化| P[Primary]
+    P -.->|复制| S1[Secondary]
+    P -.->|复制| S2[Secondary]</pre>
+
+<h3 id="10-4-Orchestrator-VIP"><a href="#10-4-Orchestrator-VIP" class="headerlink" title="10.4 Orchestrator + VIP"></a>10.4 Orchestrator + VIP</h3><pre class="mermaid">flowchart TB
+    O1[Orchestrator 1] -.->|Raft 元数据| O2[Orchestrator 2]
+    O1 -->|采集/决策| M[Master]
+    M --> S1[Slave 1]
+    S1 --> S2[Slave 2]
+    M -.->|故障切换 Hook| VIP[VIP 飘移]</pre>
+
+<h3 id="10-5-各方案对比"><a href="#10-5-各方案对比" class="headerlink" title="10.5 各方案对比"></a>10.5 各方案对比</h3><table>
+<thead>
+<tr>
+<th>对比项</th>
+<th>MHA</th>
+<th>MGR（单主）</th>
+<th>InnoDB Cluster</th>
+<th>Orchestrator + VIP</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>一致性保障</td>
+<td>半同步兜底</td>
+<td>组内强一致</td>
+<td>同 MGR</td>
+<td>半同步兜底</td>
+</tr>
+<tr>
+<td>切换速度</td>
+<td>快（30s）</td>
+<td>中等（10s+）</td>
+<td>中等</td>
+<td>快（秒级）</td>
+</tr>
+<tr>
+<td>应用感知</td>
+<td>需 VIP&#x2F;代理</td>
+<td>需感知 primary</td>
+<td>Router 自动路由</td>
+<td>VIP 无感知</td>
+</tr>
+<tr>
+<td>限制</td>
+<td>无</td>
+<td>全表主键</td>
+<td>同 MGR</td>
+<td>无</td>
+</tr>
+<tr>
+<td>社区状态</td>
+<td>停止更新</td>
+<td>官方</td>
+<td>官方主推</td>
+<td>活跃</td>
+</tr>
+</tbody></table>
+<p><strong>选型建议</strong>：</p>
+<ul>
+<li>5.7 存量系统：<strong>MHA + 半同步</strong>；</li>
+<li>新项目、同机房：<strong>MGR 单主 + MySQL Router</strong>；</li>
+<li>复杂拓扑、多机房：<strong>Orchestrator + VIP</strong>。</li>
+</ul>
+<h3 id="10-6-本节小结"><a href="#10-6-本节小结" class="headerlink" title="10.6 本节小结"></a>10.6 本节小结</h3><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>一致性</th>
+<th>复杂度</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>MHA</td>
+<td>半同步兜底</td>
+<td>低</td>
+<td>存量 5.7</td>
+</tr>
+<tr>
+<td>MGR 单主</td>
+<td>强一致</td>
+<td>中</td>
+<td>新系统同机房</td>
+</tr>
+<tr>
+<td>InnoDB Cluster</td>
+<td>强一致 + Router</td>
+<td>中</td>
+<td>官方全家桶</td>
+</tr>
+<tr>
+<td>Orchestrator</td>
+<td>灵活策略</td>
+<td>高</td>
+<td>复杂拓扑</td>
+</tr>
+</tbody></table>
+<h1 id="第七部分：扩展篇"><a href="#第七部分：扩展篇" class="headerlink" title="第七部分：扩展篇"></a>第七部分：扩展篇</h1><h2 id="11-性能压测：sysbench-实战与拐点分析"><a href="#11-性能压测：sysbench-实战与拐点分析" class="headerlink" title="11. 性能压测：sysbench 实战与拐点分析"></a>11. 性能压测：sysbench 实战与拐点分析</h2><h3 id="11-1-sysbench-安装"><a href="#11-1-sysbench-安装" class="headerlink" title="11.1 sysbench 安装"></a>11.1 sysbench 安装</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># CentOS</span></span><br><span class="line">yum install sysbench</span><br><span class="line"></span><br><span class="line"><span class="comment"># 或从源码</span></span><br><span class="line">curl -s https://packagecloud.io/install/repositories/akopytov/sysbench/script.rpm.sh | bash</span><br><span class="line">yum -y install sysbench</span><br><span class="line"></span><br><span class="line">sysbench --version</span><br></pre></td></tr></table></figure>
+
+<h3 id="11-2-OLTP-读写测试"><a href="#11-2-OLTP-读写测试" class="headerlink" title="11.2 OLTP 读写测试"></a>11.2 OLTP 读写测试</h3><p><strong>准备数据</strong>：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line">sysbench oltp_read_write \</span><br><span class="line">  --mysql-host=192.168.1.10 \</span><br><span class="line">  --mysql-port=3306 \</span><br><span class="line">  --mysql-user=root \</span><br><span class="line">  --mysql-password=xxx \</span><br><span class="line">  --mysql-db=<span class="built_in">test</span> \</span><br><span class="line">  --tables=10 \</span><br><span class="line">  --table-size=1000000 \</span><br><span class="line">  --threads=16 \</span><br><span class="line">  prepare</span><br></pre></td></tr></table></figure>
+
+<p><strong>执行测试</strong>：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br></pre></td><td class="code"><pre><span class="line">sysbench oltp_read_write \</span><br><span class="line">  --mysql-host=192.168.1.10 \</span><br><span class="line">  --mysql-port=3306 \</span><br><span class="line">  --mysql-user=root \</span><br><span class="line">  --mysql-password=xxx \</span><br><span class="line">  --mysql-db=<span class="built_in">test</span> \</span><br><span class="line">  --tables=10 \</span><br><span class="line">  --table-size=1000000 \</span><br><span class="line">  --threads=16 \</span><br><span class="line">  --<span class="keyword">time</span>=300 \</span><br><span class="line">  --report-interval=10 \</span><br><span class="line">  run</span><br></pre></td></tr></table></figure>
+
+<p><strong>关键输出</strong>：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br></pre></td><td class="code"><pre><span class="line">SQL statistics:</span><br><span class="line">    queries performed:</span><br><span class="line">        read:                            3500000</span><br><span class="line">        write:                           1000000</span><br><span class="line">        other:                           500000</span><br><span class="line">        total:                           5000000</span><br><span class="line">    transactions:                        250000 (833.33 per sec.)</span><br><span class="line">    queries:                             5000000 (16666.67 per sec.)</span><br><span class="line">    ignored errors:                      0      (0.00 per sec.)</span><br><span class="line">    reconnects:                          0      (0.00 per sec.)</span><br><span class="line"></span><br><span class="line">General statistics:</span><br><span class="line">    total time:                          300.0012s</span><br><span class="line">    total number of events:              250000</span><br><span class="line"></span><br><span class="line">Latency (ms):</span><br><span class="line">         min:                                    5.21</span><br><span class="line">         avg:                                   19.20</span><br><span class="line">         max:                                  512.34</span><br><span class="line">         95th percentile:                       45.67</span><br><span class="line">         sum:                              4800000.00</span><br><span class="line"></span><br><span class="line">Threads fairness:</span><br><span class="line">    events (avg/stddev):           15625.0000/123.45</span><br><span class="line">    execution time (avg/stddev):   300.0000/0.01</span><br></pre></td></tr></table></figure>
+
+<p><strong>关键指标</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>transactions per sec</code></td>
+<td>TPS</td>
+</tr>
+<tr>
+<td><code>queries per sec</code></td>
+<td>QPS</td>
+</tr>
+<tr>
+<td><code>95th percentile</code></td>
+<td>P95 延迟</td>
+</tr>
+<tr>
+<td><code>max</code></td>
+<td>最大延迟</td>
+</tr>
+<tr>
+<td><code>ignored errors</code></td>
+<td>出错数</td>
+</tr>
+</tbody></table>
+<h3 id="11-3-拐点分析"><a href="#11-3-拐点分析" class="headerlink" title="11.3 拐点分析"></a>11.3 拐点分析</h3><p><strong>方法</strong>：固定压测时长，逐步增加线程数，观察 TPS 和 P95 延迟的变化。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">for</span> threads <span class="keyword">in</span> 4 8 16 32 64 128 256; <span class="keyword">do</span></span><br><span class="line">    <span class="built_in">echo</span> <span class="string">&quot;=== threads = <span class="variable">$threads</span> ===&quot;</span></span><br><span class="line">    sysbench oltp_read_write \</span><br><span class="line">      --mysql-host=192.168.1.10 --mysql-user=root --mysql-password=xxx \</span><br><span class="line">      --mysql-db=<span class="built_in">test</span> --tables=10 --table-size=1000000 \</span><br><span class="line">      --threads=<span class="variable">$threads</span> --<span class="keyword">time</span>=60 \</span><br><span class="line">      run | grep -E <span class="string">&quot;transactions:|95th percentile:&quot;</span></span><br><span class="line"><span class="keyword">done</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>预期拐点曲线</strong>：</p>
+<pre class="mermaid">flowchart LR
+    T4[4 线程] -->|TPS 上升| T16[16 线程]
+    T16 -->|TPS 到顶| T32[32 线程]
+    T32 -->|TPS 下降, 延迟暴增| T64[64 线程]
+    T64 -->|雪崩| T128[128 线程]
+    Note[拐点通常在 CPU 核心数 × 2 附近]</pre>
+
+<p><strong>现象</strong>：</p>
+<ul>
+<li><strong>拐点前</strong>：TPS 随线程数线性增长，延迟基本不变；</li>
+<li><strong>拐点附近</strong>：TPS 到顶，延迟开始上升；</li>
+<li><strong>拐点后</strong>：TPS 下降，P95&#x2F;P99 延迟暴增，出现大量超时。</li>
+</ul>
+<p><strong>原因</strong>：连接数超过 CPU 核心数后，线程切换和锁竞争成为瓶颈，吞吐不升反降。</p>
+<h3 id="11-4-压测关注的其他指标"><a href="#11-4-压测关注的其他指标" class="headerlink" title="11.4 压测关注的其他指标"></a>11.4 压测关注的其他指标</h3><p><strong>在数据库端同步观察</strong>：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- QPS</span></span><br><span class="line"><span class="keyword">SHOW</span> <span class="keyword">GLOBAL</span> STATUS <span class="keyword">LIKE</span> <span class="string">&#x27;Questions&#x27;</span>;</span><br><span class="line"></span><br><span class="line"><span class="comment">-- 连接数</span></span><br><span class="line"><span class="keyword">SHOW</span> <span class="keyword">GLOBAL</span> STATUS <span class="keyword">LIKE</span> <span class="string">&#x27;Threads_connected&#x27;</span>;</span><br><span class="line"><span class="keyword">SHOW</span> <span class="keyword">GLOBAL</span> STATUS <span class="keyword">LIKE</span> <span class="string">&#x27;Threads_running&#x27;</span>;</span><br><span class="line"></span><br><span class="line"><span class="comment">-- InnoDB 行锁等待</span></span><br><span class="line"><span class="keyword">SHOW</span> <span class="keyword">GLOBAL</span> STATUS <span class="keyword">LIKE</span> <span class="string">&#x27;Innodb_row_lock_waits&#x27;</span>;</span><br><span class="line"><span class="keyword">SHOW</span> <span class="keyword">GLOBAL</span> STATUS <span class="keyword">LIKE</span> <span class="string">&#x27;Innodb_row_lock_time_avg&#x27;</span>;</span><br><span class="line"></span><br><span class="line"><span class="comment">-- Buffer Pool 命中率</span></span><br><span class="line"><span class="keyword">SHOW</span> <span class="keyword">GLOBAL</span> STATUS <span class="keyword">LIKE</span> <span class="string">&#x27;Innodb_buffer_pool_read_requests&#x27;</span>;</span><br><span class="line"><span class="keyword">SHOW</span> <span class="keyword">GLOBAL</span> STATUS <span class="keyword">LIKE</span> <span class="string">&#x27;Innodb_buffer_pool_reads&#x27;</span>;</span><br><span class="line"><span class="comment">-- 命中率 = (read_requests - reads) / read_requests</span></span><br><span class="line"></span><br><span class="line"><span class="comment">-- 慢查询数</span></span><br><span class="line"><span class="keyword">SHOW</span> <span class="keyword">GLOBAL</span> STATUS <span class="keyword">LIKE</span> <span class="string">&#x27;Slow_queries&#x27;</span>;</span><br></pre></td></tr></table></figure>
+
+<p><strong>在系统端</strong>：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># CPU</span></span><br><span class="line">top -bn1 | <span class="built_in">head</span> -20</span><br><span class="line"></span><br><span class="line"><span class="comment"># 磁盘 IO</span></span><br><span class="line">iostat -x 1</span><br><span class="line"></span><br><span class="line"><span class="comment"># 网络</span></span><br><span class="line">sar -n DEV 1</span><br></pre></td></tr></table></figure>
+
+<h3 id="11-5-压测报告模板"><a href="#11-5-压测报告模板" class="headerlink" title="11.5 压测报告模板"></a>11.5 压测报告模板</h3><figure class="highlight markdown"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br></pre></td><td class="code"><pre><span class="line"><span class="section">## 压测报告</span></span><br><span class="line"></span><br><span class="line"><span class="section">### 环境</span></span><br><span class="line"><span class="bullet">-</span> MySQL 8.0.35，8 核 16G，SSD</span><br><span class="line"><span class="bullet">-</span> 数据量：10 表 × 100 万行</span><br><span class="line"><span class="bullet">-</span> 压测工具：sysbench 1.0.20</span><br><span class="line"></span><br><span class="line"><span class="section">### 结果</span></span><br><span class="line"></span><br><span class="line">| 线程数 | TPS | QPS | P95 (ms) | P99 (ms) | 错误数 |</span><br><span class="line">| --- | --- | --- | --- | --- | --- |</span><br><span class="line">| 4 | 1200 | 24000 | 8 | 15 | 0 |</span><br><span class="line">| 8 | 2300 | 46000 | 12 | 25 | 0 |</span><br><span class="line">| 16 | 3500 | 70000 | 25 | 50 | 0 |</span><br><span class="line">| 32 | 3800 | 76000 | 60 | 150 | 0 |</span><br><span class="line">| 64 | 3200 | 64000 | 180 | 500 | 12 |</span><br><span class="line">| 128 | 2100 | 42000 | 500 | 2000 | 340 |</span><br><span class="line"></span><br><span class="line"><span class="section">### 拐点</span></span><br><span class="line"><span class="bullet">-</span> TPS 峰值：3800 @ 32 线程</span><br><span class="line"><span class="bullet">-</span> 建议连接池大小：16~24（拐点前 70%）</span><br><span class="line"></span><br><span class="line"><span class="section">### 瓶颈分析</span></span><br><span class="line"><span class="bullet">-</span> 32 线程后 CPU 使用率 95%+，出现线程切换开销</span><br><span class="line"><span class="bullet">-</span> 64 线程后 InnoDB 行锁等待增加，P99 延迟暴增</span><br><span class="line"><span class="bullet">-</span> 建议：优化热点 SQL + 增加从库分担读</span><br><span class="line"></span><br><span class="line"><span class="section">### 结论</span></span><br><span class="line"><span class="bullet">-</span> 当前配置下建议线上连接池 16~24</span><br><span class="line"><span class="bullet">-</span> 单实例可承载约 76,000 QPS（读为主）</span><br><span class="line"><span class="bullet">-</span> 写 QPS 瓶颈在 5,000 左右</span><br></pre></td></tr></table></figure>
+
+<h3 id="11-6-本节小结"><a href="#11-6-本节小结" class="headerlink" title="11.6 本节小结"></a>11.6 本节小结</h3><table>
+<thead>
+<tr>
+<th>知识点</th>
+<th>一句话总结</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>sysbench</td>
+<td>标准 OLTP 压测工具</td>
+</tr>
+<tr>
+<td>拐点分析</td>
+<td>逐步加线程，观察 TPS 峰值和延迟拐点</td>
+</tr>
+<tr>
+<td>连接池建议</td>
+<td>拐点前 70%</td>
+</tr>
+<tr>
+<td>同步观察</td>
+<td>数据库端 QPS&#x2F;连接&#x2F;锁等待 + 系统端 CPU&#x2F;IO</td>
+</tr>
+</tbody></table>
+<h1 id="第十一部分：实战案例篇"><a href="#第十一部分：实战案例篇" class="headerlink" title="第十一部分：实战案例篇"></a>第十一部分：实战案例篇</h1><h2 id="12-主从延迟排查：从监控到根因到修复"><a href="#12-主从延迟排查：从监控到根因到修复" class="headerlink" title="12. 主从延迟排查：从监控到根因到修复"></a>12. 主从延迟排查：从监控到根因到修复</h2><h3 id="12-1-场景"><a href="#12-1-场景" class="headerlink" title="12.1 场景"></a>12.1 场景</h3><p>监控告警：从库 <code>Seconds_Behind_Source</code> 从 0 涨到 30 秒，业务反馈”刚写入的数据读不到”。</p>
+<h3 id="12-2-第一步：确认延迟"><a href="#12-2-第一步：确认延迟" class="headerlink" title="12.2 第一步：确认延迟"></a>12.2 第一步：确认延迟</h3><p><strong>方法一：<code>SHOW REPLICA STATUS</code></strong></p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">SHOW</span> REPLICA STATUS\G</span><br></pre></td></tr></table></figure>
+
+<p><strong>关注字段</strong>：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line">Replica_IO_Running: Yes</span><br><span class="line">Replica_SQL_Running: Yes</span><br><span class="line">Seconds_Behind_Source: 30</span><br><span class="line">Relay_Log_Space: 1073741824           -- relay log 占用 1GB</span><br><span class="line">Retrieved_Gtid_Set: xxxx:1-5000000</span><br><span class="line">Executed_Gtid_Set: xxxx:1-4500000     -- 差 50 万个事务</span><br><span class="line">Replica_SQL_Running_State: Reading event from the relay log</span><br></pre></td></tr></table></figure>
+
+<p><strong>方法二：pt-heartbeat（推荐）</strong></p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">pt-heartbeat --monitor --host=slave_ip --database=<span class="built_in">test</span> \</span><br><span class="line">  --user=root --password=xxx --interval=1</span><br></pre></td></tr></table></figure>
+
+<p><strong>输出</strong>：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">0.00s [  0.00s,  0.00s,  0.00s ]</span><br><span class="line">30.15s [ 30.15s,  0.00s,  0.00s ]</span><br><span class="line">32.20s [ 32.20s, 30.15s,  0.00s ]</span><br></pre></td></tr></table></figure>
+
+<h3 id="12-3-第二步：定位延迟根因"><a href="#12-3-第二步：定位延迟根因" class="headerlink" title="12.3 第二步：定位延迟根因"></a>12.3 第二步：定位延迟根因</h3><pre class="mermaid">flowchart TB
+    S[主从延迟] --> Q1{IO 线程慢?}
+    Q1 -->|是| I1[网络带宽 / 主库 dump 慢]
+    Q1 -->|否| Q2{SQL 线程慢?}
+    Q2 -->|是| S1[大事务 / 单线程回放 / 无主键]
+    Q2 -->|否| S2[误判: Seconds_Behind_Source 不准]</pre>
+
+<p><strong>判断方法</strong>：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 看 IO 线程状态</span></span><br><span class="line"><span class="keyword">SHOW</span> REPLICA STATUS\G</span><br><span class="line"><span class="comment">-- Replica_IO_State: Waiting for master to send event → IO 正常</span></span><br><span class="line"><span class="comment">-- Replica_IO_State: Queueing master event to the relay log → IO 落后</span></span><br><span class="line"></span><br><span class="line"><span class="comment">-- 看 SQL 线程状态</span></span><br><span class="line"><span class="comment">-- Replica_SQL_Running_State: Reading event from the relay log → 正常</span></span><br><span class="line"><span class="comment">-- Replica_SQL_Running_State: Waiting for dependent transaction to commit → 等待其他事务</span></span><br></pre></td></tr></table></figure>
+
+<h3 id="12-4-第三步：常见根因与修复"><a href="#12-4-第三步：常见根因与修复" class="headerlink" title="12.4 第三步：常见根因与修复"></a>12.4 第三步：常见根因与修复</h3><p><strong>根因 1：大事务</strong></p>
+<p><strong>现象</strong>：主库有长时间 UPDATE&#x2F;DELETE（如批量删 100 万行），从库 SQL 线程持续回放。</p>
+<p><strong>排查</strong>：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 主库查当前长事务</span></span><br><span class="line"><span class="keyword">SELECT</span> trx_id, trx_started, trx_rows_modified,</span><br><span class="line">       TIMESTAMPDIFF(<span class="keyword">SECOND</span>, trx_started, NOW()) <span class="keyword">AS</span> seconds,</span><br><span class="line">       trx_mysql_thread_id</span><br><span class="line"><span class="keyword">FROM</span> information_schema.innodb_trx</span><br><span class="line"><span class="keyword">WHERE</span> TIMESTAMPDIFF(<span class="keyword">SECOND</span>, trx_started, NOW()) <span class="operator">&gt;</span> <span class="number">30</span>;</span><br></pre></td></tr></table></figure>
+
+<p><strong>修复</strong>：</p>
+<ol>
+<li><strong>大事务拆批</strong>：</li>
 </ol>
-<hr>
-<p><strong>下一篇预告</strong>：⑨《备份与恢复：删库之后 30 分钟救回来》。本文的 binlog 在下一篇变成「时间机器」：全备 + binlog 重放能恢复到误删前的那一刻。会用 <code>xtrabackup</code> 打一次全备、真删一次表、再算一次 RTO，把「备份有没有用」变成可验证的分钟数。</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 每批 1000 条</span></span><br><span class="line"><span class="keyword">while</span> (<span class="literal">true</span>) &#123;</span><br><span class="line">    <span class="type">int</span> <span class="variable">affected</span> <span class="operator">=</span> jdbcTemplate.update(</span><br><span class="line">        <span class="string">&quot;DELETE FROM t_log WHERE created_at &lt; ? LIMIT 1000&quot;</span>, date);</span><br><span class="line">    <span class="keyword">if</span> (affected == <span class="number">0</span>) <span class="keyword">break</span>;</span><br><span class="line">    Thread.sleep(<span class="number">50</span>);</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<ol start="2">
+<li><strong>DDL 用 gh-ost</strong>（见第 27 章）；</li>
+<li><strong>暂停&#x2F;终止大事务</strong>（<code>KILL &lt;thread_id&gt;</code>）。</li>
+</ol>
+<p><strong>根因 2：从库单线程回放</strong></p>
+<p><strong>现象</strong>：主库并发写入（多线程），从库 SQL 线程单线程顺序回放。</p>
+<p><strong>排查</strong>：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">SHOW</span> VARIABLES <span class="keyword">LIKE</span> <span class="string">&#x27;replica_parallel_workers&#x27;</span>;    <span class="comment">-- 1 表示单线程</span></span><br><span class="line"><span class="keyword">SHOW</span> VARIABLES <span class="keyword">LIKE</span> <span class="string">&#x27;replica_parallel_type&#x27;</span>;       <span class="comment">-- DATABASE / LOGICAL_CLOCK</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>修复</strong>：开启 8.0 并行复制：</p>
+<figure class="highlight ini"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line"><span class="attr">replica_parallel_type</span> = LOGICAL_CLOCK</span><br><span class="line"><span class="attr">replica_parallel_workers</span> = <span class="number">16</span></span><br><span class="line"><span class="attr">binlog_transaction_dependency_tracking</span> = WRITESET</span><br><span class="line"><span class="attr">transaction_write_set_extraction</span> = XXHASH64</span><br></pre></td></tr></table></figure>
+
+<p>重启从库生效。</p>
+<p><strong>根因 3：从库配置弱</strong></p>
+<p><strong>现象</strong>：主库 16 核 32G，从库 4 核 8G，回放能力天生不足。</p>
+<p><strong>排查</strong>：<code>top</code>、<code>iostat</code> 看 CPU&#x2F;IO 是否打满。</p>
+<p><strong>修复</strong>：升级从库配置，或增加从库数量分担读流量。</p>
+<p><strong>根因 4：无主键的表</strong></p>
+<p><strong>现象</strong>：主库有张表没有主键，ROW 格式回放时要全表扫描定位行。</p>
+<p><strong>排查</strong>：</p>
+<figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 查出所有无主键的表</span></span><br><span class="line"><span class="keyword">SELECT</span> table_schema, table_name</span><br><span class="line"><span class="keyword">FROM</span> information_schema.tables t</span><br><span class="line"><span class="keyword">WHERE</span> <span class="keyword">NOT</span> <span class="keyword">EXISTS</span> (</span><br><span class="line">    <span class="keyword">SELECT</span> <span class="number">1</span> <span class="keyword">FROM</span> information_schema.statistics s</span><br><span class="line">    <span class="keyword">WHERE</span> s.table_schema <span class="operator">=</span> t.table_schema</span><br><span class="line">      <span class="keyword">AND</span> s.table_name <span class="operator">=</span> t.table_name</span><br><span class="line">      <span class="keyword">AND</span> s.index_name <span class="operator">=</span> <span class="string">&#x27;PRIMARY&#x27;</span></span><br><span class="line">)</span><br><span class="line"><span class="keyword">AND</span> t.table_schema <span class="keyword">NOT</span> <span class="keyword">IN</span> (<span class="string">&#x27;mysql&#x27;</span>, <span class="string">&#x27;information_schema&#x27;</span>, <span class="string">&#x27;performance_schema&#x27;</span>);</span><br></pre></td></tr></table></figure>
+
+<p><strong>修复</strong>：给表加主键（用 <code>pt-online-schema-change</code> 或 gh-ost）。</p>
+<p><strong>根因 5：网络带宽</strong></p>
+<p><strong>现象</strong>：主库 binlog 产生速率 20 MB&#x2F;s，网络带宽只有 10 MB&#x2F;s。</p>
+<p><strong>排查</strong>：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">sar -n DEV 1    <span class="comment"># 查看网卡流量</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>修复</strong>：</p>
+<ul>
+<li>加大网络带宽；</li>
+<li>开启 binlog 压缩（8.0 <code>binlog_transaction_compression=ON</code>）；</li>
+<li>减少大事务。</li>
+</ul>
+<p><strong>根因 6：<code>Seconds_Behind_Source</code> 本身不准</strong></p>
+<p><strong>现象</strong>：IO 线程落后网络慢时，该字段显示 0。</p>
+<p><strong>排查</strong>：用 pt-heartbeat 确认真实延迟。</p>
+<p><strong>修复</strong>：用 pt-heartbeat 替换监控。</p>
+<h3 id="12-5-第四步：验证修复"><a href="#12-5-第四步：验证修复" class="headerlink" title="12.5 第四步：验证修复"></a>12.5 第四步：验证修复</h3><figure class="highlight sql"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 重启从库后观察并行复制</span></span><br><span class="line"><span class="keyword">SHOW</span> STATUS <span class="keyword">LIKE</span> <span class="string">&#x27;Replica_parallel%&#x27;</span>;</span><br><span class="line"><span class="comment">-- Replica_parallel_workers: 16</span></span><br><span class="line"></span><br><span class="line"><span class="comment">-- pt-heartbeat 持续监控</span></span><br><span class="line">pt<span class="operator">-</span>heartbeat <span class="comment">--monitor ...</span></span><br><span class="line"># 预期：延迟从 <span class="number">30</span>s 降到 <span class="number">1</span>s 内</span><br></pre></td></tr></table></figure>
+
+<h3 id="12-6-第五步：预防"><a href="#12-6-第五步：预防" class="headerlink" title="12.6 第五步：预防"></a>12.6 第五步：预防</h3><table>
+<thead>
+<tr>
+<th>手段</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>大事务拆批</td>
+<td>每批 &lt; 1 万行</td>
+</tr>
+<tr>
+<td>开启并行复制</td>
+<td>8.0 writeset</td>
+</tr>
+<tr>
+<td>表必须有主键</td>
+<td>建表规范</td>
+</tr>
+<tr>
+<td>用 pt-heartbeat</td>
+<td>准确监控</td>
+</tr>
+<tr>
+<td>从库配置 ≥ 主库</td>
+<td>硬件对等</td>
+</tr>
+<tr>
+<td>从库延迟告警</td>
+<td>&gt; 5s 告警，&gt; 30s 紧急</td>
+</tr>
+<tr>
+<td>读写分离延迟兜底</td>
+<td>写后读走主库</td>
+</tr>
+</tbody></table>
+<h3 id="12-7-业务层兜底"><a href="#12-7-业务层兜底" class="headerlink" title="12.7 业务层兜底"></a>12.7 业务层兜底</h3><p>即使延迟降到 1s，**”写后立即读”仍可能读到旧值**。业务层必须做：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 写操作后标记走主库</span></span><br><span class="line"><span class="meta">@Transactional</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">updateOrder</span><span class="params">(Order order)</span> &#123;</span><br><span class="line">    orderMapper.update(order);</span><br><span class="line">    MasterSlaveContext.markMaster();     <span class="comment">// 标记本请求后续读走主库</span></span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">public</span> Order <span class="title function_">getOrder</span><span class="params">(Long orderId)</span> &#123;</span><br><span class="line">    <span class="keyword">if</span> (MasterSlaveContext.isMaster()) &#123;</span><br><span class="line">        <span class="keyword">return</span> orderMapper.selectFromMaster(orderId);</span><br><span class="line">    &#125;</span><br><span class="line">    <span class="keyword">return</span> orderMapper.selectFromSlave(orderId);</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<h3 id="12-8-本节小结"><a href="#12-8-本节小结" class="headerlink" title="12.8 本节小结"></a>12.8 本节小结</h3><table>
+<thead>
+<tr>
+<th>根因</th>
+<th>排查</th>
+<th>修复</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>大事务</td>
+<td><code>innodb_trx</code> 查长事务</td>
+<td>拆批 + gh-ost</td>
+</tr>
+<tr>
+<td>单线程回放</td>
+<td><code>replica_parallel_workers</code></td>
+<td>开 8.0 writeset 并行复制</td>
+</tr>
+<tr>
+<td>从库配置弱</td>
+<td><code>top</code> &#x2F; <code>iostat</code></td>
+<td>升级硬件</td>
+</tr>
+<tr>
+<td>无主键表</td>
+<td>information_schema 查</td>
+<td>加主键</td>
+</tr>
+<tr>
+<td>网络带宽</td>
+<td><code>sar -n DEV</code></td>
+<td>加带宽 &#x2F; binlog 压缩</td>
+</tr>
+<tr>
+<td>误判断</td>
+<td>pt-heartbeat</td>
+<td>替换监控</td>
+</tr>
+</tbody></table>
+<h1 id="附录"><a href="#附录" class="headerlink" title="附录"></a>附录</h1><hr>
+<blockquote>
+<p><strong>MySQL 系列</strong>：<a href="/post/32511a71.html">架构与索引原理</a> · <a href="/post/d65d7254.html">索引实践与查询优化</a> · <a href="/post/88fb6d0c.html">事务、MVCC 与日志</a> · <a href="/post/d090a538.html">锁、死锁与 DDL</a> · <a href="/post/51687861.html">高可用与备份</a> · <a href="/post/f8f36186.html">分库分表与设计</a></p>
+</blockquote>
 
     </div>
 
@@ -1109,25 +1763,20 @@
 
     <footer class="post-footer">
           <div class="post-tags">
-              <a href="/tags/%E9%9D%A2%E8%AF%95/" rel="tag"># 面试</a>
               <a href="/tags/MySQL/" rel="tag"># MySQL</a>
-              <a href="/tags/%E5%BB%B6%E8%BF%9F/" rel="tag"># 延迟</a>
-              <a href="/tags/%E4%B8%BB%E4%BB%8E%E5%A4%8D%E5%88%B6/" rel="tag"># 主从复制</a>
-              <a href="/tags/%E9%AB%98%E5%8F%AF%E7%94%A8/" rel="tag"># 高可用</a>
-              <a href="/tags/GTID/" rel="tag"># GTID</a>
           </div>
 
         
 
           <div class="post-nav">
             <div class="post-nav-item">
-                <a href="/post/8e8e95b7.html" rel="prev" title="InnoDB 内存与刷盘：物理 IO 的钱花在哪">
-                  <i class="fa fa-angle-left"></i> InnoDB 内存与刷盘：物理 IO 的钱花在哪
+                <a href="/post/63c21b5b.html" rel="prev" title="Redis 复制、哨兵与 Cluster">
+                  <i class="fa fa-angle-left"></i> Redis 复制、哨兵与 Cluster
                 </a>
             </div>
             <div class="post-nav-item">
-                <a href="/post/f375ea2a.html" rel="next" title="备份与恢复：删库之后 30 分钟救回来">
-                  备份与恢复：删库之后 30 分钟救回来 <i class="fa fa-angle-right"></i>
+                <a href="/post/d65d7254.html" rel="next" title="MySQL 索引实践与查询优化">
+                  MySQL 索引实践与查询优化 <i class="fa fa-angle-right"></i>
                 </a>
             </div>
           </div>
@@ -1160,14 +1809,14 @@
       <i class="fa fa-chart-line"></i>
     </span>
       <span>Word count total: </span>
-    <span title="Word count total">778k</span>
+    <span title="Word count total">372k</span>
   </span>
   <span class="post-meta-item">
     <span class="post-meta-item-icon">
       <i class="fa fa-coffee"></i>
     </span>
       <span>Reading time total &asymp;</span>
-    <span title="Reading time total">47:08</span>
+    <span title="Reading time total">22:33</span>
   </span>
 </div>
   <div class="powered-by">Powered by <span class="exturl" data-url="aHR0cHM6Ly9oZXhvLmlv">Hexo</span> & <span class="exturl" data-url="aHR0cHM6Ly90aGVtZS1uZXh0LmpzLm9yZw==">NexT.Gemini</span>

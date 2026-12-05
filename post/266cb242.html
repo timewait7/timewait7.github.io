@@ -19,15 +19,16 @@
 
 <script class="next-config" data-name="main" type="application/json">{"hostname":"timewait7.github.io","root":"/","images":"/images","scheme":"Gemini","darkmode":true,"version":"8.29.0","exturl":true,"sidebar":{"position":"left","width_expanded":320,"width_dual_column":240,"display":"post","padding":18,"offset":12},"hljswrap":true,"codeblock":{"theme":{"light":"default","dark":"stackoverflow-dark"},"prism":{"light":"prism","dark":"prism-dark"},"copy_button":{"enable":true,"style":"default"},"fold":{"enable":false,"height":500},"language":false},"bookmark":{"enable":false,"color":"#222","save":"auto"},"mediumzoom":true,"pangu":false,"comments":{"style":"tabs","active":null,"storage":true,"lazyload":true,"nav":null},"stickytabs":false,"motion":{"enable":false,"async":false,"duration":200,"transition":{"menu_item":"fadeInDown","post_block":"fadeIn","post_header":"fadeInDown","post_body":"fadeInDown","coll_header":"fadeInLeft","sidebar":"fadeInUp"}},"i18n":{"placeholder":"Searching...","empty":"We didn't find any results for the search: ${query}","hits_time":"${hits} results found in ${time} ms","hits":"${hits} results found"},"path":"/search.json","localsearch":{"enable":true,"top_n_per_article":1,"unescape":true,"preload":true}}</script><script src="/js/config.js" defer></script>
 
-    <meta name="description" content="一、为什么需要限流限流的本质，是在系统容量与请求流量之间划一条明确的边界。 1.1 不做限流的三种死法mindmap   root((不做限流))     被刷爆       恶意爬虫       刷单脚本       正常用户被挤出     被秒杀打崩       流量是日常 1000 倍       连接池耗尽       系统雪崩     被下游拖死       下游只有 100 QPS">
+    <meta name="description" content="限流的难点不在算法，而在「单机限流 × N 实例」和「网关与应用双层怎么配合」。四种算法的取舍、分布式限流与降级联动，一篇讲完。  1. 一、为什么需要限流限流的本质，是在系统容量与请求流量之间划一条明确的边界。 1.1 不做限流的三种死法mindmap   root((不做限流))     被刷爆       恶意爬虫       刷单脚本       正常用户被挤出     被秒杀打崩">
 <meta property="og:type" content="article">
 <meta property="og:title" content="限流算法详解">
 <meta property="og:url" content="http://timewait7.github.io/post/266cb242.html">
 <meta property="og:site_name" content="知行栈">
-<meta property="og:description" content="一、为什么需要限流限流的本质，是在系统容量与请求流量之间划一条明确的边界。 1.1 不做限流的三种死法mindmap   root((不做限流))     被刷爆       恶意爬虫       刷单脚本       正常用户被挤出     被秒杀打崩       流量是日常 1000 倍       连接池耗尽       系统雪崩     被下游拖死       下游只有 100 QPS">
+<meta property="og:description" content="限流的难点不在算法，而在「单机限流 × N 实例」和「网关与应用双层怎么配合」。四种算法的取舍、分布式限流与降级联动，一篇讲完。  1. 一、为什么需要限流限流的本质，是在系统容量与请求流量之间划一条明确的边界。 1.1 不做限流的三种死法mindmap   root((不做限流))     被刷爆       恶意爬虫       刷单脚本       正常用户被挤出     被秒杀打崩">
 <meta property="og:locale" content="en_US">
-<meta property="article:published_time" content="2026-10-03T04:20:27.000Z">
-<meta property="article:modified_time" content="2026-10-03T04:22:32.382Z">
+<meta property="article:published_time" content="2026-12-06T04:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-06T04:00:00.000Z">
+<meta property="article:tag" content="限流">
 <meta name="twitter:card" content="summary">
 
 
@@ -130,7 +131,7 @@
 
 
 <nav class="site-nav">
-  <ul class="main-menu menu"><li class="menu-item menu-item-docs"><a href="/docs/" rel="section"><i class="fa fa-book fa-fw"></i>Docs</a></li><li class="menu-item menu-item-archives"><a href="/archives/" rel="section"><i class="fa fa-archive fa-fw"></i>Archives</a></li><li class="menu-item menu-item-categories"><a href="/categories/" rel="section"><i class="fa fa-th fa-fw"></i>Categories</a></li>
+  <ul class="main-menu menu"><li class="menu-item menu-item-docs"><a href="/docs/" rel="section" class="menu-chain-active"><i class="fa fa-book fa-fw"></i>Docs</a></li><li class="menu-item menu-item-archives"><a href="/archives/" rel="section"><i class="fa fa-archive fa-fw"></i>Archives</a></li><li class="menu-item menu-item-categories"><a href="/categories/" rel="section"><i class="fa fa-th fa-fw"></i>Categories</a></li>
       <li class="menu-item menu-item-search">
         <a role="button" class="popup-trigger"><i class="fa fa-search fa-fw"></i>Search
         </a>
@@ -181,7 +182,7 @@
       <div class="sidebar-panel-container">
         <!--noindex-->
         <div class="post-toc-wrap sidebar-panel">
-            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#%E4%B8%80%E3%80%81%E4%B8%BA%E4%BB%80%E4%B9%88%E9%9C%80%E8%A6%81%E9%99%90%E6%B5%81"><span class="nav-text">一、为什么需要限流</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#1-1-%E4%B8%8D%E5%81%9A%E9%99%90%E6%B5%81%E7%9A%84%E4%B8%89%E7%A7%8D%E6%AD%BB%E6%B3%95"><span class="nav-text">1.1 不做限流的三种死法</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-2-%E9%99%90%E6%B5%81-vs-%E5%85%B6%E4%BB%96%E7%A8%B3%E5%AE%9A%E6%80%A7%E6%89%8B%E6%AE%B5"><span class="nav-text">1.2 限流 vs 其他稳定性手段</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E4%BA%8C%E3%80%81%E5%9B%9B%E7%A7%8D%E5%9F%BA%E7%A1%80%E9%99%90%E6%B5%81%E7%AE%97%E6%B3%95%E5%AF%B9%E6%AF%94"><span class="nav-text">二、四种基础限流算法对比</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#2-1-%E7%AE%97%E6%B3%95%E6%80%BB%E8%A7%88%E5%9B%BE"><span class="nav-text">2.1 算法总览图</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-2-%E5%AF%B9%E6%AF%94%E8%A1%A8%E6%A0%BC"><span class="nav-text">2.2 对比表格</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-3-%E5%9B%9B%E7%AE%97%E6%B3%95%E6%B5%81%E9%87%8F%E6%9B%B2%E7%BA%BF%E5%AF%B9%E6%AF%94"><span class="nav-text">2.3 四算法流量曲线对比</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E4%B8%89%E3%80%81%E7%AE%97%E6%B3%95%E6%B7%B1%E5%BA%A6%E5%89%96%E6%9E%90"><span class="nav-text">三、算法深度剖析</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#3-1-%E5%9B%BA%E5%AE%9A%E7%AA%97%E5%8F%A3%E8%AE%A1%E6%95%B0%E5%99%A8"><span class="nav-text">3.1 固定窗口计数器</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#%E5%8E%9F%E7%90%86%E5%9B%BE"><span class="nav-text">原理图</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E4%BC%AA%E4%BB%A3%E7%A0%81"><span class="nav-text">伪代码</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E8%87%B4%E5%91%BD%E7%BC%BA%E9%99%B7%EF%BC%9A%E7%AA%97%E5%8F%A3%E8%BE%B9%E7%95%8C%E9%97%AE%E9%A2%98"><span class="nav-text">致命缺陷：窗口边界问题</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-2-%E6%BB%91%E5%8A%A8%E7%AA%97%E5%8F%A3"><span class="nav-text">3.2 滑动窗口</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#%E5%8E%9F%E7%90%86%E5%9B%BE-1"><span class="nav-text">原理图</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E6%96%B9%E5%BC%8F%E4%B8%80%EF%BC%9A%E7%B2%BE%E7%A1%AE%E6%97%B6%E9%97%B4%E6%88%B3%EF%BC%88%E5%86%85%E5%AD%98%E9%AB%98%EF%BC%89"><span class="nav-text">方式一：精确时间戳（内存高）</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E6%96%B9%E5%BC%8F%E4%BA%8C%EF%BC%9A%E5%88%86%E6%A1%B6%E7%BB%9F%E8%AE%A1%EF%BC%88%E6%8A%98%E4%B8%AD%E6%96%B9%E6%A1%88%EF%BC%89"><span class="nav-text">方式二：分桶统计（折中方案）</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-3-%E6%BC%8F%E6%A1%B6"><span class="nav-text">3.3 漏桶</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#%E5%8E%9F%E7%90%86%E5%9B%BE-2"><span class="nav-text">原理图</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E6%A0%B8%E5%BF%83%E7%89%B9%E5%BE%81"><span class="nav-text">核心特征</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E4%BC%AA%E4%BB%A3%E7%A0%81-1"><span class="nav-text">伪代码</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E6%97%B6%E5%BA%8F%E5%9B%BE"><span class="nav-text">时序图</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E9%80%82%E7%94%A8%E5%9C%BA%E6%99%AF"><span class="nav-text">适用场景</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E7%BC%BA%E7%82%B9"><span class="nav-text">缺点</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-4-%E4%BB%A4%E7%89%8C%E6%A1%B6"><span class="nav-text">3.4 令牌桶</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#%E5%8E%9F%E7%90%86%E5%9B%BE-3"><span class="nav-text">原理图</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E4%B8%8E%E6%BC%8F%E6%A1%B6%E7%9A%84%E6%9C%AC%E8%B4%A8%E5%8C%BA%E5%88%AB"><span class="nav-text">与漏桶的本质区别</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E4%BC%AA%E4%BB%A3%E7%A0%81-2"><span class="nav-text">伪代码</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E4%BB%A4%E7%89%8C%E8%A1%A5%E5%85%85%E8%BF%87%E7%A8%8B%EF%BC%88%E6%83%B0%E6%80%A7%E8%A1%A5%E5%85%85%EF%BC%89"><span class="nav-text">令牌补充过程（惰性补充）</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E5%85%B3%E9%94%AE%E8%AE%BE%E8%AE%A1%E7%82%B9"><span class="nav-text">关键设计点</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E5%8F%82%E6%95%B0%E7%A4%BA%E4%BE%8B"><span class="nav-text">参数示例</span></a></li></ol></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%9B%9B%E3%80%81%E4%B8%BA%E4%BB%80%E4%B9%88%E7%A7%92%E6%9D%80%E9%80%89%E4%BB%A4%E7%89%8C%E6%A1%B6"><span class="nav-text">四、为什么秒杀选令牌桶</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#4-1-%E5%90%84%E7%AE%97%E6%B3%95%E5%9C%A8%E7%A7%92%E6%9D%80%E5%9C%BA%E6%99%AF%E7%9A%84%E8%A1%A8%E7%8E%B0"><span class="nav-text">4.1 各算法在秒杀场景的表现</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-2-%E4%BB%A4%E7%89%8C%E6%A1%B6%E7%9A%84%E7%A7%92%E6%9D%80%E7%AD%96%E7%95%A5"><span class="nav-text">4.2 令牌桶的秒杀策略</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-3-%E7%A7%92%E6%9D%80%E5%AE%8C%E6%95%B4%E9%93%BE%E8%B7%AF%E4%B8%AD%E7%9A%84%E9%99%90%E6%B5%81%E4%BD%8D%E7%BD%AE"><span class="nav-text">4.3 秒杀完整链路中的限流位置</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E4%BA%94%E3%80%81%E5%88%86%E5%B8%83%E5%BC%8F%E9%99%90%E6%B5%81%EF%BC%9A%E5%8D%95%E6%9C%BA%E9%99%90%E6%B5%81-%C3%97-N-%E5%AE%9E%E4%BE%8B-%E7%81%BE%E9%9A%BE"><span class="nav-text">五、分布式限流：单机限流 × N 实例 &#x3D; 灾难</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#5-1-%E9%97%AE%E9%A2%98%E6%9C%AC%E8%B4%A8"><span class="nav-text">5.1 问题本质</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-2-%E5%88%86%E5%B8%83%E5%BC%8F%E9%99%90%E6%B5%81%E6%96%B9%E6%A1%88%E5%AF%B9%E6%AF%94"><span class="nav-text">5.2 分布式限流方案对比</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-3-Redis-Lua-%E7%9A%84%E5%8E%9F%E5%AD%90%E6%80%A7"><span class="nav-text">5.3 Redis + Lua 的原子性</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%85%AD%E3%80%81%E7%BD%91%E5%85%B3%E5%B1%82-%E5%BA%94%E7%94%A8%E5%B1%82%E5%8F%8C%E5%B1%82%E9%99%90%E6%B5%81"><span class="nav-text">六、网关层 + 应用层双层限流</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#6-1-%E5%88%86%E5%B1%82%E6%9E%B6%E6%9E%84%E5%9B%BE"><span class="nav-text">6.1 分层架构图</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-2-%E4%B8%BA%E4%BB%80%E4%B9%88%E9%9C%80%E8%A6%81%E5%8F%8C%E5%B1%82"><span class="nav-text">6.2 为什么需要双层</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-3-%E7%BD%91%E5%85%B3%E5%B1%82%E5%AE%9E%E7%8E%B0%E7%A4%BA%E4%BE%8B%EF%BC%88Nginx%EF%BC%89"><span class="nav-text">6.3 网关层实现示例（Nginx）</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E4%B8%83%E3%80%81%E5%8A%A8%E6%89%8B%E5%AE%9E%E7%8E%B0"><span class="nav-text">七、动手实现</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#7-1-%E6%89%8B%E5%86%99%E4%BB%A4%E7%89%8C%E6%A1%B6%EF%BC%88%E5%8D%95%E6%9C%BA%E7%89%88%EF%BC%89"><span class="nav-text">7.1 手写令牌桶（单机版）</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-2-Redis-Lua-%E5%88%86%E5%B8%83%E5%BC%8F%E4%BB%A4%E7%89%8C%E6%A1%B6"><span class="nav-text">7.2 Redis + Lua 分布式令牌桶</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-3-Spring-%E6%8B%A6%E6%88%AA%E5%99%A8%E8%90%BD%E5%9C%B0"><span class="nav-text">7.3 Spring 拦截器落地</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#7-3-1-%E6%B3%A8%E8%A7%A3%E5%AE%9A%E4%B9%89"><span class="nav-text">7.3.1 注解定义</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#7-3-2-%E6%8B%A6%E6%88%AA%E5%99%A8"><span class="nav-text">7.3.2 拦截器</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#7-3-3-%E8%AF%B7%E6%B1%82%E5%A4%84%E7%90%86%E6%97%B6%E5%BA%8F%E5%9B%BE"><span class="nav-text">7.3.3 请求处理时序图</span></a></li></ol></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%85%AB%E3%80%81%E9%99%90%E6%B5%81%E4%B8%8E%E9%99%8D%E7%BA%A7%E7%9A%84%E8%81%94%E5%8A%A8"><span class="nav-text">八、限流与降级的联动</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#8-1-%E6%A0%B8%E5%BF%83%E7%90%86%E5%BF%B5"><span class="nav-text">8.1 核心理念</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-2-%E5%9B%A0%E6%9E%9C%E9%93%BE%E6%B5%81%E7%A8%8B%E5%9B%BE"><span class="nav-text">8.2 因果链流程图</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-3-%E5%AE%9E%E7%8E%B0%E6%80%9D%E8%B7%AF"><span class="nav-text">8.3 实现思路</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-4-%E5%85%B3%E9%94%AE%E5%8E%9F%E5%88%99"><span class="nav-text">8.4 关键原则</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E4%B9%9D%E3%80%81%E7%94%9F%E4%BA%A7%E5%AE%9E%E8%B7%B5-Checklist"><span class="nav-text">九、生产实践 Checklist</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#9-1-%E9%99%90%E6%B5%81%E7%BB%B4%E5%BA%A6%E8%AE%BE%E8%AE%A1"><span class="nav-text">9.1 限流维度设计</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-2-%E5%8F%82%E6%95%B0%E8%B0%83%E4%BC%98"><span class="nav-text">9.2 参数调优</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-3-%E5%B8%B8%E8%A7%81%E5%9D%91"><span class="nav-text">9.3 常见坑</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-4-%E7%9B%91%E6%8E%A7%E6%8C%87%E6%A0%87"><span class="nav-text">9.4 监控指标</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-5-%E9%99%8D%E7%BA%A7%E9%A2%84%E6%A1%88"><span class="nav-text">9.5 降级预案</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E5%8D%81%E3%80%81%E5%B8%B8%E8%A7%81%E9%9D%A2%E8%AF%95%E9%97%AE%E9%A2%98"><span class="nav-text">十、常见面试问题</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#Q1%EF%BC%9A%E5%9B%BA%E5%AE%9A%E7%AA%97%E5%8F%A3%E7%9A%84%E8%BE%B9%E7%95%8C%E9%97%AE%E9%A2%98%E6%80%8E%E4%B9%88%E8%A7%A3%E5%86%B3%EF%BC%9F"><span class="nav-text">Q1：固定窗口的边界问题怎么解决？</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#Q2%EF%BC%9A%E6%BC%8F%E6%A1%B6%E5%92%8C%E4%BB%A4%E7%89%8C%E6%A1%B6%E7%9A%84%E6%9C%AC%E8%B4%A8%E5%8C%BA%E5%88%AB%EF%BC%9F"><span class="nav-text">Q2：漏桶和令牌桶的本质区别？</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#Q3%EF%BC%9A%E5%88%86%E5%B8%83%E5%BC%8F%E9%99%90%E6%B5%81%E6%80%8E%E4%B9%88%E4%BF%9D%E8%AF%81%E6%80%BB%E9%87%8F%EF%BC%9F"><span class="nav-text">Q3：分布式限流怎么保证总量？</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#Q4%EF%BC%9A%E4%BB%A4%E7%89%8C%E6%A1%B6%E7%9A%84%E4%BB%A4%E7%89%8C%E4%B8%BA%E4%BB%80%E4%B9%88%E8%A6%81%E6%83%B0%E6%80%A7%E8%A1%A5%E5%85%85%EF%BC%9F"><span class="nav-text">Q4：令牌桶的令牌为什么要惰性补充？</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#Q5%EF%BC%9A%E9%99%90%E6%B5%81%E5%92%8C%E7%86%94%E6%96%AD%E7%9A%84%E5%8C%BA%E5%88%AB%EF%BC%9F"><span class="nav-text">Q5：限流和熔断的区别？</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#Q6%EF%BC%9A%E9%99%90%E6%B5%81%E9%98%88%E5%80%BC%E6%80%8E%E4%B9%88%E5%AE%9A%EF%BC%9F"><span class="nav-text">Q6：限流阈值怎么定？</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#Q7%EF%BC%9A%E9%99%90%E6%B5%81%E6%8B%A6%E6%88%AA%E5%99%A8%E4%B8%BA%E4%BB%80%E4%B9%88%E7%94%A8-ThreadLocal-%E8%AE%B0%E5%BD%95%E5%BC%80%E5%A7%8B%E6%97%B6%E9%97%B4%EF%BC%9F"><span class="nav-text">Q7：限流拦截器为什么用 ThreadLocal 记录开始时间？</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#Q8%EF%BC%9A%E4%B8%BA%E4%BB%80%E4%B9%88-429-%E5%93%8D%E5%BA%94%E8%A6%81%E5%B8%A6-Retry-After%EF%BC%9F"><span class="nav-text">Q8：为什么 429 响应要带 Retry-After？</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E9%99%84%E5%BD%95%EF%BC%9A%E7%AE%97%E6%B3%95%E9%80%89%E6%8B%A9%E5%86%B3%E7%AD%96%E6%A0%91"><span class="nav-text">附录：算法选择决策树</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#%E6%A0%B8%E5%BF%83%E8%AE%B0%E5%BF%86%E7%82%B9"><span class="nav-text">核心记忆点</span></a></li></ol></div>
+            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#1-%E4%B8%80%E3%80%81%E4%B8%BA%E4%BB%80%E4%B9%88%E9%9C%80%E8%A6%81%E9%99%90%E6%B5%81"><span class="nav-text">1. 一、为什么需要限流</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#1-1-%E4%B8%8D%E5%81%9A%E9%99%90%E6%B5%81%E7%9A%84%E4%B8%89%E7%A7%8D%E6%AD%BB%E6%B3%95"><span class="nav-text">1.1 不做限流的三种死法</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-2-%E9%99%90%E6%B5%81-vs-%E5%85%B6%E4%BB%96%E7%A8%B3%E5%AE%9A%E6%80%A7%E6%89%8B%E6%AE%B5"><span class="nav-text">1.2 限流 vs 其他稳定性手段</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#2-%E4%BA%8C%E3%80%81%E5%9B%9B%E7%A7%8D%E5%9F%BA%E7%A1%80%E9%99%90%E6%B5%81%E7%AE%97%E6%B3%95%E5%AF%B9%E6%AF%94"><span class="nav-text">2. 二、四种基础限流算法对比</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#2-1-%E7%AE%97%E6%B3%95%E6%80%BB%E8%A7%88%E5%9B%BE"><span class="nav-text">2.1 算法总览图</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-2-%E5%AF%B9%E6%AF%94%E8%A1%A8%E6%A0%BC"><span class="nav-text">2.2 对比表格</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-3-%E5%9B%9B%E7%AE%97%E6%B3%95%E6%B5%81%E9%87%8F%E6%9B%B2%E7%BA%BF%E5%AF%B9%E6%AF%94"><span class="nav-text">2.3 四算法流量曲线对比</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#3-%E4%B8%89%E3%80%81%E7%AE%97%E6%B3%95%E6%B7%B1%E5%BA%A6%E5%89%96%E6%9E%90"><span class="nav-text">3. 三、算法深度剖析</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#3-1-%E5%9B%BA%E5%AE%9A%E7%AA%97%E5%8F%A3%E8%AE%A1%E6%95%B0%E5%99%A8"><span class="nav-text">3.1 固定窗口计数器</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#%E5%8E%9F%E7%90%86%E5%9B%BE"><span class="nav-text">原理图</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E4%BC%AA%E4%BB%A3%E7%A0%81"><span class="nav-text">伪代码</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E8%87%B4%E5%91%BD%E7%BC%BA%E9%99%B7%EF%BC%9A%E7%AA%97%E5%8F%A3%E8%BE%B9%E7%95%8C%E9%97%AE%E9%A2%98"><span class="nav-text">致命缺陷：窗口边界问题</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-2-%E6%BB%91%E5%8A%A8%E7%AA%97%E5%8F%A3"><span class="nav-text">3.2 滑动窗口</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#%E5%8E%9F%E7%90%86%E5%9B%BE-1"><span class="nav-text">原理图</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E6%96%B9%E5%BC%8F%E4%B8%80%EF%BC%9A%E7%B2%BE%E7%A1%AE%E6%97%B6%E9%97%B4%E6%88%B3%EF%BC%88%E5%86%85%E5%AD%98%E9%AB%98%EF%BC%89"><span class="nav-text">方式一：精确时间戳（内存高）</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E6%96%B9%E5%BC%8F%E4%BA%8C%EF%BC%9A%E5%88%86%E6%A1%B6%E7%BB%9F%E8%AE%A1%EF%BC%88%E6%8A%98%E4%B8%AD%E6%96%B9%E6%A1%88%EF%BC%89"><span class="nav-text">方式二：分桶统计（折中方案）</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-3-%E6%BC%8F%E6%A1%B6"><span class="nav-text">3.3 漏桶</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#%E5%8E%9F%E7%90%86%E5%9B%BE-2"><span class="nav-text">原理图</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E6%A0%B8%E5%BF%83%E7%89%B9%E5%BE%81"><span class="nav-text">核心特征</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E4%BC%AA%E4%BB%A3%E7%A0%81-1"><span class="nav-text">伪代码</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E6%97%B6%E5%BA%8F%E5%9B%BE"><span class="nav-text">时序图</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E9%80%82%E7%94%A8%E5%9C%BA%E6%99%AF"><span class="nav-text">适用场景</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E7%BC%BA%E7%82%B9"><span class="nav-text">缺点</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#3-4-%E4%BB%A4%E7%89%8C%E6%A1%B6"><span class="nav-text">3.4 令牌桶</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#%E5%8E%9F%E7%90%86%E5%9B%BE-3"><span class="nav-text">原理图</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E4%B8%8E%E6%BC%8F%E6%A1%B6%E7%9A%84%E6%9C%AC%E8%B4%A8%E5%8C%BA%E5%88%AB"><span class="nav-text">与漏桶的本质区别</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E4%BC%AA%E4%BB%A3%E7%A0%81-2"><span class="nav-text">伪代码</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E4%BB%A4%E7%89%8C%E8%A1%A5%E5%85%85%E8%BF%87%E7%A8%8B%EF%BC%88%E6%83%B0%E6%80%A7%E8%A1%A5%E5%85%85%EF%BC%89"><span class="nav-text">令牌补充过程（惰性补充）</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E5%85%B3%E9%94%AE%E8%AE%BE%E8%AE%A1%E7%82%B9"><span class="nav-text">关键设计点</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#%E5%8F%82%E6%95%B0%E7%A4%BA%E4%BE%8B"><span class="nav-text">参数示例</span></a></li></ol></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#4-%E5%9B%9B%E3%80%81%E4%B8%BA%E4%BB%80%E4%B9%88%E7%A7%92%E6%9D%80%E9%80%89%E4%BB%A4%E7%89%8C%E6%A1%B6"><span class="nav-text">4. 四、为什么秒杀选令牌桶</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#4-1-%E5%90%84%E7%AE%97%E6%B3%95%E5%9C%A8%E7%A7%92%E6%9D%80%E5%9C%BA%E6%99%AF%E7%9A%84%E8%A1%A8%E7%8E%B0"><span class="nav-text">4.1 各算法在秒杀场景的表现</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-2-%E4%BB%A4%E7%89%8C%E6%A1%B6%E7%9A%84%E7%A7%92%E6%9D%80%E7%AD%96%E7%95%A5"><span class="nav-text">4.2 令牌桶的秒杀策略</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-3-%E7%A7%92%E6%9D%80%E5%AE%8C%E6%95%B4%E9%93%BE%E8%B7%AF%E4%B8%AD%E7%9A%84%E9%99%90%E6%B5%81%E4%BD%8D%E7%BD%AE"><span class="nav-text">4.3 秒杀完整链路中的限流位置</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#5-%E4%BA%94%E3%80%81%E5%88%86%E5%B8%83%E5%BC%8F%E9%99%90%E6%B5%81%EF%BC%9A%E5%8D%95%E6%9C%BA%E9%99%90%E6%B5%81-%C3%97-N-%E5%AE%9E%E4%BE%8B-%E7%81%BE%E9%9A%BE"><span class="nav-text">5. 五、分布式限流：单机限流 × N 实例 &#x3D; 灾难</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#5-1-%E9%97%AE%E9%A2%98%E6%9C%AC%E8%B4%A8"><span class="nav-text">5.1 问题本质</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-2-%E5%88%86%E5%B8%83%E5%BC%8F%E9%99%90%E6%B5%81%E6%96%B9%E6%A1%88%E5%AF%B9%E6%AF%94"><span class="nav-text">5.2 分布式限流方案对比</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-3-Redis-Lua-%E7%9A%84%E5%8E%9F%E5%AD%90%E6%80%A7"><span class="nav-text">5.3 Redis + Lua 的原子性</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#6-%E5%85%AD%E3%80%81%E7%BD%91%E5%85%B3%E5%B1%82-%E5%BA%94%E7%94%A8%E5%B1%82%E5%8F%8C%E5%B1%82%E9%99%90%E6%B5%81"><span class="nav-text">6. 六、网关层 + 应用层双层限流</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#6-1-%E5%88%86%E5%B1%82%E6%9E%B6%E6%9E%84%E5%9B%BE"><span class="nav-text">6.1 分层架构图</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-2-%E4%B8%BA%E4%BB%80%E4%B9%88%E9%9C%80%E8%A6%81%E5%8F%8C%E5%B1%82"><span class="nav-text">6.2 为什么需要双层</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-3-%E7%BD%91%E5%85%B3%E5%B1%82%E5%AE%9E%E7%8E%B0%E7%A4%BA%E4%BE%8B%EF%BC%88Nginx%EF%BC%89"><span class="nav-text">6.3 网关层实现示例（Nginx）</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#7-%E5%85%AB%E3%80%81%E9%99%90%E6%B5%81%E4%B8%8E%E9%99%8D%E7%BA%A7%E7%9A%84%E8%81%94%E5%8A%A8"><span class="nav-text">7. 八、限流与降级的联动</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#7-1-%E6%A0%B8%E5%BF%83%E7%90%86%E5%BF%B5"><span class="nav-text">7.1 核心理念</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-2-%E5%9B%A0%E6%9E%9C%E9%93%BE%E6%B5%81%E7%A8%8B%E5%9B%BE"><span class="nav-text">7.2 因果链流程图</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-3-%E5%AE%9E%E7%8E%B0%E6%80%9D%E8%B7%AF"><span class="nav-text">7.3 实现思路</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-4-%E5%85%B3%E9%94%AE%E5%8E%9F%E5%88%99"><span class="nav-text">7.4 关键原则</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#8-%E4%B9%9D%E3%80%81%E7%94%9F%E4%BA%A7%E5%AE%9E%E8%B7%B5-Checklist"><span class="nav-text">8. 九、生产实践 Checklist</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#8-1-%E9%99%90%E6%B5%81%E7%BB%B4%E5%BA%A6%E8%AE%BE%E8%AE%A1"><span class="nav-text">8.1 限流维度设计</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-2-%E5%8F%82%E6%95%B0%E8%B0%83%E4%BC%98"><span class="nav-text">8.2 参数调优</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-3-%E5%B8%B8%E8%A7%81%E5%9D%91"><span class="nav-text">8.3 常见坑</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-4-%E7%9B%91%E6%8E%A7%E6%8C%87%E6%A0%87"><span class="nav-text">8.4 监控指标</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-5-%E9%99%8D%E7%BA%A7%E9%A2%84%E6%A1%88"><span class="nav-text">8.5 降级预案</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#9-%E5%8D%81%E3%80%81%E5%B8%B8%E8%A7%81%E9%9D%A2%E8%AF%95%E9%97%AE%E9%A2%98"><span class="nav-text">9. 十、常见面试问题</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#9-1-Q1%EF%BC%9A%E5%9B%BA%E5%AE%9A%E7%AA%97%E5%8F%A3%E7%9A%84%E8%BE%B9%E7%95%8C%E9%97%AE%E9%A2%98%E6%80%8E%E4%B9%88%E8%A7%A3%E5%86%B3%EF%BC%9F"><span class="nav-text">9.1 Q1：固定窗口的边界问题怎么解决？</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-2-Q2%EF%BC%9A%E6%BC%8F%E6%A1%B6%E5%92%8C%E4%BB%A4%E7%89%8C%E6%A1%B6%E7%9A%84%E6%9C%AC%E8%B4%A8%E5%8C%BA%E5%88%AB%EF%BC%9F"><span class="nav-text">9.2 Q2：漏桶和令牌桶的本质区别？</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-3-Q3%EF%BC%9A%E5%88%86%E5%B8%83%E5%BC%8F%E9%99%90%E6%B5%81%E6%80%8E%E4%B9%88%E4%BF%9D%E8%AF%81%E6%80%BB%E9%87%8F%EF%BC%9F"><span class="nav-text">9.3 Q3：分布式限流怎么保证总量？</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-4-Q4%EF%BC%9A%E4%BB%A4%E7%89%8C%E6%A1%B6%E7%9A%84%E4%BB%A4%E7%89%8C%E4%B8%BA%E4%BB%80%E4%B9%88%E8%A6%81%E6%83%B0%E6%80%A7%E8%A1%A5%E5%85%85%EF%BC%9F"><span class="nav-text">9.4 Q4：令牌桶的令牌为什么要惰性补充？</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-5-Q5%EF%BC%9A%E9%99%90%E6%B5%81%E5%92%8C%E7%86%94%E6%96%AD%E7%9A%84%E5%8C%BA%E5%88%AB%EF%BC%9F"><span class="nav-text">9.5 Q5：限流和熔断的区别？</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-6-Q6%EF%BC%9A%E9%99%90%E6%B5%81%E9%98%88%E5%80%BC%E6%80%8E%E4%B9%88%E5%AE%9A%EF%BC%9F"><span class="nav-text">9.6 Q6：限流阈值怎么定？</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-7-Q7%EF%BC%9A%E9%99%90%E6%B5%81%E6%8B%A6%E6%88%AA%E5%99%A8%E4%B8%BA%E4%BB%80%E4%B9%88%E7%94%A8-ThreadLocal-%E8%AE%B0%E5%BD%95%E5%BC%80%E5%A7%8B%E6%97%B6%E9%97%B4%EF%BC%9F"><span class="nav-text">9.7 Q7：限流拦截器为什么用 ThreadLocal 记录开始时间？</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-8-Q8%EF%BC%9A%E4%B8%BA%E4%BB%80%E4%B9%88-429-%E5%93%8D%E5%BA%94%E8%A6%81%E5%B8%A6-Retry-After%EF%BC%9F"><span class="nav-text">9.8 Q8：为什么 429 响应要带 Retry-After？</span></a></li></ol></li></ol></div>
         </div>
         <!--/noindex-->
 
@@ -194,18 +195,18 @@
   <nav class="site-state">
       <div class="site-state-item site-state-posts">
         <a href="/archives/">
-          <span class="site-state-item-count">116</span>
+          <span class="site-state-item-count">49</span>
           <span class="site-state-item-name">posts</span>
         </a>
       </div>
       <div class="site-state-item site-state-categories">
           <a href="/categories/">
-        <span class="site-state-item-count">14</span>
+        <span class="site-state-item-count">13</span>
         <span class="site-state-item-name">categories</span></a>
       </div>
       <div class="site-state-item site-state-tags">
           <a href="/tags/">
-        <span class="site-state-item-count">205</span>
+        <span class="site-state-item-count">44</span>
         <span class="site-state-item-name">tags</span></a>
       </div>
   </nav>
@@ -259,10 +260,13 @@
   </div>
   <ul class="popular-posts">
     <li class="popular-posts-item">
-      <a class="popular-posts-link" href="/post/4e153c5e.html" rel="bookmark">
-        <time class="popular-posts-time">2025-07-26</time>
-        <br>
-      JVM 原理与调优
+      <a class="popular-posts-link" href="/" rel="bookmark">
+      
+      </a>
+    </li>
+    <li class="popular-posts-item">
+      <a class="popular-posts-link" href="/" rel="bookmark">
+      
       </a>
     </li>
     <li class="popular-posts-item">
@@ -273,17 +277,10 @@
       </a>
     </li>
     <li class="popular-posts-item">
-      <a class="popular-posts-link" href="/post/ffd9df8b.html" rel="bookmark">
-        <time class="popular-posts-time">2026-10-24</time>
+      <a class="popular-posts-link" href="/post/6a7a58b3.html" rel="bookmark">
+        <time class="popular-posts-time">2026-12-06</time>
         <br>
-      一条 SQL 的六层成本账：架构不是画流程图
-      </a>
-    </li>
-    <li class="popular-posts-item">
-      <a class="popular-posts-link" href="/post/1d7a96da.html" rel="bookmark">
-        <time class="popular-posts-time">2026-10-25</time>
-        <br>
-      缓存三大问题：穿透、击穿、雪崩的量化与解法
+      Redis 单线程、持久化与原子性
       </a>
     </li>
   </ul>
@@ -297,6 +294,76 @@
     </div>
 
     <div class="main-inner post posts-expand">
+    <ul class="sub-menu menu">
+      
+  <li class="menu-item menu-item-后端开发"><a href="/docs/nav/backend-dev-nav.html" rel="section" class="menu-chain-active"><i class="fa fa-code fa-fw"></i>后端开发</a></li>
+
+
+      
+  <li class="menu-item menu-item-工程效率"><a href="/docs/nav/engineering-nav.html" rel="section"><i class="fa fa-toolbox fa-fw"></i>工程效率</a></li>
+
+
+      
+  <li class="menu-item menu-item-ai-学习"><a href="/docs/nav/ai-learning-nav.html" rel="section"><i class="fa fa-robot fa-fw"></i>AI 学习</a></li>
+
+
+      
+  <li class="menu-item menu-item-misc"><a href="/docs/nav/misc-nav.html" rel="section"><i class="fa fa-box fa-fw"></i>Misc</a></li>
+
+
+    </ul>
+    <ul class="sub-menu menu">
+      
+  <li class="menu-item menu-item-计算机基础"><a href="/docs/nav/cs-foundation-nav.html" rel="section"><i class="fa fa-desktop fa-fw"></i>计算机基础</a></li>
+
+
+      
+  <li class="menu-item menu-item-java"><a href="/docs/nav/java-nav.html" rel="section"><i class="fa fa-coffee fa-fw"></i>Java</a></li>
+
+
+      
+  <li class="menu-item menu-item-网络与-io"><a href="/docs/nav/network-nav.html" rel="section"><i class="fa fa-globe fa-fw"></i>网络与 IO</a></li>
+
+
+      
+  <li class="menu-item menu-item-框架"><a href="/docs/nav/framework-nav.html" rel="section"><i class="fa fa-th-large fa-fw"></i>框架</a></li>
+
+
+      
+  <li class="menu-item menu-item-数据存储"><a href="/docs/nav/data-storage-nav.html" rel="section"><i class="fa fa-hdd fa-fw"></i>数据存储</a></li>
+
+
+      
+  <li class="menu-item menu-item-分布式与中间件"><a href="/docs/nav/distributed-nav.html" rel="section" class="menu-chain-active"><i class="fa fa-sitemap fa-fw"></i>分布式与中间件</a></li>
+
+
+      
+  <li class="menu-item menu-item-系统设计"><a href="/docs/nav/system-design-nav.html" rel="section"><i class="fa fa-pencil-ruler fa-fw"></i>系统设计</a></li>
+
+
+    </ul>
+    <ul class="sub-menu menu">
+      
+  <li class="menu-item menu-item-分布式理论与分布式事务"><a href="/post/9787b587.html" rel="section"><i class="fa fa-file-text fa-fw"></i>分布式理论与分布式事务</a></li>
+
+
+      
+  <li class="menu-item menu-item-消息队列：kafka-与-rocketmq"><a href="/post/688e2513.html" rel="section"><i class="fa fa-file-text fa-fw"></i>消息队列：Kafka 与 RocketMQ</a></li>
+
+
+      
+  <li class="menu-item menu-item-rpc-与协调：dubbo-与-zookeeper"><a href="/post/f6253398.html" rel="section"><i class="fa fa-file-text fa-fw"></i>RPC 与协调：Dubbo 与 ZooKeeper</a></li>
+
+
+      
+  <li class="menu-item menu-item-微服务治理：spring-cloud-alibaba"><a href="/post/microservices-2025.html" rel="section"><i class="fa fa-file-text fa-fw"></i>微服务治理：Spring Cloud Alibaba</a></li>
+
+
+      
+  <li class="menu-item menu-item-限流算法详解"><a href="/post/266cb242.html" rel="section"><i class="fa fa-file-text fa-fw"></i>限流算法详解</a></li>
+
+
+    </ul>
 
 
   
@@ -336,7 +403,16 @@
       </span>
       <span class="post-meta-item-text">Posted on</span>
 
-      <time title="Created: 2026-10-03 12:20:27" itemprop="dateCreated datePublished" datetime="2026-10-03T12:20:27+08:00">2026-10-03</time>
+      <time title="Created: 2026-12-06 12:00:00" itemprop="dateCreated datePublished" datetime="2026-12-06T12:00:00+08:00">2026-12-06</time>
+    </span>
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-folder"></i>
+      </span>
+      <span class="post-meta-item-text">In</span>
+        <span itemprop="about" itemscope itemtype="http://schema.org/Thing">
+          <a href="/categories/%E5%88%86%E5%B8%83%E5%BC%8F%E4%B8%8E%E4%B8%AD%E9%97%B4%E4%BB%B6/" itemprop="url" rel="index"><span itemprop="name">分布式与中间件</span></a>
+        </span>
     </span>
 
   
@@ -346,14 +422,14 @@
         <i class="far fa-file-word"></i>
       </span>
       <span class="post-meta-item-text">Word count in article: </span>
-      <span>6.5k</span>
+      <span>5.5k</span>
     </span>
     <span class="post-meta-item" title="Reading time">
       <span class="post-meta-item-icon">
         <i class="far fa-clock"></i>
       </span>
       <span class="post-meta-item-text">Reading time &asymp;</span>
-      <span>24 mins.</span>
+      <span>20 mins.</span>
     </span>
 </div>
 
@@ -363,7 +439,10 @@
     
     
     
-    <div class="post-body" itemprop="articleBody"><h2 id="一、为什么需要限流"><a href="#一、为什么需要限流" class="headerlink" title="一、为什么需要限流"></a>一、为什么需要限流</h2><p>限流的本质，是<strong>在系统容量与请求流量之间划一条明确的边界</strong>。</p>
+    <div class="post-body" itemprop="articleBody"><blockquote>
+<p>限流的难点不在算法，而在「单机限流 × N 实例」和「网关与应用双层怎么配合」。四种算法的取舍、分布式限流与降级联动，一篇讲完。</p>
+</blockquote>
+<h2 id="1-一、为什么需要限流"><a href="#1-一、为什么需要限流" class="headerlink" title="1. 一、为什么需要限流"></a>1. 一、为什么需要限流</h2><p>限流的本质，是<strong>在系统容量与请求流量之间划一条明确的边界</strong>。</p>
 <h3 id="1-1-不做限流的三种死法"><a href="#1-1-不做限流的三种死法" class="headerlink" title="1.1 不做限流的三种死法"></a>1.1 不做限流的三种死法</h3><pre class="mermaid">mindmap
   root((不做限流))
     被刷爆
@@ -422,7 +501,7 @@
 <p>一句话：<strong>限流是”预先划定的容量”，降级是”故障时的保底”，熔断是”故障后的止损”，隔离是”故障前的预案”。</strong></p>
 </blockquote>
 <hr>
-<h2 id="二、四种基础限流算法对比"><a href="#二、四种基础限流算法对比" class="headerlink" title="二、四种基础限流算法对比"></a>二、四种基础限流算法对比</h2><h3 id="2-1-算法总览图"><a href="#2-1-算法总览图" class="headerlink" title="2.1 算法总览图"></a>2.1 算法总览图</h3><pre class="mermaid">flowchart TB
+<h2 id="2-二、四种基础限流算法对比"><a href="#2-二、四种基础限流算法对比" class="headerlink" title="2. 二、四种基础限流算法对比"></a>2. 二、四种基础限流算法对比</h2><h3 id="2-1-算法总览图"><a href="#2-1-算法总览图" class="headerlink" title="2.1 算法总览图"></a>2.1 算法总览图</h3><pre class="mermaid">flowchart TB
     subgraph FW[固定窗口]
         FW1[时间切成固定窗口] --> FW2[窗口内计数]
         FW2 --> FW3[超限拒绝]
@@ -495,7 +574,7 @@
 <li><strong>固定窗口 vs 滑动窗口</strong>：前者是后者的粗糙近似，后者精度更高但内存开销大。</li>
 </ul>
 <hr>
-<h2 id="三、算法深度剖析"><a href="#三、算法深度剖析" class="headerlink" title="三、算法深度剖析"></a>三、算法深度剖析</h2><h3 id="3-1-固定窗口计数器"><a href="#3-1-固定窗口计数器" class="headerlink" title="3.1 固定窗口计数器"></a>3.1 固定窗口计数器</h3><h4 id="原理图"><a href="#原理图" class="headerlink" title="原理图"></a>原理图</h4><pre class="mermaid">flowchart LR
+<h2 id="3-三、算法深度剖析"><a href="#3-三、算法深度剖析" class="headerlink" title="3. 三、算法深度剖析"></a>3. 三、算法深度剖析</h2><h3 id="3-1-固定窗口计数器"><a href="#3-1-固定窗口计数器" class="headerlink" title="3.1 固定窗口计数器"></a>3.1 固定窗口计数器</h3><h4 id="原理图"><a href="#原理图" class="headerlink" title="原理图"></a>原理图</h4><pre class="mermaid">flowchart LR
     subgraph T["时间轴（阈值 100/秒）"]
         direction LR
         W1["0~1s&lt;br/>counter=100"] --> W2["1~2s&lt;br/>counter=100"] --> W3["2~3s&lt;br/>counter=100"]
@@ -677,7 +756,7 @@
     line "匀速参考" [0, 2.5, 5, 7.5, 10, 12.5, 15, 17.5, 20]</pre>
 
 <hr>
-<h2 id="四、为什么秒杀选令牌桶"><a href="#四、为什么秒杀选令牌桶" class="headerlink" title="四、为什么秒杀选令牌桶"></a>四、为什么秒杀选令牌桶</h2><p>秒杀的特点是「<strong>开闸瞬间所有用户同时涌来</strong>」——流量曲线不是平滑的，而是<strong>脉冲式</strong>的。</p>
+<h2 id="4-四、为什么秒杀选令牌桶"><a href="#4-四、为什么秒杀选令牌桶" class="headerlink" title="4. 四、为什么秒杀选令牌桶"></a>4. 四、为什么秒杀选令牌桶</h2><p>秒杀的特点是「<strong>开闸瞬间所有用户同时涌来</strong>」——流量曲线不是平滑的，而是<strong>脉冲式</strong>的。</p>
 <h3 id="4-1-各算法在秒杀场景的表现"><a href="#4-1-各算法在秒杀场景的表现" class="headerlink" title="4.1 各算法在秒杀场景的表现"></a>4.1 各算法在秒杀场景的表现</h3><pre class="mermaid">flowchart TB
     Sp["秒杀开场瞬间&lt;br/>10 万请求"] --> FW
     Sp --> SW
@@ -751,7 +830,7 @@
     style E fill:#9f9</pre>
 
 <hr>
-<h2 id="五、分布式限流：单机限流-×-N-实例-灾难"><a href="#五、分布式限流：单机限流-×-N-实例-灾难" class="headerlink" title="五、分布式限流：单机限流 × N 实例 &#x3D; 灾难"></a>五、分布式限流：单机限流 × N 实例 &#x3D; 灾难</h2><h3 id="5-1-问题本质"><a href="#5-1-问题本质" class="headerlink" title="5.1 问题本质"></a>5.1 问题本质</h3><p>单机限流（如 Guava RateLimiter、本地令牌桶）在分布式下<strong>各算各的</strong>。</p>
+<h2 id="5-五、分布式限流：单机限流-×-N-实例-灾难"><a href="#5-五、分布式限流：单机限流-×-N-实例-灾难" class="headerlink" title="5. 五、分布式限流：单机限流 × N 实例 &#x3D; 灾难"></a>5. 五、分布式限流：单机限流 × N 实例 &#x3D; 灾难</h2><h3 id="5-1-问题本质"><a href="#5-1-问题本质" class="headerlink" title="5.1 问题本质"></a>5.1 问题本质</h3><p>单机限流（如 Guava RateLimiter、本地令牌桶）在分布式下<strong>各算各的</strong>。</p>
 <pre class="mermaid">flowchart TB
     LB["负载均衡"] --> A["实例A&lt;br/>限流100&lt;br/>收到300 → 拒200"]
     LB --> B["实例B&lt;br/>限流100&lt;br/>收到50 → 浪费50"]
@@ -832,7 +911,7 @@
 <li>脚本可缓存，后续调用只传 SHA1</li>
 </ul>
 <hr>
-<h2 id="六、网关层-应用层双层限流"><a href="#六、网关层-应用层双层限流" class="headerlink" title="六、网关层 + 应用层双层限流"></a>六、网关层 + 应用层双层限流</h2><h3 id="6-1-分层架构图"><a href="#6-1-分层架构图" class="headerlink" title="6.1 分层架构图"></a>6.1 分层架构图</h3><pre class="mermaid">flowchart TB
+<h2 id="6-六、网关层-应用层双层限流"><a href="#6-六、网关层-应用层双层限流" class="headerlink" title="6. 六、网关层 + 应用层双层限流"></a>6. 六、网关层 + 应用层双层限流</h2><h3 id="6-1-分层架构图"><a href="#6-1-分层架构图" class="headerlink" title="6.1 分层架构图"></a>6.1 分层架构图</h3><pre class="mermaid">flowchart TB
     subgraph L0["第 0 层：CDN / WAF"]
         CDN["静态资源&lt;br/>CC 攻击防护"]
     end
@@ -888,54 +967,11 @@
 <li><code>nodelay</code>：突发请求立即处理，不排队</li>
 </ul>
 <hr>
-<h2 id="七、动手实现"><a href="#七、动手实现" class="headerlink" title="七、动手实现"></a>七、动手实现</h2><h3 id="7-1-手写令牌桶（单机版）"><a href="#7-1-手写令牌桶（单机版）" class="headerlink" title="7.1 手写令牌桶（单机版）"></a>7.1 手写令牌桶（单机版）</h3><figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">/**</span></span><br><span class="line"><span class="comment"> * 单机令牌桶实现。</span></span><br><span class="line"><span class="comment"> * &lt;p&gt;</span></span><br><span class="line"><span class="comment"> * 观察点：容量 10、速率 5 的桶——瞬间来 20 个请求，</span></span><br><span class="line"><span class="comment"> * 前 10 个通过，之后按每秒 5 个放行。</span></span><br><span class="line"><span class="comment"> */</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">TokenBucket</span> &#123;</span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> <span class="type">int</span> capacity;                    <span class="comment">// 桶容量：允许的瞬时突发</span></span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> <span class="type">double</span> rate;                     <span class="comment">// 令牌速率：每秒补充</span></span><br><span class="line">    <span class="keyword">private</span> <span class="type">double</span> tokens;</span><br><span class="line">    <span class="keyword">private</span> <span class="type">long</span> <span class="variable">lastRefill</span> <span class="operator">=</span> System.currentTimeMillis();</span><br><span class="line"></span><br><span class="line">    <span class="keyword">public</span> <span class="title function_">TokenBucket</span><span class="params">(<span class="type">int</span> capacity, <span class="type">double</span> rate)</span> &#123;</span><br><span class="line">        <span class="built_in">this</span>.capacity = capacity;</span><br><span class="line">        <span class="built_in">this</span>.rate = rate;</span><br><span class="line">    &#125;</span><br><span class="line"></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">synchronized</span> <span class="type">boolean</span> <span class="title function_">tryAcquire</span><span class="params">()</span> &#123;</span><br><span class="line">        <span class="type">long</span> <span class="variable">now</span> <span class="operator">=</span> System.currentTimeMillis();</span><br><span class="line">        tokens = Math.min(capacity, tokens + (now - lastRefill) / <span class="number">1000.0</span> * rate);</span><br><span class="line">        lastRefill = now;</span><br><span class="line">        <span class="keyword">if</span> (tokens &gt;= <span class="number">1</span>) &#123;</span><br><span class="line">            tokens -= <span class="number">1</span>;</span><br><span class="line">            <span class="keyword">return</span> <span class="literal">true</span>;</span><br><span class="line">        &#125;</span><br><span class="line">        <span class="keyword">return</span> <span class="literal">false</span>;</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<p><strong>验证测试</strong>：</p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">@Test</span></span><br><span class="line"><span class="keyword">void</span> 令牌桶_突发10_之后匀速<span class="number">5</span>每秒() <span class="keyword">throws</span> InterruptedException &#123;</span><br><span class="line">    <span class="type">TokenBucket</span> <span class="variable">bucket</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">TokenBucket</span>(<span class="number">10</span>, <span class="number">5</span>);</span><br><span class="line"></span><br><span class="line">    <span class="comment">// 瞬间 20 个请求</span></span><br><span class="line">    <span class="type">int</span> <span class="variable">pass1</span> <span class="operator">=</span> <span class="number">0</span>;</span><br><span class="line">    <span class="keyword">for</span> (<span class="type">int</span> <span class="variable">i</span> <span class="operator">=</span> <span class="number">0</span>; i &lt; <span class="number">20</span>; i++) &#123;</span><br><span class="line">        <span class="keyword">if</span> (bucket.tryAcquire()) pass1++;</span><br><span class="line">    &#125;</span><br><span class="line">    assertEquals(<span class="number">10</span>, pass1); <span class="comment">// 前 10 个通过（桶内令牌）</span></span><br><span class="line"></span><br><span class="line">    <span class="comment">// 等 1 秒，应补充 5 个令牌</span></span><br><span class="line">    Thread.sleep(<span class="number">1000</span>);</span><br><span class="line">    <span class="type">int</span> <span class="variable">pass2</span> <span class="operator">=</span> <span class="number">0</span>;</span><br><span class="line">    <span class="keyword">for</span> (<span class="type">int</span> <span class="variable">i</span> <span class="operator">=</span> <span class="number">0</span>; i &lt; <span class="number">10</span>; i++) &#123;</span><br><span class="line">        <span class="keyword">if</span> (bucket.tryAcquire()) pass2++;</span><br><span class="line">    &#125;</span><br><span class="line">    assertEquals(<span class="number">5</span>, pass2);</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<p><strong>判定标准</strong>：跑出「突发 10 + 匀速 5&#x2F;s」的通过曲线。</p>
-<h3 id="7-2-Redis-Lua-分布式令牌桶"><a href="#7-2-Redis-Lua-分布式令牌桶" class="headerlink" title="7.2 Redis + Lua 分布式令牌桶"></a>7.2 Redis + Lua 分布式令牌桶</h3><p><strong>Lua 脚本</strong>：</p>
-<figure class="highlight lua"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- KEYS[1]: 令牌桶 key</span></span><br><span class="line"><span class="comment">-- ARGV[1]: 桶容量</span></span><br><span class="line"><span class="comment">-- ARGV[2]: 令牌速率（每秒）</span></span><br><span class="line"><span class="comment">-- ARGV[3]: 当前时间戳（毫秒）</span></span><br><span class="line"><span class="comment">-- 返回：1 放行，0 限流</span></span><br><span class="line"><span class="keyword">local</span> key      = KEYS[<span class="number">1</span>]</span><br><span class="line"><span class="keyword">local</span> capacity = <span class="built_in">tonumber</span>(ARGV[<span class="number">1</span>])</span><br><span class="line"><span class="keyword">local</span> rate     = <span class="built_in">tonumber</span>(ARGV[<span class="number">2</span>])</span><br><span class="line"><span class="keyword">local</span> now      = <span class="built_in">tonumber</span>(ARGV[<span class="number">3</span>])</span><br><span class="line"></span><br><span class="line"><span class="keyword">local</span> bucket = redis.call(<span class="string">&#x27;HMGET&#x27;</span>, key, <span class="string">&#x27;tokens&#x27;</span>, <span class="string">&#x27;lastRefill&#x27;</span>)</span><br><span class="line"><span class="keyword">local</span> tokens = <span class="built_in">tonumber</span>(bucket[<span class="number">1</span>]) <span class="keyword">or</span> capacity</span><br><span class="line"><span class="keyword">local</span> lastRefill = <span class="built_in">tonumber</span>(bucket[<span class="number">2</span>]) <span class="keyword">or</span> now</span><br><span class="line"></span><br><span class="line"><span class="keyword">local</span> delta = <span class="built_in">math</span>.<span class="built_in">max</span>(<span class="number">0</span>, now - lastRefill)</span><br><span class="line">tokens = <span class="built_in">math</span>.<span class="built_in">min</span>(capacity, tokens + delta / <span class="number">1000.0</span> * rate)</span><br><span class="line"></span><br><span class="line"><span class="keyword">local</span> allowed = <span class="number">0</span></span><br><span class="line"><span class="keyword">if</span> tokens &gt;= <span class="number">1</span> <span class="keyword">then</span></span><br><span class="line">    tokens = tokens - <span class="number">1</span></span><br><span class="line">    allowed = <span class="number">1</span></span><br><span class="line"><span class="keyword">end</span></span><br><span class="line"></span><br><span class="line">redis.call(<span class="string">&#x27;HMSET&#x27;</span>, key, <span class="string">&#x27;tokens&#x27;</span>, tokens, <span class="string">&#x27;lastRefill&#x27;</span>, now)</span><br><span class="line">redis.call(<span class="string">&#x27;EXPIRE&#x27;</span>, key, <span class="built_in">math</span>.<span class="built_in">ceil</span>(capacity / rate) + <span class="number">1</span>)</span><br><span class="line"></span><br><span class="line"><span class="keyword">return</span> allowed</span><br></pre></td></tr></table></figure>
-
-<p><strong>Java 调用</strong>：</p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">@Bean</span></span><br><span class="line"><span class="keyword">public</span> DefaultRedisScript&lt;Long&gt; <span class="title function_">tokenBucketScript</span><span class="params">()</span> &#123;</span><br><span class="line">    DefaultRedisScript&lt;Long&gt; script = <span class="keyword">new</span> <span class="title class_">DefaultRedisScript</span>&lt;&gt;();</span><br><span class="line">    script.setScriptSource(<span class="keyword">new</span> <span class="title class_">ResourceScriptSource</span>(</span><br><span class="line">            <span class="keyword">new</span> <span class="title class_">ClassPathResource</span>(<span class="string">&quot;lua/token_bucket.lua&quot;</span>)));</span><br><span class="line">    script.setResultType(Long.class);</span><br><span class="line">    <span class="keyword">return</span> script;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">public</span> <span class="type">boolean</span> <span class="title function_">tryAcquire</span><span class="params">(String key, <span class="type">int</span> capacity, <span class="type">double</span> rate)</span> &#123;</span><br><span class="line">    <span class="type">Long</span> <span class="variable">result</span> <span class="operator">=</span> redis.execute(</span><br><span class="line">            tokenBucketScript,</span><br><span class="line">            Collections.singletonList(key),</span><br><span class="line">            String.valueOf(capacity),</span><br><span class="line">            String.valueOf(rate),</span><br><span class="line">            String.valueOf(System.currentTimeMillis())</span><br><span class="line">    );</span><br><span class="line">    <span class="keyword">return</span> result != <span class="literal">null</span> &amp;&amp; result == <span class="number">1L</span>;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<h3 id="7-3-Spring-拦截器落地"><a href="#7-3-Spring-拦截器落地" class="headerlink" title="7.3 Spring 拦截器落地"></a>7.3 Spring 拦截器落地</h3><h4 id="7-3-1-注解定义"><a href="#7-3-1-注解定义" class="headerlink" title="7.3.1 注解定义"></a>7.3.1 注解定义</h4><figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">@Target(&#123;ElementType.METHOD, ElementType.TYPE&#125;)</span></span><br><span class="line"><span class="meta">@Retention(RetentionPolicy.RUNTIME)</span></span><br><span class="line"><span class="keyword">public</span> <span class="meta">@interface</span> RateLimit &#123;</span><br><span class="line">    String <span class="title function_">key</span><span class="params">()</span> <span class="keyword">default</span> <span class="string">&quot;&quot;</span>;              <span class="comment">// 限流维度</span></span><br><span class="line">    <span class="type">int</span> <span class="title function_">max</span><span class="params">()</span> <span class="keyword">default</span> <span class="number">100</span>;                <span class="comment">// 最大请求数</span></span><br><span class="line">    <span class="type">int</span> <span class="title function_">window</span><span class="params">()</span> <span class="keyword">default</span> <span class="number">1</span>;               <span class="comment">// 窗口秒数</span></span><br><span class="line">    String <span class="title function_">message</span><span class="params">()</span> <span class="keyword">default</span> <span class="string">&quot;请求过于频繁，请稍后再试&quot;</span>;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<h4 id="7-3-2-拦截器"><a href="#7-3-2-拦截器" class="headerlink" title="7.3.2 拦截器"></a>7.3.2 拦截器</h4><figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br><span class="line">39</span><br><span class="line">40</span><br><span class="line">41</span><br><span class="line">42</span><br><span class="line">43</span><br><span class="line">44</span><br><span class="line">45</span><br><span class="line">46</span><br><span class="line">47</span><br><span class="line">48</span><br><span class="line">49</span><br><span class="line">50</span><br><span class="line">51</span><br><span class="line">52</span><br><span class="line">53</span><br><span class="line">54</span><br><span class="line">55</span><br><span class="line">56</span><br><span class="line">57</span><br><span class="line">58</span><br><span class="line">59</span><br><span class="line">60</span><br><span class="line">61</span><br><span class="line">62</span><br><span class="line">63</span><br><span class="line">64</span><br><span class="line">65</span><br><span class="line">66</span><br><span class="line">67</span><br><span class="line">68</span><br><span class="line">69</span><br><span class="line">70</span><br><span class="line">71</span><br><span class="line">72</span><br><span class="line">73</span><br><span class="line">74</span><br><span class="line">75</span><br><span class="line">76</span><br><span class="line">77</span><br><span class="line">78</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">@Slf4j</span></span><br><span class="line"><span class="meta">@Component</span></span><br><span class="line"><span class="meta">@RequiredArgsConstructor</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">RateLimitInterceptor</span> <span class="keyword">implements</span> <span class="title class_">HandlerInterceptor</span> &#123;</span><br><span class="line"></span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> StringRedisTemplate redis;</span><br><span class="line"></span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">static</span> <span class="keyword">final</span> DefaultRedisScript&lt;Long&gt; RATE_LIMIT_SCRIPT =</span><br><span class="line">            <span class="keyword">new</span> <span class="title class_">DefaultRedisScript</span>&lt;&gt;(</span><br><span class="line">                <span class="string">&quot;&quot;&quot;</span></span><br><span class="line"><span class="string">                local current = redis.call(&#x27;INCR&#x27;, KEYS[1])</span></span><br><span class="line"><span class="string">                if current == 1 then redis.call(&#x27;EXPIRE&#x27;, KEYS[1], ARGV[2]) end</span></span><br><span class="line"><span class="string">                if current &gt; tonumber(ARGV[1]) then return 0 end</span></span><br><span class="line"><span class="string">                return 1</span></span><br><span class="line"><span class="string">                &quot;&quot;&quot;</span>,</span><br><span class="line">                Long.class</span><br><span class="line">            );</span><br><span class="line"></span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">static</span> <span class="keyword">final</span> ThreadLocal&lt;Long&gt; START_TS = <span class="keyword">new</span> <span class="title class_">ThreadLocal</span>&lt;&gt;();</span><br><span class="line"></span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">public</span> <span class="type">boolean</span> <span class="title function_">preHandle</span><span class="params">(HttpServletRequest req, HttpServletResponse resp, Object handler)</span> &#123;</span><br><span class="line">        <span class="keyword">if</span> (!(handler <span class="keyword">instanceof</span> HandlerMethod hm)) <span class="keyword">return</span> <span class="literal">true</span>;</span><br><span class="line"></span><br><span class="line">        <span class="type">RateLimit</span> <span class="variable">rl</span> <span class="operator">=</span> hm.getMethodAnnotation(RateLimit.class);</span><br><span class="line">        <span class="keyword">if</span> (rl == <span class="literal">null</span>) rl = hm.getBeanType().getAnnotation(RateLimit.class);</span><br><span class="line">        <span class="keyword">if</span> (rl == <span class="literal">null</span>) <span class="keyword">return</span> <span class="literal">true</span>;</span><br><span class="line"></span><br><span class="line">        START_TS.set(System.currentTimeMillis());</span><br><span class="line"></span><br><span class="line">        <span class="type">Long</span> <span class="variable">userId</span> <span class="operator">=</span> UserContext.currentUserId();</span><br><span class="line">        <span class="type">String</span> <span class="variable">caller</span> <span class="operator">=</span> userId == <span class="literal">null</span> ? req.getRemoteAddr() : String.valueOf(userId);</span><br><span class="line">        <span class="type">String</span> <span class="variable">key</span> <span class="operator">=</span> <span class="string">&quot;zeus:doc:rl:&quot;</span> + rl.key() + <span class="string">&quot;:&quot;</span> + hm.getMethod().getName() + <span class="string">&quot;:&quot;</span> + caller;</span><br><span class="line"></span><br><span class="line">        <span class="type">Long</span> <span class="variable">allowed</span> <span class="operator">=</span> redis.execute(</span><br><span class="line">                RATE_LIMIT_SCRIPT,</span><br><span class="line">                Collections.singletonList(key),</span><br><span class="line">                String.valueOf(rl.max()),</span><br><span class="line">                String.valueOf(rl.window())</span><br><span class="line">        );</span><br><span class="line"></span><br><span class="line">        <span class="keyword">if</span> (allowed != <span class="literal">null</span> &amp;&amp; allowed == <span class="number">0L</span>) &#123;</span><br><span class="line">            log.warn(<span class="string">&quot;[RateLimit] 限流触发 key=&#123;&#125;, max=&#123;&#125;/&#123;&#125;, user=&#123;&#125;&quot;</span>,</span><br><span class="line">                    key, rl.max(), rl.window(), caller);</span><br><span class="line">            write429(resp, rl.message());</span><br><span class="line">            <span class="keyword">return</span> <span class="literal">false</span>;</span><br><span class="line">        &#125;</span><br><span class="line">        <span class="keyword">return</span> <span class="literal">true</span>;</span><br><span class="line">    &#125;</span><br><span class="line"></span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">postHandle</span><span class="params">(HttpServletRequest req, HttpServletResponse resp,</span></span><br><span class="line"><span class="params">                           Object handler, ModelAndView mav)</span> &#123;</span><br><span class="line">        <span class="type">Long</span> <span class="variable">start</span> <span class="operator">=</span> START_TS.get();</span><br><span class="line">        <span class="keyword">if</span> (start != <span class="literal">null</span> &amp;&amp; handler <span class="keyword">instanceof</span> HandlerMethod hm) &#123;</span><br><span class="line">            <span class="type">long</span> <span class="variable">cost</span> <span class="operator">=</span> System.currentTimeMillis() - start;</span><br><span class="line">            <span class="keyword">if</span> (cost &gt; <span class="number">500</span>) &#123;</span><br><span class="line">                log.warn(<span class="string">&quot;[RT] 慢接口 &#123;&#125; cost=&#123;&#125;ms&quot;</span>, hm.getMethod().getName(), cost);</span><br><span class="line">            &#125;</span><br><span class="line">        &#125;</span><br><span class="line">    &#125;</span><br><span class="line"></span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">afterCompletion</span><span class="params">(HttpServletRequest req, HttpServletResponse resp,</span></span><br><span class="line"><span class="params">                                Object handler, Exception ex)</span> &#123;</span><br><span class="line">        START_TS.remove(); <span class="comment">// 必须 remove，防止线程池线程复用导致内存泄漏</span></span><br><span class="line">    &#125;</span><br><span class="line"></span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">void</span> <span class="title function_">write429</span><span class="params">(HttpServletResponse resp, String msg)</span> &#123;</span><br><span class="line">        <span class="keyword">try</span> &#123;</span><br><span class="line">            resp.setStatus(<span class="number">429</span>);</span><br><span class="line">            resp.setContentType(<span class="string">&quot;application/json;charset=UTF-8&quot;</span>);</span><br><span class="line">            resp.getWriter().write(<span class="string">&quot;&#123;\&quot;code\&quot;:429,\&quot;msg\&quot;:\&quot;&quot;</span> + msg + <span class="string">&quot;\&quot;&#125;&quot;</span>);</span><br><span class="line">        &#125; <span class="keyword">catch</span> (Exception e) &#123;</span><br><span class="line">            log.error(<span class="string">&quot;[RateLimit] 写 429 响应失败&quot;</span>, e);</span><br><span class="line">        &#125;</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<h4 id="7-3-3-请求处理时序图"><a href="#7-3-3-请求处理时序图" class="headerlink" title="7.3.3 请求处理时序图"></a>7.3.3 请求处理时序图</h4><pre class="mermaid">sequenceDiagram
-    participant C as 客户端
-    participant I as RateLimitInterceptor
-    participant R as Redis
-    participant B as 业务方法
-
-    C->>I: 请求 /api/seckill
-    I->>I: 解析注解 RateLimit
-    I->>I: START_TS.set(now)
-    I->>R: EVAL script (INCR + EXPIRE)
-    R-->>I: 1（放行）/ 0（限流）
-    alt 放行
-        I->>B: 执行 preHandle → true
-        B-->>I: 业务返回
-        I->>I: postHandle 计算耗时
-    else 限流
-        I-->>C: 429 + JSON
-    end
-    I->>I: afterCompletion: START_TS.remove()</pre>
-
-<p><strong>注册拦截器</strong>：</p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">@Configuration</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">WebMvcConfig</span> <span class="keyword">implements</span> <span class="title class_">WebMvcConfigurer</span> &#123;</span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">addInterceptors</span><span class="params">(InterceptorRegistry registry)</span> &#123;</span><br><span class="line">        registry.addInterceptor(rateLimitInterceptor)</span><br><span class="line">                .addPathPatterns(<span class="string">&quot;/api/**&quot;</span>)</span><br><span class="line">                .excludePathPatterns(<span class="string">&quot;/api/health&quot;</span>, <span class="string">&quot;/api/login&quot;</span>);</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<p><strong>使用</strong>：</p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">@RestController</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">SeckillController</span> &#123;</span><br><span class="line"></span><br><span class="line">    <span class="meta">@RateLimit(key = &quot;seckill&quot;, max = 5, window = 1, message = &quot;手慢了，请稍后再试&quot;)</span></span><br><span class="line">    <span class="meta">@PostMapping(&quot;/api/seckill/&#123;skuId&#125;&quot;)</span></span><br><span class="line">    <span class="keyword">public</span> R&lt;Void&gt; <span class="title function_">seckill</span><span class="params">(<span class="meta">@PathVariable</span> Long skuId)</span> &#123;</span><br><span class="line">        <span class="keyword">return</span> R.ok();</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<hr>
-<h2 id="八、限流与降级的联动"><a href="#八、限流与降级的联动" class="headerlink" title="八、限流与降级的联动"></a>八、限流与降级的联动</h2><h3 id="8-1-核心理念"><a href="#8-1-核心理念" class="headerlink" title="8.1 核心理念"></a>8.1 核心理念</h3><blockquote>
+<h2 id="7-八、限流与降级的联动"><a href="#7-八、限流与降级的联动" class="headerlink" title="7. 八、限流与降级的联动"></a>7. 八、限流与降级的联动</h2><h3 id="7-1-核心理念"><a href="#7-1-核心理念" class="headerlink" title="7.1 核心理念"></a>7.1 核心理念</h3><blockquote>
 <p><strong>限流是「预先划定的容量」，降级是「故障时的保底」——两者必须联动。</strong></p>
 </blockquote>
 <p>当限流指标（<strong>拒绝率</strong>）超过阈值，说明系统真被打到了，触发降级——<strong>关闭非核心功能</strong>（购物车、推荐位、评论），把资源全部让给<strong>下单链路</strong>。</p>
-<h3 id="8-2-因果链流程图"><a href="#8-2-因果链流程图" class="headerlink" title="8.2 因果链流程图"></a>8.2 因果链流程图</h3><pre class="mermaid">flowchart TB
+<h3 id="7-2-因果链流程图"><a href="#7-2-因果链流程图" class="headerlink" title="7.2 因果链流程图"></a>7.2 因果链流程图</h3><pre class="mermaid">flowchart TB
     A["秒杀开场"] --> B["流量洪峰"]
     B --> C["限流触发，拒绝率飙升"]
     C --> D{"拒绝率 > 30%?"}
@@ -954,17 +990,17 @@
     style H fill:#9f9
     style I fill:#9f9</pre>
 
-<h3 id="8-3-实现思路"><a href="#8-3-实现思路" class="headerlink" title="8.3 实现思路"></a>8.3 实现思路</h3><figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">@Component</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">DegradeSwitch</span> &#123;</span><br><span class="line"></span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> <span class="type">AtomicBoolean</span> <span class="variable">seckillMode</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">AtomicBoolean</span>(<span class="literal">false</span>);</span><br><span class="line"></span><br><span class="line">    <span class="comment">/** 限流拒绝率超过 30% 时，进入秒杀降级模式 */</span></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">onRateLimitRejected</span><span class="params">(<span class="type">double</span> rejectRate)</span> &#123;</span><br><span class="line">        <span class="keyword">if</span> (rejectRate &gt; <span class="number">0.3</span> &amp;&amp; seckillMode.compareAndSet(<span class="literal">false</span>, <span class="literal">true</span>)) &#123;</span><br><span class="line">            log.warn(<span class="string">&quot;[Degrade] 拒绝率 &#123;&#125;，进入秒杀降级模式&quot;</span>, rejectRate);</span><br><span class="line">        &#125;</span><br><span class="line">    &#125;</span><br><span class="line"></span><br><span class="line">    <span class="comment">/** 非核心功能入口判断 */</span></span><br><span class="line">    <span class="keyword">public</span> <span class="type">boolean</span> <span class="title function_">isNonCoreEnabled</span><span class="params">()</span> &#123;</span><br><span class="line">        <span class="keyword">return</span> !seckillMode.get();</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+<h3 id="7-3-实现思路"><a href="#7-3-实现思路" class="headerlink" title="7.3 实现思路"></a>7.3 实现思路</h3><figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">@Component</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">DegradeSwitch</span> &#123;</span><br><span class="line"></span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> <span class="type">AtomicBoolean</span> <span class="variable">seckillMode</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">AtomicBoolean</span>(<span class="literal">false</span>);</span><br><span class="line"></span><br><span class="line">    <span class="comment">/** 限流拒绝率超过 30% 时，进入秒杀降级模式 */</span></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">onRateLimitRejected</span><span class="params">(<span class="type">double</span> rejectRate)</span> &#123;</span><br><span class="line">        <span class="keyword">if</span> (rejectRate &gt; <span class="number">0.3</span> &amp;&amp; seckillMode.compareAndSet(<span class="literal">false</span>, <span class="literal">true</span>)) &#123;</span><br><span class="line">            log.warn(<span class="string">&quot;[Degrade] 拒绝率 &#123;&#125;，进入秒杀降级模式&quot;</span>, rejectRate);</span><br><span class="line">        &#125;</span><br><span class="line">    &#125;</span><br><span class="line"></span><br><span class="line">    <span class="comment">/** 非核心功能入口判断 */</span></span><br><span class="line">    <span class="keyword">public</span> <span class="type">boolean</span> <span class="title function_">isNonCoreEnabled</span><span class="params">()</span> &#123;</span><br><span class="line">        <span class="keyword">return</span> !seckillMode.get();</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
 
 <p><strong>业务代码里的降级</strong>：</p>
 <figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">@GetMapping(&quot;/api/product/&#123;id&#125;&quot;)</span></span><br><span class="line"><span class="keyword">public</span> R&lt;ProductVO&gt; <span class="title function_">detail</span><span class="params">(<span class="meta">@PathVariable</span> Long id)</span> &#123;</span><br><span class="line">    <span class="type">ProductVO</span> <span class="variable">vo</span> <span class="operator">=</span> productService.getById(id);</span><br><span class="line">    <span class="comment">// 非核心功能：推荐位</span></span><br><span class="line">    <span class="keyword">if</span> (degradeSwitch.isNonCoreEnabled()) &#123;</span><br><span class="line">        vo.setRecommendations(recommendService.getRelated(id));</span><br><span class="line">    &#125; <span class="keyword">else</span> &#123;</span><br><span class="line">        vo.setRecommendations(Collections.emptyList()); <span class="comment">// 降级</span></span><br><span class="line">    &#125;</span><br><span class="line">    <span class="keyword">return</span> R.ok(vo);</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
 
-<h3 id="8-4-关键原则"><a href="#8-4-关键原则" class="headerlink" title="8.4 关键原则"></a>8.4 关键原则</h3><blockquote>
+<h3 id="7-4-关键原则"><a href="#7-4-关键原则" class="headerlink" title="7.4 关键原则"></a>7.4 关键原则</h3><blockquote>
 <p><strong>秒杀开场瞬间，任何非核心请求都是对核心链路的伤害。</strong></p>
 <p><strong>降级是「主动选择服务哪些流量」——不是被动故障处理，而是主动的容量管理。</strong></p>
 </blockquote>
 <hr>
-<h2 id="九、生产实践-Checklist"><a href="#九、生产实践-Checklist" class="headerlink" title="九、生产实践 Checklist"></a>九、生产实践 Checklist</h2><h3 id="9-1-限流维度设计"><a href="#9-1-限流维度设计" class="headerlink" title="9.1 限流维度设计"></a>9.1 限流维度设计</h3><table>
+<h2 id="8-九、生产实践-Checklist"><a href="#8-九、生产实践-Checklist" class="headerlink" title="8. 九、生产实践 Checklist"></a>8. 九、生产实践 Checklist</h2><h3 id="8-1-限流维度设计"><a href="#8-1-限流维度设计" class="headerlink" title="8.1 限流维度设计"></a>8.1 限流维度设计</h3><table>
 <thead>
 <tr>
 <th>维度</th>
@@ -1003,7 +1039,7 @@
 <td>SaaS 多租户隔离</td>
 </tr>
 </tbody></table>
-<h3 id="9-2-参数调优"><a href="#9-2-参数调优" class="headerlink" title="9.2 参数调优"></a>9.2 参数调优</h3><table>
+<h3 id="8-2-参数调优"><a href="#8-2-参数调优" class="headerlink" title="8.2 参数调优"></a>8.2 参数调优</h3><table>
 <thead>
 <tr>
 <th>参数</th>
@@ -1032,7 +1068,7 @@
 <td>防止内存泄漏</td>
 </tr>
 </tbody></table>
-<h3 id="9-3-常见坑"><a href="#9-3-常见坑" class="headerlink" title="9.3 常见坑"></a>9.3 常见坑</h3><table>
+<h3 id="8-3-常见坑"><a href="#8-3-常见坑" class="headerlink" title="8.3 常见坑"></a>8.3 常见坑</h3><table>
 <thead>
 <tr>
 <th>坑</th>
@@ -1081,7 +1117,7 @@
 <td>Nacos 动态配置</td>
 </tr>
 </tbody></table>
-<h3 id="9-4-监控指标"><a href="#9-4-监控指标" class="headerlink" title="9.4 监控指标"></a>9.4 监控指标</h3><pre class="mermaid">flowchart LR
+<h3 id="8-4-监控指标"><a href="#8-4-监控指标" class="headerlink" title="8.4 监控指标"></a>8.4 监控指标</h3><pre class="mermaid">flowchart LR
     App["应用限流点"] -- "Micrometer" --> Prom["Prometheus"]
     Prom --> Graf["Grafana 大盘"]
     Graf --> Alert["告警规则"]
@@ -1091,7 +1127,7 @@
 
 <figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"># 核心指标</span><br><span class="line">rate_limit_rejected_total&#123;key, api&#125;        # 拒绝总数</span><br><span class="line">rate_limit_allowed_total&#123;key, api&#125;         # 通过总数</span><br><span class="line">rate_limit_reject_rate&#123;api&#125;                # 拒绝率</span><br><span class="line">rate_limit_redis_rt_seconds&#123;api&#125;           # Redis 调用耗时</span><br><span class="line">rate_limit_script_error_total              # Lua 脚本错误数</span><br></pre></td></tr></table></figure>
 
-<h3 id="9-5-降级预案"><a href="#9-5-降级预案" class="headerlink" title="9.5 降级预案"></a>9.5 降级预案</h3><table>
+<h3 id="8-5-降级预案"><a href="#8-5-降级预案" class="headerlink" title="8.5 降级预案"></a>8.5 降级预案</h3><table>
 <thead>
 <tr>
 <th>场景</th>
@@ -1116,14 +1152,14 @@
 </tr>
 </tbody></table>
 <hr>
-<h2 id="十、常见面试问题"><a href="#十、常见面试问题" class="headerlink" title="十、常见面试问题"></a>十、常见面试问题</h2><h3 id="Q1：固定窗口的边界问题怎么解决？"><a href="#Q1：固定窗口的边界问题怎么解决？" class="headerlink" title="Q1：固定窗口的边界问题怎么解决？"></a>Q1：固定窗口的边界问题怎么解决？</h3><p><strong>答</strong>：升级到滑动窗口。滑动窗口有两种实现：</p>
+<h2 id="9-十、常见面试问题"><a href="#9-十、常见面试问题" class="headerlink" title="9. 十、常见面试问题"></a>9. 十、常见面试问题</h2><h3 id="9-1-Q1：固定窗口的边界问题怎么解决？"><a href="#9-1-Q1：固定窗口的边界问题怎么解决？" class="headerlink" title="9.1 Q1：固定窗口的边界问题怎么解决？"></a>9.1 Q1：固定窗口的边界问题怎么解决？</h3><p><strong>答</strong>：升级到滑动窗口。滑动窗口有两种实现：</p>
 <ul>
 <li>精确时间戳（内存高，O(QPS × 窗口)）</li>
 <li>分桶统计（内存低，精度略低，Sentinel 用这种）</li>
 </ul>
 <p>固定窗口切小粒度只能缓解，无法根治。</p>
 <hr>
-<h3 id="Q2：漏桶和令牌桶的本质区别？"><a href="#Q2：漏桶和令牌桶的本质区别？" class="headerlink" title="Q2：漏桶和令牌桶的本质区别？"></a>Q2：漏桶和令牌桶的本质区别？</h3><p><strong>答</strong>：</p>
+<h3 id="9-2-Q2：漏桶和令牌桶的本质区别？"><a href="#9-2-Q2：漏桶和令牌桶的本质区别？" class="headerlink" title="9.2 Q2：漏桶和令牌桶的本质区别？"></a>9.2 Q2：漏桶和令牌桶的本质区别？</h3><p><strong>答</strong>：</p>
 <ul>
 <li><strong>漏桶限制流出速率</strong>，请求必须排队等待，强制平滑，<strong>不允许突发</strong>。</li>
 <li><strong>令牌桶限制平均速率</strong>，桶容量内的突发可以立即通过，<strong>允许突发</strong>。</li>
@@ -1139,7 +1175,7 @@
     end</pre>
 
 <hr>
-<h3 id="Q3：分布式限流怎么保证总量？"><a href="#Q3：分布式限流怎么保证总量？" class="headerlink" title="Q3：分布式限流怎么保证总量？"></a>Q3：分布式限流怎么保证总量？</h3><p><strong>答</strong>：核心是<strong>集中式计数器</strong>。方案：</p>
+<h3 id="9-3-Q3：分布式限流怎么保证总量？"><a href="#9-3-Q3：分布式限流怎么保证总量？" class="headerlink" title="9.3 Q3：分布式限流怎么保证总量？"></a>9.3 Q3：分布式限流怎么保证总量？</h3><p><strong>答</strong>：核心是<strong>集中式计数器</strong>。方案：</p>
 <ol>
 <li><strong>Redis + Lua</strong>（推荐）：原子性强，一次 RTT。</li>
 <li><strong>分段配额</strong>：每实例预分配一段，减少 Redis 压力，但流量不均时浪费。</li>
@@ -1147,9 +1183,9 @@
 </ol>
 <p><strong>面试重点</strong>：单机限流 × N 实例 ≠ 总量限流。</p>
 <hr>
-<h3 id="Q4：令牌桶的令牌为什么要惰性补充？"><a href="#Q4：令牌桶的令牌为什么要惰性补充？" class="headerlink" title="Q4：令牌桶的令牌为什么要惰性补充？"></a>Q4：令牌桶的令牌为什么要惰性补充？</h3><p><strong>答</strong>：如果每 100ms 定时补一次令牌，需要后台定时器，N 个限流 key 就需要 N 个定时任务，资源浪费。惰性补充是<strong>每次请求时按流逝时间计算应补多少</strong>，把 O(N) 的定时成本变成 O(1) 的请求成本。</p>
+<h3 id="9-4-Q4：令牌桶的令牌为什么要惰性补充？"><a href="#9-4-Q4：令牌桶的令牌为什么要惰性补充？" class="headerlink" title="9.4 Q4：令牌桶的令牌为什么要惰性补充？"></a>9.4 Q4：令牌桶的令牌为什么要惰性补充？</h3><p><strong>答</strong>：如果每 100ms 定时补一次令牌，需要后台定时器，N 个限流 key 就需要 N 个定时任务，资源浪费。惰性补充是<strong>每次请求时按流逝时间计算应补多少</strong>，把 O(N) 的定时成本变成 O(1) 的请求成本。</p>
 <hr>
-<h3 id="Q5：限流和熔断的区别？"><a href="#Q5：限流和熔断的区别？" class="headerlink" title="Q5：限流和熔断的区别？"></a>Q5：限流和熔断的区别？</h3><p><strong>答</strong>：</p>
+<h3 id="9-5-Q5：限流和熔断的区别？"><a href="#9-5-Q5：限流和熔断的区别？" class="headerlink" title="9.5 Q5：限流和熔断的区别？"></a>9.5 Q5：限流和熔断的区别？</h3><p><strong>答</strong>：</p>
 <table>
 <thead>
 <tr>
@@ -1187,7 +1223,7 @@
     HalfOpen --> Open: 探测失败</pre>
 
 <hr>
-<h3 id="Q6：限流阈值怎么定？"><a href="#Q6：限流阈值怎么定？" class="headerlink" title="Q6：限流阈值怎么定？"></a>Q6：限流阈值怎么定？</h3><p><strong>答</strong>：三步法：</p>
+<h3 id="9-6-Q6：限流阈值怎么定？"><a href="#9-6-Q6：限流阈值怎么定？" class="headerlink" title="9.6 Q6：限流阈值怎么定？"></a>9.6 Q6：限流阈值怎么定？</h3><p><strong>答</strong>：三步法：</p>
 <ol>
 <li><strong>压测确定单机容量</strong>：P99 RT &lt; 200ms 时的最大 QPS。</li>
 <li><strong>留 20% buffer</strong>：阈值 &#x3D; 压测值 × 0.8。</li>
@@ -1195,10 +1231,10 @@
 </ol>
 <p><strong>不要拍脑袋</strong>：<code>max=1000</code> 这种数字必须有压测数据支撑。</p>
 <hr>
-<h3 id="Q7：限流拦截器为什么用-ThreadLocal-记录开始时间？"><a href="#Q7：限流拦截器为什么用-ThreadLocal-记录开始时间？" class="headerlink" title="Q7：限流拦截器为什么用 ThreadLocal 记录开始时间？"></a>Q7：限流拦截器为什么用 ThreadLocal 记录开始时间？</h3><p><strong>答</strong>：<code>preHandle</code> 和 <code>postHandle</code> &#x2F; <code>afterCompletion</code> 是同一个线程执行的（同步请求），用 ThreadLocal 传递状态最简单。**必须 <code>remove()</code>**，因为 Tomcat 线程池会复用线程，不 remove 会导致内存泄漏 + 脏数据。</p>
+<h3 id="9-7-Q7：限流拦截器为什么用-ThreadLocal-记录开始时间？"><a href="#9-7-Q7：限流拦截器为什么用-ThreadLocal-记录开始时间？" class="headerlink" title="9.7 Q7：限流拦截器为什么用 ThreadLocal 记录开始时间？"></a>9.7 Q7：限流拦截器为什么用 ThreadLocal 记录开始时间？</h3><p><strong>答</strong>：<code>preHandle</code> 和 <code>postHandle</code> &#x2F; <code>afterCompletion</code> 是同一个线程执行的（同步请求），用 ThreadLocal 传递状态最简单。**必须 <code>remove()</code>**，因为 Tomcat 线程池会复用线程，不 remove 会导致内存泄漏 + 脏数据。</p>
 <p><strong>注意</strong>：异步请求（<code>Callable</code>、<code>DeferredResult</code>）会切换线程，ThreadLocal 会失效，需要改用 <code>RequestContextHolder</code> 或 <code>AsyncListener</code>。</p>
 <hr>
-<h3 id="Q8：为什么-429-响应要带-Retry-After？"><a href="#Q8：为什么-429-响应要带-Retry-After？" class="headerlink" title="Q8：为什么 429 响应要带 Retry-After？"></a>Q8：为什么 429 响应要带 Retry-After？</h3><p><strong>答</strong>：HTTP 标准里，429 表示 “Too Many Requests”，配合 <code>Retry-After</code> 头告诉客户端<strong>多久后重试</strong>：</p>
+<h3 id="9-8-Q8：为什么-429-响应要带-Retry-After？"><a href="#9-8-Q8：为什么-429-响应要带-Retry-After？" class="headerlink" title="9.8 Q8：为什么 429 响应要带 Retry-After？"></a>9.8 Q8：为什么 429 响应要带 Retry-After？</h3><p><strong>答</strong>：HTTP 标准里，429 表示 “Too Many Requests”，配合 <code>Retry-After</code> 头告诉客户端<strong>多久后重试</strong>：</p>
 <figure class="highlight http"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">HTTP/1.1</span> <span class="number">429</span> Too Many Requests</span><br><span class="line"><span class="attribute">Retry-After</span><span class="punctuation">: </span>1</span><br><span class="line"><span class="attribute">Content-Type</span><span class="punctuation">: </span>application/json</span><br><span class="line"></span><br><span class="line"><span class="language-css">&#123;&quot;<span class="selector-tag">code</span>&quot;: <span class="number">429</span>, <span class="string">&quot;msg&quot;</span>: <span class="string">&quot;请求过于频繁，请 1 秒后重试&quot;</span>&#125;</span></span><br></pre></td></tr></table></figure>
 
 <p>好处：</p>
@@ -1207,70 +1243,10 @@
 <li>配合指数退避，保护服务端</li>
 </ul>
 <hr>
-<h2 id="附录：算法选择决策树"><a href="#附录：算法选择决策树" class="headerlink" title="附录：算法选择决策树"></a>附录：算法选择决策树</h2><pre class="mermaid">flowchart TB
-    Start["需要限流"] --> Q1{"单机 or 分布式?"}
-    Q1 -- 单机 --> S1["Guava RateLimiter&lt;br/>或手写令牌桶"]
-    Q1 -- 分布式 --> S2["Redis + Lua"]
-    S2 --> Q2{"允许突发?"}
-    Q2 -- 是 --> S3["令牌桶（推荐）"]
-    Q2 -- 否 --> S4["漏桶 / 滑动窗口"]
-    S3 --> Q3{"精度要求?"}
-    S4 --> Q3
-    Q3 -- 高 --> S5["滑动窗口"]
-    Q3 -- 低 --> S6["固定窗口"]
-    S5 --> Q4{"部署位置?"}
-    S6 --> Q4
-    Q4 -- 网关层 --> S7["Nginx limit_req（漏桶）"]
-    Q4 -- 应用层 --> S8["Redis + Lua（令牌桶）"]
-
-    style S3 fill:#9f9
-    style S8 fill:#9f9</pre>
-
 <hr>
-<h2 id="核心记忆点"><a href="#核心记忆点" class="headerlink" title="核心记忆点"></a>核心记忆点</h2><table>
-<thead>
-<tr>
-<th>#</th>
-<th>记忆点</th>
-<th>图示</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>1</td>
-<td><strong>固定窗口</strong>：简单但有边界问题</td>
-<td><code>├─1s─┼─1s─┤</code> 边界穿越</td>
-</tr>
-<tr>
-<td>2</td>
-<td><strong>滑动窗口</strong>：精度高但内存大</td>
-<td>动态右移窗口</td>
-</tr>
-<tr>
-<td>3</td>
-<td><strong>漏桶</strong>：强制平滑，保护下游</td>
-<td>底孔匀速漏水</td>
-</tr>
-<tr>
-<td>4</td>
-<td><strong>令牌桶</strong>：允许突发，秒杀首选</td>
-<td>桶内令牌可瞬间放量</td>
-</tr>
-<tr>
-<td>5</td>
-<td><strong>分布式必用 Redis + Lua</strong></td>
-<td>单机 × N ≠ 总量</td>
-</tr>
-<tr>
-<td>6</td>
-<td><strong>双层限流</strong>：网关挡 90%，应用做细粒度</td>
-<td>漏斗图</td>
-</tr>
-<tr>
-<td>7</td>
-<td><strong>限流必联降级</strong>：拒绝率飙升时关闭非核心</td>
-<td>因果链图</td>
-</tr>
-</tbody></table>
+<blockquote>
+<p><strong>分布式与中间件系列</strong>：<a href="/post/9787b587.html">理论与事务</a> · <a href="/post/688e2513.html">消息队列</a> · <a href="/post/f6253398.html">RPC 与协调</a> · <a href="/post/microservices-2025.html">微服务治理</a> · <a href="/post/266cb242.html">限流</a></p>
+</blockquote>
 
     </div>
 
@@ -1279,18 +1255,21 @@
     
 
     <footer class="post-footer">
+          <div class="post-tags">
+              <a href="/tags/%E9%99%90%E6%B5%81/" rel="tag"># 限流</a>
+          </div>
 
         
 
           <div class="post-nav">
             <div class="post-nav-item">
-                <a href="/post/3d5d485f.html" rel="prev" title="Spring MVC请求流程深度解析">
-                  <i class="fa fa-angle-left"></i> Spring MVC请求流程深度解析
+                <a href="/post/f6253398.html" rel="prev" title="RPC 与协调：Dubbo 与 ZooKeeper">
+                  <i class="fa fa-angle-left"></i> RPC 与协调：Dubbo 与 ZooKeeper
                 </a>
             </div>
             <div class="post-nav-item">
-                <a href="/post/363d431.html" rel="next" title="Elasticsearch 深分页问题详解">
-                  Elasticsearch 深分页问题详解 <i class="fa fa-angle-right"></i>
+                <a href="/post/microservices-2025.html" rel="next" title="微服务治理：Spring Cloud Alibaba">
+                  微服务治理：Spring Cloud Alibaba <i class="fa fa-angle-right"></i>
                 </a>
             </div>
           </div>
@@ -1323,14 +1302,14 @@
       <i class="fa fa-chart-line"></i>
     </span>
       <span>Word count total: </span>
-    <span title="Word count total">778k</span>
+    <span title="Word count total">372k</span>
   </span>
   <span class="post-meta-item">
     <span class="post-meta-item-icon">
       <i class="fa fa-coffee"></i>
     </span>
       <span>Reading time total &asymp;</span>
-    <span title="Reading time total">47:08</span>
+    <span title="Reading time total">22:33</span>
   </span>
 </div>
   <div class="powered-by">Powered by <span class="exturl" data-url="aHR0cHM6Ly9oZXhvLmlv">Hexo</span> & <span class="exturl" data-url="aHR0cHM6Ly90aGVtZS1uZXh0LmpzLm9yZw==">NexT.Gemini</span>

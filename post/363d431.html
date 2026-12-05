@@ -19,25 +19,26 @@
 
 <script class="next-config" data-name="main" type="application/json">{"hostname":"timewait7.github.io","root":"/","images":"/images","scheme":"Gemini","darkmode":true,"version":"8.29.0","exturl":true,"sidebar":{"position":"left","width_expanded":320,"width_dual_column":240,"display":"post","padding":18,"offset":12},"hljswrap":true,"codeblock":{"theme":{"light":"default","dark":"stackoverflow-dark"},"prism":{"light":"prism","dark":"prism-dark"},"copy_button":{"enable":true,"style":"default"},"fold":{"enable":false,"height":500},"language":false},"bookmark":{"enable":false,"color":"#222","save":"auto"},"mediumzoom":true,"pangu":false,"comments":{"style":"tabs","active":null,"storage":true,"lazyload":true,"nav":null},"stickytabs":false,"motion":{"enable":false,"async":false,"duration":200,"transition":{"menu_item":"fadeInDown","post_block":"fadeIn","post_header":"fadeInDown","post_body":"fadeInDown","coll_header":"fadeInLeft","sidebar":"fadeInUp"}},"i18n":{"placeholder":"Searching...","empty":"We didn't find any results for the search: ${query}","hits_time":"${hits} results found in ${time} ms","hits":"${hits} results found"},"path":"/search.json","localsearch":{"enable":true,"top_n_per_article":1,"unescape":true,"preload":true}}</script><script src="/js/config.js" defer></script>
 
-    <meta name="description" content="1. 什么是深分页问题在 Elasticsearch 中执行分页查询时，如果 from + size 超过 10000，会直接报错： 1Result window is too large, from + size must be less than or equal to: [10000]  例如： 123456GET &#x2F;products&#x2F;_search&#123;  &quot;from&amp;qu">
+    <meta name="description" content="倒排索引与写入链路、分片与查询流程、集群治理，以及深分页的三套方案与踩坑。  1. 原理：倒排索引、写入链路、分片与查询1.1 倒排索引：ES 快的根本原因正排索引（MySQL 的方式）是“文档 → 词”的映射，查“包含某词的文档”需要遍历所有文档。倒排索引是“词 → 文档 ID 列表”的映射，直接定位。 flowchart LR     subgraph Forward[&quot;正排索引 (文档 →">
 <meta property="og:type" content="article">
-<meta property="og:title" content="Elasticsearch 深分页问题详解">
+<meta property="og:title" content="Elasticsearch 原理、优化与深分页">
 <meta property="og:url" content="http://timewait7.github.io/post/363d431.html">
 <meta property="og:site_name" content="知行栈">
-<meta property="og:description" content="1. 什么是深分页问题在 Elasticsearch 中执行分页查询时，如果 from + size 超过 10000，会直接报错： 1Result window is too large, from + size must be less than or equal to: [10000]  例如： 123456GET &#x2F;products&#x2F;_search&#123;  &quot;from&amp;qu">
+<meta property="og:description" content="倒排索引与写入链路、分片与查询流程、集群治理，以及深分页的三套方案与踩坑。  1. 原理：倒排索引、写入链路、分片与查询1.1 倒排索引：ES 快的根本原因正排索引（MySQL 的方式）是“文档 → 词”的映射，查“包含某词的文档”需要遍历所有文档。倒排索引是“词 → 文档 ID 列表”的映射，直接定位。 flowchart LR     subgraph Forward[&quot;正排索引 (文档 →">
 <meta property="og:locale" content="en_US">
-<meta property="article:published_time" content="2026-10-07T07:28:53.000Z">
-<meta property="article:modified_time" content="2026-10-07T07:52:32.416Z">
+<meta property="article:published_time" content="2026-12-06T01:00:00.000Z">
+<meta property="article:modified_time" content="2026-12-06T01:00:00.000Z">
+<meta property="article:tag" content="Elasticsearch">
 <meta name="twitter:card" content="summary">
 
 
 <link rel="canonical" href="http://timewait7.github.io/post/363d431.html">
 
 
-<script class="next-config" data-name="page" type="application/json">{"sidebar":"","isHome":false,"isPost":true,"lang":"en","comments":true,"permalink":"http://timewait7.github.io/post/363d431.html","path":"post/363d431.html","title":"Elasticsearch 深分页问题详解"}</script>
+<script class="next-config" data-name="page" type="application/json">{"sidebar":"","isHome":false,"isPost":true,"lang":"en","comments":true,"permalink":"http://timewait7.github.io/post/363d431.html","path":"post/363d431.html","title":"Elasticsearch 原理、优化与深分页"}</script>
 
 <script class="next-config" data-name="calendar" type="application/json">""</script>
-<title>Elasticsearch 深分页问题详解 | 知行栈</title>
+<title>Elasticsearch 原理、优化与深分页 | 知行栈</title>
   
 
 
@@ -181,7 +182,7 @@
       <div class="sidebar-panel-container">
         <!--noindex-->
         <div class="post-toc-wrap sidebar-panel">
-            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#1-%E4%BB%80%E4%B9%88%E6%98%AF%E6%B7%B1%E5%88%86%E9%A1%B5%E9%97%AE%E9%A2%98"><span class="nav-text">1. 什么是深分页问题</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#2-%E4%B8%BA%E4%BB%80%E4%B9%88-from-size-%E6%B7%B1%E5%88%86%E9%A1%B5%E4%BC%9A%E6%8A%A5%E9%94%99"><span class="nav-text">2. 为什么 from + size 深分页会报错</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#2-1-%E5%88%86%E5%B8%83%E5%BC%8F%E5%88%86%E9%A1%B5%E7%9A%84%E6%89%A7%E8%A1%8C%E8%BF%87%E7%A8%8B"><span class="nav-text">2.1 分布式分页的执行过程</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-2-%E9%97%AE%E9%A2%98%E6%9C%AC%E8%B4%A8"><span class="nav-text">2.2 问题本质</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-3-%E4%B8%80%E4%B8%AA%E7%9B%B4%E8%A7%82%E7%9A%84%E4%BE%8B%E5%AD%90"><span class="nav-text">2.3 一个直观的例子</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-4-%E4%BF%9D%E6%8A%A4%E6%9C%BA%E5%88%B6"><span class="nav-text">2.4 保护机制</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#3-%E4%B8%BA%E4%BB%80%E4%B9%88%E4%B8%8D%E5%BB%BA%E8%AE%AE%E7%9B%B4%E6%8E%A5%E8%B0%83%E5%A4%A7-max-result-window"><span class="nav-text">3. 为什么不建议直接调大 max_result_window</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#4-%E6%96%B9%E6%A1%88%E4%B8%80%EF%BC%9Asearch-after"><span class="nav-text">4. 方案一：search_after</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#4-1-%E6%A0%B8%E5%BF%83%E6%80%9D%E6%83%B3"><span class="nav-text">4.1 核心思想</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-2-%E4%BD%BF%E7%94%A8%E5%89%8D%E6%8F%90%EF%BC%9A%E5%BF%85%E9%A1%BB%E6%9C%89%E5%94%AF%E4%B8%80%E6%8E%92%E5%BA%8F%E5%AD%97%E6%AE%B5"><span class="nav-text">4.2 使用前提：必须有唯一排序字段</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-3-%E5%AE%8C%E6%95%B4%E7%A4%BA%E4%BE%8B"><span class="nav-text">4.3 完整示例</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-4-%E5%AE%A2%E6%88%B7%E7%AB%AF%E6%89%A7%E8%A1%8C%E8%BF%87%E7%A8%8B"><span class="nav-text">4.4 客户端执行过程</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-5-%E5%88%86%E5%B8%83%E5%BC%8F%E5%8F%96%E6%95%B0%E8%BF%87%E7%A8%8B"><span class="nav-text">4.5 分布式取数过程</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-6-%E7%89%B9%E7%82%B9"><span class="nav-text">4.6 特点</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-7-%E7%BC%BA%E7%82%B9"><span class="nav-text">4.7 缺点</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#5-%E6%96%B9%E6%A1%88%E4%BA%8C%EF%BC%9Ascroll"><span class="nav-text">5. 方案二：scroll</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#5-1-%E6%A0%B8%E5%BF%83%E6%80%9D%E6%83%B3"><span class="nav-text">5.1 核心思想</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-2-%E5%AE%8C%E6%95%B4%E7%A4%BA%E4%BE%8B"><span class="nav-text">5.2 完整示例</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-3-%E5%AE%A2%E6%88%B7%E7%AB%AF%E6%89%A7%E8%A1%8C%E8%BF%87%E7%A8%8B"><span class="nav-text">5.3 客户端执行过程</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-4-%E5%88%86%E5%B8%83%E5%BC%8F%E5%8F%96%E6%95%B0%E8%BF%87%E7%A8%8B"><span class="nav-text">5.4 分布式取数过程</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-5-%E7%89%B9%E7%82%B9"><span class="nav-text">5.5 特点</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#5-6-%E7%BC%BA%E7%82%B9"><span class="nav-text">5.6 缺点</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#6-%E6%96%B9%E6%A1%88%E4%B8%89%EF%BC%9APIT-search-after"><span class="nav-text">6. 方案三：PIT + search_after</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#6-1-%E6%A0%B8%E5%BF%83%E6%80%9D%E6%83%B3"><span class="nav-text">6.1 核心思想</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-2-%E5%AE%8C%E6%95%B4%E7%A4%BA%E4%BE%8B"><span class="nav-text">6.2 完整示例</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-3-%E5%AE%A2%E6%88%B7%E7%AB%AF%E6%89%A7%E8%A1%8C%E8%BF%87%E7%A8%8B"><span class="nav-text">6.3 客户端执行过程</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-4-%E5%88%86%E5%B8%83%E5%BC%8F%E5%8F%96%E6%95%B0%E8%BF%87%E7%A8%8B"><span class="nav-text">6.4 分布式取数过程</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-5-%E7%89%B9%E7%82%B9"><span class="nav-text">6.5 特点</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-6-%E4%BC%98%E5%8A%BF"><span class="nav-text">6.6 优势</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#7-%E4%B8%89%E7%A7%8D%E6%96%B9%E6%A1%88%E5%AF%B9%E6%AF%94%E4%B8%8E%E9%80%89%E5%9E%8B"><span class="nav-text">7. 三种方案对比与选型</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#7-1-%E5%AF%B9%E6%AF%94%E8%A1%A8"><span class="nav-text">7.1 对比表</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-2-%E9%80%89%E5%9E%8B%E5%86%B3%E7%AD%96%E5%9B%BE"><span class="nav-text">7.2 选型决策图</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-3-%E9%80%89%E5%9E%8B%E5%BB%BA%E8%AE%AE"><span class="nav-text">7.3 选型建议</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-4-%E4%B8%80%E5%8F%A5%E8%AF%9D%E8%AE%B0%E4%BD%8F%E4%B8%89%E7%A7%8D%E6%96%B9%E6%A1%88"><span class="nav-text">7.4 一句话记住三种方案</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#8-%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98%E4%B8%8E%E8%B8%A9%E5%9D%91"><span class="nav-text">8. 常见问题与踩坑</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#8-1-search-after-%E6%8E%92%E5%BA%8F%E5%80%BC%E5%BF%85%E9%A1%BB%E5%94%AF%E4%B8%80"><span class="nav-text">8.1 search_after 排序值必须唯一</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-2-scroll-%E5%BF%AB%E7%85%A7%E4%B8%8D%E5%AE%9E%E6%97%B6"><span class="nav-text">8.2 scroll 快照不实时</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-3-scroll-%E5%BF%98%E8%AE%B0%E6%B8%85%E7%90%86"><span class="nav-text">8.3 scroll 忘记清理</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-4-PIT-%E5%BF%98%E8%AE%B0%E5%85%B3%E9%97%AD"><span class="nav-text">8.4 PIT 忘记关闭</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-5-search-after-%E4%B8%8D%E8%83%BD%E8%B7%B3%E9%A1%B5"><span class="nav-text">8.5 search_after 不能跳页</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-6-%E6%8E%92%E5%BA%8F%E5%AD%97%E6%AE%B5%E7%B1%BB%E5%9E%8B%E9%97%AE%E9%A2%98"><span class="nav-text">8.6 排序字段类型问题</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-7-%E6%B7%B1%E5%88%86%E9%A1%B5-%E8%81%9A%E5%90%88"><span class="nav-text">8.7 深分页 + 聚合</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-8-max-result-window-%E8%B0%83%E5%A4%A7%E5%90%8E%E4%BE%9D%E7%84%B6%E6%85%A2"><span class="nav-text">8.8 max_result_window 调大后依然慢</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#9-%E6%80%BB%E7%BB%93"><span class="nav-text">9. 总结</span></a></li></ol></div>
+            <div class="post-toc animated"><ol class="nav"><li class="nav-item nav-level-2"><a class="nav-link" href="#1-%E5%8E%9F%E7%90%86%EF%BC%9A%E5%80%92%E6%8E%92%E7%B4%A2%E5%BC%95%E3%80%81%E5%86%99%E5%85%A5%E9%93%BE%E8%B7%AF%E3%80%81%E5%88%86%E7%89%87%E4%B8%8E%E6%9F%A5%E8%AF%A2"><span class="nav-text">1. 原理：倒排索引、写入链路、分片与查询</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#1-1-%E5%80%92%E6%8E%92%E7%B4%A2%E5%BC%95%EF%BC%9AES-%E5%BF%AB%E7%9A%84%E6%A0%B9%E6%9C%AC%E5%8E%9F%E5%9B%A0"><span class="nav-text">1.1 倒排索引：ES 快的根本原因</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#1-1-1-%E6%B7%B1%E6%8C%96%EF%BC%9A%E4%B8%BA%E4%BB%80%E4%B9%88-Lucene-%E6%AE%B5%E4%B8%8D%E5%8F%AF%E5%8F%98%E6%98%AF%E5%A5%BD%E4%BA%8B"><span class="nav-text">1.1.1 深挖：为什么 Lucene 段不可变是好事</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-2-%E5%86%99%E5%85%A5%E9%93%BE%E8%B7%AF%EF%BC%9A%E4%BB%8E%E6%96%87%E6%A1%A3%E5%88%B0-Segment"><span class="nav-text">1.2 写入链路：从文档到 Segment</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#1-2-1-%E6%B7%B1%E6%8C%96%EF%BC%9A%E4%B8%80%E6%AC%A1%E5%86%99%E5%85%A5%E7%9A%84%E4%B8%89%E6%AE%B5%E5%BC%8F%E6%97%85%E7%A8%8B"><span class="nav-text">1.2.1 深挖：一次写入的三段式旅程</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-2-2-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E4%BA%B2%E7%9C%BC%E7%9C%8B%E5%88%B0%E3%80%8C%E8%BF%91%E5%AE%9E%E6%97%B6%E3%80%8D"><span class="nav-text">1.2.2 动手验证：亲眼看到「近实时」</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-2-3-%E6%B7%B1%E6%8C%96%EF%BC%9A%E4%B8%8E-MySQL-WAL-%E7%9A%84%E5%AF%B9%E7%85%A7"><span class="nav-text">1.2.3 深挖：与 MySQL WAL 的对照</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-3-%E5%88%86%E7%89%87%E3%80%81%E5%89%AF%E6%9C%AC%E4%B8%8E%E8%B7%AF%E7%94%B1"><span class="nav-text">1.3 分片、副本与路由</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#1-3-1-%E6%B7%B1%E6%8C%96%EF%BC%9A%E4%B8%BB%E5%88%86%E7%89%87%E6%95%B0%E4%B8%BA%E4%BB%80%E4%B9%88%E4%B8%8D%E5%8F%AF%E5%8F%98"><span class="nav-text">1.3.1 深挖：主分片数为什么不可变</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-3-2-%E6%B7%B1%E6%8C%96%EF%BC%9A%E5%89%AF%E6%9C%AC%E2%80%94%E2%80%94%E8%AF%BB%E6%89%A9%E5%B1%95-%E6%95%85%E9%9A%9C%E8%BD%AC%E7%A7%BB"><span class="nav-text">1.3.2 深挖：副本——读扩展 + 故障转移</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-3-3-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E7%9C%8B%E5%88%86%E7%89%87%E5%88%86%E5%B8%83%E4%B8%8E%E8%B7%AF%E7%94%B1"><span class="nav-text">1.3.3 动手验证：看分片分布与路由</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-4-%E6%9F%A5%E8%AF%A2%E6%B5%81%E7%A8%8B%EF%BC%9AQuery-Then-Fetch"><span class="nav-text">1.4 查询流程：Query Then Fetch</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#1-4-1-%E6%B7%B1%E6%8C%96%EF%BC%9Afrom-size-%E4%B8%BA%E4%BB%80%E4%B9%88%E5%8F%AA%E8%83%BD-1-%E4%B8%87%E8%A1%8C"><span class="nav-text">1.4.1 深挖：from+size 为什么只能 1 万行</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-4-2-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E5%A4%8D%E7%8E%B0%E6%8A%A5%E9%94%99%E4%B8%8E-search-after-%E7%BF%BB%E9%A1%B5"><span class="nav-text">1.4.2 动手验证：复现报错与 search_after 翻页</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-4-3-%E9%81%BF%E5%9D%91%EF%BC%9Asearch-after-%E7%9A%84%E6%8E%92%E5%BA%8F%E5%80%BC%E9%99%B7%E9%98%B1"><span class="nav-text">1.4.3 避坑：search_after 的排序值陷阱</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-5-%E8%81%9A%E5%90%88%EF%BC%9A%E5%85%88%E5%B1%80%E9%83%A8%E5%90%8E%E5%BD%92%E5%B9%B6"><span class="nav-text">1.5 聚合：先局部后归并</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#1-5-1-%E8%81%9A%E5%90%88%E7%9A%84%E4%B8%A4%E6%AD%A5%E6%A8%A1%E5%9E%8B"><span class="nav-text">1.5.1 聚合的两步模型</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-5-2-%E4%B8%89%E6%8B%9B%E5%BA%94%E5%AF%B9%E9%AB%98%E5%9F%BA%E6%95%B0%E8%81%9A%E5%90%88"><span class="nav-text">1.5.2 三招应对高基数聚合</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-5-3-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E7%9C%8B%E8%81%9A%E5%90%88%E7%9A%84%E6%89%A7%E8%A1%8C%E4%B8%8E%E5%86%85%E5%AD%98"><span class="nav-text">1.5.3 动手验证：看聚合的执行与内存</span></a></li></ol></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-6-BM25-%E8%AF%84%E5%88%86%E7%AE%97%E6%B3%95"><span class="nav-text">1.6 BM25 评分算法</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#1-7-%E9%9B%86%E7%BE%A4%E5%81%A5%E5%BA%B7%EF%BC%9A%E4%B8%89%E8%89%B2%E7%8A%B6%E6%80%81%E4%B8%8E%E8%84%91%E8%A3%82"><span class="nav-text">1.7 集群健康：三色状态与脑裂</span></a><ol class="nav-child"><li class="nav-item nav-level-4"><a class="nav-link" href="#1-7-1-%E4%B8%89%E8%89%B2%E5%81%A5%E5%BA%B7%E7%9A%84%E7%9C%9F%E5%AE%9E%E5%90%AB%E4%B9%89"><span class="nav-text">1.7.1 三色健康的真实含义</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-7-2-%E8%84%91%E8%A3%82%EF%BC%9A%E9%9B%86%E7%BE%A4%E6%9C%80%E5%A4%A7%E7%9A%84%E5%AE%89%E5%85%A8%E9%A3%8E%E9%99%A9"><span class="nav-text">1.7.2 脑裂：集群最大的安全风险</span></a></li><li class="nav-item nav-level-4"><a class="nav-link" href="#1-7-3-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E5%A4%8D%E7%8E%B0-yellow-%E4%B8%8E%E7%90%86%E8%A7%A3-unassigned"><span class="nav-text">1.7.3 动手验证：复现 yellow 与理解 unassigned</span></a></li></ol></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#2-%E6%95%B0%E6%8D%AE%E5%90%8C%E6%AD%A5%E4%B8%8E%E4%B8%80%E8%87%B4%E6%80%A7%EF%BC%9AMySQL-%E5%88%B0-ES-%E6%80%8E%E4%B9%88%E4%BF%9D%E8%AF%81%E4%B8%8D%E4%B8%A2"><span class="nav-text">2. 数据同步与一致性：MySQL 到 ES 怎么保证不丢</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#2-1-%E4%B8%BA%E4%BB%80%E4%B9%88%E9%9A%BE%EF%BC%9A%E4%B8%A4%E4%B8%AA%E7%B3%BB%E7%BB%9F%E6%B2%A1%E6%9C%89%E5%90%8C%E4%B8%80%E4%BA%8B%E5%8A%A1"><span class="nav-text">2.1 为什么难：两个系统没有同一事务</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-2-%E4%B8%89%E7%A7%8D%E6%96%B9%E6%A1%88%E5%AF%B9%E6%AF%94"><span class="nav-text">2.2 三种方案对比</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-3-%E6%9C%80%E7%BB%88%E4%B8%80%E8%87%B4%E6%80%A7%E5%85%9C%E5%BA%95%EF%BC%9A%E5%AF%B9%E8%B4%A6%E4%B8%8E%E4%BF%AE%E5%A4%8D"><span class="nav-text">2.3 最终一致性兜底：对账与修复</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-4-%E5%8A%A8%E6%89%8B%E9%AA%8C%E8%AF%81%EF%BC%9A%E4%BD%93%E9%AA%8C%E3%80%8C%E5%8F%8C%E5%86%99%E3%80%8D%E7%9A%84%E8%84%86%E5%BC%B1"><span class="nav-text">2.4 动手验证：体验「双写」的脆弱</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#2-5-%E4%B8%8E-MySQL-%E4%B8%BB%E4%BB%8E%E7%9A%84%E5%AF%B9%E7%85%A7%EF%BC%88%E8%B7%A8%E7%AF%87%E8%81%94%E5%8A%A8%EF%BC%89"><span class="nav-text">2.5 与 MySQL 主从的对照（跨篇联动）</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#3-%E4%BB%80%E4%B9%88%E6%98%AF%E6%B7%B1%E5%88%86%E9%A1%B5%E9%97%AE%E9%A2%98"><span class="nav-text">3. 什么是深分页问题</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#4-%E4%B8%BA%E4%BB%80%E4%B9%88-from-size-%E6%B7%B1%E5%88%86%E9%A1%B5%E4%BC%9A%E6%8A%A5%E9%94%99"><span class="nav-text">4. 为什么 from + size 深分页会报错</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#4-1-%E5%88%86%E5%B8%83%E5%BC%8F%E5%88%86%E9%A1%B5%E7%9A%84%E6%89%A7%E8%A1%8C%E8%BF%87%E7%A8%8B"><span class="nav-text">4.1 分布式分页的执行过程</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-2-%E9%97%AE%E9%A2%98%E6%9C%AC%E8%B4%A8"><span class="nav-text">4.2 问题本质</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-3-%E4%B8%80%E4%B8%AA%E7%9B%B4%E8%A7%82%E7%9A%84%E4%BE%8B%E5%AD%90"><span class="nav-text">4.3 一个直观的例子</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#4-4-%E4%BF%9D%E6%8A%A4%E6%9C%BA%E5%88%B6"><span class="nav-text">4.4 保护机制</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#5-%E4%B8%BA%E4%BB%80%E4%B9%88%E4%B8%8D%E5%BB%BA%E8%AE%AE%E7%9B%B4%E6%8E%A5%E8%B0%83%E5%A4%A7-max-result-window"><span class="nav-text">5. 为什么不建议直接调大 max_result_window</span></a></li><li class="nav-item nav-level-2"><a class="nav-link" href="#6-%E6%96%B9%E6%A1%88%E4%B8%80%EF%BC%9Asearch-after"><span class="nav-text">6. 方案一：search_after</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#6-1-%E6%A0%B8%E5%BF%83%E6%80%9D%E6%83%B3"><span class="nav-text">6.1 核心思想</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-2-%E4%BD%BF%E7%94%A8%E5%89%8D%E6%8F%90%EF%BC%9A%E5%BF%85%E9%A1%BB%E6%9C%89%E5%94%AF%E4%B8%80%E6%8E%92%E5%BA%8F%E5%AD%97%E6%AE%B5"><span class="nav-text">6.2 使用前提：必须有唯一排序字段</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-3-%E5%AE%8C%E6%95%B4%E7%A4%BA%E4%BE%8B"><span class="nav-text">6.3 完整示例</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-4-%E5%AE%A2%E6%88%B7%E7%AB%AF%E6%89%A7%E8%A1%8C%E8%BF%87%E7%A8%8B"><span class="nav-text">6.4 客户端执行过程</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-5-%E5%88%86%E5%B8%83%E5%BC%8F%E5%8F%96%E6%95%B0%E8%BF%87%E7%A8%8B"><span class="nav-text">6.5 分布式取数过程</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-6-%E7%89%B9%E7%82%B9"><span class="nav-text">6.6 特点</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#6-7-%E7%BC%BA%E7%82%B9"><span class="nav-text">6.7 缺点</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#7-%E6%96%B9%E6%A1%88%E4%BA%8C%EF%BC%9Ascroll"><span class="nav-text">7. 方案二：scroll</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#7-1-%E6%A0%B8%E5%BF%83%E6%80%9D%E6%83%B3"><span class="nav-text">7.1 核心思想</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-2-%E5%AE%8C%E6%95%B4%E7%A4%BA%E4%BE%8B"><span class="nav-text">7.2 完整示例</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-3-%E5%AE%A2%E6%88%B7%E7%AB%AF%E6%89%A7%E8%A1%8C%E8%BF%87%E7%A8%8B"><span class="nav-text">7.3 客户端执行过程</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-4-%E5%88%86%E5%B8%83%E5%BC%8F%E5%8F%96%E6%95%B0%E8%BF%87%E7%A8%8B"><span class="nav-text">7.4 分布式取数过程</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-5-%E7%89%B9%E7%82%B9"><span class="nav-text">7.5 特点</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#7-6-%E7%BC%BA%E7%82%B9"><span class="nav-text">7.6 缺点</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#8-%E6%96%B9%E6%A1%88%E4%B8%89%EF%BC%9APIT-search-after"><span class="nav-text">8. 方案三：PIT + search_after</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#8-1-%E6%A0%B8%E5%BF%83%E6%80%9D%E6%83%B3"><span class="nav-text">8.1 核心思想</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-2-%E5%AE%8C%E6%95%B4%E7%A4%BA%E4%BE%8B"><span class="nav-text">8.2 完整示例</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-3-%E5%AE%A2%E6%88%B7%E7%AB%AF%E6%89%A7%E8%A1%8C%E8%BF%87%E7%A8%8B"><span class="nav-text">8.3 客户端执行过程</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-4-%E5%88%86%E5%B8%83%E5%BC%8F%E5%8F%96%E6%95%B0%E8%BF%87%E7%A8%8B"><span class="nav-text">8.4 分布式取数过程</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-5-%E7%89%B9%E7%82%B9"><span class="nav-text">8.5 特点</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#8-6-%E4%BC%98%E5%8A%BF"><span class="nav-text">8.6 优势</span></a></li></ol></li><li class="nav-item nav-level-2"><a class="nav-link" href="#9-%E4%B8%89%E7%A7%8D%E6%96%B9%E6%A1%88%E5%AF%B9%E6%AF%94%E4%B8%8E%E9%80%89%E5%9E%8B"><span class="nav-text">9. 三种方案对比与选型</span></a><ol class="nav-child"><li class="nav-item nav-level-3"><a class="nav-link" href="#9-1-%E5%AF%B9%E6%AF%94%E8%A1%A8"><span class="nav-text">9.1 对比表</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-2-%E9%80%89%E5%9E%8B%E5%86%B3%E7%AD%96%E5%9B%BE"><span class="nav-text">9.2 选型决策图</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-3-%E9%80%89%E5%9E%8B%E5%BB%BA%E8%AE%AE"><span class="nav-text">9.3 选型建议</span></a></li><li class="nav-item nav-level-3"><a class="nav-link" href="#9-4-%E4%B8%80%E5%8F%A5%E8%AF%9D%E8%AE%B0%E4%BD%8F%E4%B8%89%E7%A7%8D%E6%96%B9%E6%A1%88"><span class="nav-text">9.4 一句话记住三种方案</span></a></li></ol></li></ol></div>
         </div>
         <!--/noindex-->
 
@@ -194,18 +195,18 @@
   <nav class="site-state">
       <div class="site-state-item site-state-posts">
         <a href="/archives/">
-          <span class="site-state-item-count">116</span>
+          <span class="site-state-item-count">49</span>
           <span class="site-state-item-name">posts</span>
         </a>
       </div>
       <div class="site-state-item site-state-categories">
           <a href="/categories/">
-        <span class="site-state-item-count">14</span>
+        <span class="site-state-item-count">13</span>
         <span class="site-state-item-name">categories</span></a>
       </div>
       <div class="site-state-item site-state-tags">
           <a href="/tags/">
-        <span class="site-state-item-count">205</span>
+        <span class="site-state-item-count">44</span>
         <span class="site-state-item-name">tags</span></a>
       </div>
   </nav>
@@ -259,29 +260,31 @@
   </div>
   <ul class="popular-posts">
     <li class="popular-posts-item">
-      <a class="popular-posts-link" href="/post/5489c9d2.html" rel="bookmark">
-        <time class="popular-posts-time">2026-10-26</time>
+      <a class="popular-posts-link" href="/post/1d7a96da.html" rel="bookmark">
+        <time class="popular-posts-time">2026-12-06</time>
         <br>
-      并发工具与异步编排：CompletableFuture 的五个坑
+      Redis 缓存、锁与限流
       </a>
     </li>
     <li class="popular-posts-item">
-      <a class="popular-posts-link" href="/" rel="bookmark">
-      
+      <a class="popular-posts-link" href="/post/d090a538.html" rel="bookmark">
+        <time class="popular-posts-time">2026-12-06</time>
+        <br>
+      MySQL 锁、死锁与 DDL
       </a>
     </li>
     <li class="popular-posts-item">
-      <a class="popular-posts-link" href="/post/b815463e.html" rel="bookmark">
-        <time class="popular-posts-time">2026-10-25</time>
+      <a class="popular-posts-link" href="/post/51687861.html" rel="bookmark">
+        <time class="popular-posts-time">2026-12-06</time>
         <br>
-      容量规划与分片：什么时候才该上 Cluster
+      MySQL 高可用与备份
       </a>
     </li>
     <li class="popular-posts-item">
-      <a class="popular-posts-link" href="/post/32511a71.html" rel="bookmark">
-        <time class="popular-posts-time">2025-07-26</time>
+      <a class="popular-posts-link" href="/post/6a7a58b3.html" rel="bookmark">
+        <time class="popular-posts-time">2026-12-06</time>
         <br>
-      MySQL 深度解析：从原理到高可用与分库分表实战
+      Redis 单线程、持久化与原子性
       </a>
     </li>
   </ul>
@@ -301,7 +304,7 @@
 
 
       
-  <li class="menu-item menu-item-计算机基础"><a href="/docs/nav/cs-foundation-nav.html" rel="section"><i class="fa fa-desktop fa-fw"></i>计算机基础</a></li>
+  <li class="menu-item menu-item-工程效率"><a href="/docs/nav/engineering-nav.html" rel="section"><i class="fa fa-toolbox fa-fw"></i>工程效率</a></li>
 
 
       
@@ -309,21 +312,21 @@
 
 
       
-  <li class="menu-item menu-item-项目实战"><a href="/docs/nav/5964f4da.html" rel="section"><i class="fa fa-flask fa-fw"></i>项目实战</a></li>
-
-
-      
   <li class="menu-item menu-item-misc"><a href="/docs/nav/misc-nav.html" rel="section"><i class="fa fa-box fa-fw"></i>Misc</a></li>
-
-
-      
-  <li class="menu-item menu-item-随笔·生活"><a href="/docs/nav/life-nav.html" rel="section"><i class="fa fa-feather fa-fw"></i>随笔·生活</a></li>
 
 
     </ul>
     <ul class="sub-menu menu">
       
+  <li class="menu-item menu-item-计算机基础"><a href="/docs/nav/cs-foundation-nav.html" rel="section"><i class="fa fa-desktop fa-fw"></i>计算机基础</a></li>
+
+
+      
   <li class="menu-item menu-item-java"><a href="/docs/nav/java-nav.html" rel="section"><i class="fa fa-coffee fa-fw"></i>Java</a></li>
+
+
+      
+  <li class="menu-item menu-item-网络与-io"><a href="/docs/nav/network-nav.html" rel="section"><i class="fa fa-globe fa-fw"></i>网络与 IO</a></li>
 
 
       
@@ -335,19 +338,11 @@
 
 
       
-  <li class="menu-item menu-item-中间件"><a href="/docs/nav/middleware-nav.html" rel="section"><i class="fa fa-cubes fa-fw"></i>中间件</a></li>
-
-
-      
-  <li class="menu-item menu-item-分布式与微服务"><a href="/docs/nav/distributed-nav.html" rel="section"><i class="fa fa-sitemap fa-fw"></i>分布式与微服务</a></li>
+  <li class="menu-item menu-item-分布式与中间件"><a href="/docs/nav/distributed-nav.html" rel="section"><i class="fa fa-sitemap fa-fw"></i>分布式与中间件</a></li>
 
 
       
   <li class="menu-item menu-item-系统设计"><a href="/docs/nav/system-design-nav.html" rel="section"><i class="fa fa-pencil-ruler fa-fw"></i>系统设计</a></li>
-
-
-      
-  <li class="menu-item menu-item-部署运维"><a href="/docs/nav/devops-nav.html" rel="section"><i class="fa fa-terminal fa-fw"></i>部署运维</a></li>
 
 
     </ul>
@@ -361,17 +356,17 @@
 
 
       
-  <li class="menu-item menu-item-elasticsearch"><a href="/docs/nav/es-nav.html" rel="section" class="menu-chain-active"><i class="fa fa-search fa-fw"></i>ElasticSearch</a></li>
+  <li class="menu-item menu-item-elasticsearch"><a href="/docs/nav/es-nav.html" rel="section" class="menu-chain-active"><i class="fa fa-search fa-fw"></i>Elasticsearch</a></li>
 
 
     </ul>
     <ul class="sub-menu menu">
       
-  <li class="menu-item menu-item-elasticsearch-深度解析：入门、实践、原理与优化"><a href="/post/d48132d3.html" rel="section"><i class="fa fa-file-text fa-fw"></i>Elasticsearch 深度解析：入门、实践、原理与优化</a></li>
+  <li class="menu-item menu-item-elasticsearch-入门与实践"><a href="/post/d48132d3.html" rel="section"><i class="fa fa-file-text fa-fw"></i>Elasticsearch 入门与实践</a></li>
 
 
       
-  <li class="menu-item menu-item-elasticsearch-深分页问题详解"><a href="/post/363d431.html" rel="section"><i class="fa fa-file-text fa-fw"></i>Elasticsearch 深分页问题详解</a></li>
+  <li class="menu-item menu-item-elasticsearch-原理、优化与深分页"><a href="/post/363d431.html" rel="section"><i class="fa fa-file-text fa-fw"></i>Elasticsearch 原理、优化与深分页</a></li>
 
 
     </ul>
@@ -398,12 +393,12 @@
     </span>
 
     <span hidden itemprop="post" itemscope itemtype="http://schema.org/CreativeWork">
-      <meta itemprop="name" content="Elasticsearch 深分页问题详解 | 知行栈">
+      <meta itemprop="name" content="Elasticsearch 原理、优化与深分页 | 知行栈">
       <meta itemprop="description" content="">
     </span>
       <header class="post-header">
         <h1 class="post-title" itemprop="name headline">
-          Elasticsearch 深分页问题详解
+          Elasticsearch 原理、优化与深分页
         </h1>
 
         <div class="post-meta-container">
@@ -414,7 +409,16 @@
       </span>
       <span class="post-meta-item-text">Posted on</span>
 
-      <time title="Created: 2026-10-07 15:28:53" itemprop="dateCreated datePublished" datetime="2026-10-07T15:28:53+08:00">2026-10-07</time>
+      <time title="Created: 2026-12-06 09:00:00" itemprop="dateCreated datePublished" datetime="2026-12-06T09:00:00+08:00">2026-12-06</time>
+    </span>
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-folder"></i>
+      </span>
+      <span class="post-meta-item-text">In</span>
+        <span itemprop="about" itemscope itemtype="http://schema.org/Thing">
+          <a href="/categories/%E6%95%B0%E6%8D%AE%E5%AD%98%E5%82%A8/" itemprop="url" rel="index"><span itemprop="name">数据存储</span></a>
+        </span>
     </span>
 
   
@@ -424,14 +428,14 @@
         <i class="far fa-file-word"></i>
       </span>
       <span class="post-meta-item-text">Word count in article: </span>
-      <span>5.2k</span>
+      <span>11k</span>
     </span>
     <span class="post-meta-item" title="Reading time">
       <span class="post-meta-item-icon">
         <i class="far fa-clock"></i>
       </span>
       <span class="post-meta-item-text">Reading time &asymp;</span>
-      <span>19 mins.</span>
+      <span>40 mins.</span>
     </span>
 </div>
 
@@ -441,7 +445,730 @@
     
     
     
-    <div class="post-body" itemprop="articleBody"><h2 id="1-什么是深分页问题"><a href="#1-什么是深分页问题" class="headerlink" title="1. 什么是深分页问题"></a>1. 什么是深分页问题</h2><p>在 Elasticsearch 中执行分页查询时，如果 <code>from + size</code> 超过 10000，会直接报错：</p>
+    <div class="post-body" itemprop="articleBody"><blockquote>
+<p>倒排索引与写入链路、分片与查询流程、集群治理，以及深分页的三套方案与踩坑。</p>
+</blockquote>
+<h2 id="1-原理：倒排索引、写入链路、分片与查询"><a href="#1-原理：倒排索引、写入链路、分片与查询" class="headerlink" title="1. 原理：倒排索引、写入链路、分片与查询"></a>1. 原理：倒排索引、写入链路、分片与查询</h2><h3 id="1-1-倒排索引：ES-快的根本原因"><a href="#1-1-倒排索引：ES-快的根本原因" class="headerlink" title="1.1 倒排索引：ES 快的根本原因"></a>1.1 倒排索引：ES 快的根本原因</h3><p><strong>正排索引</strong>（MySQL 的方式）是“文档 → 词”的映射，查“包含某词的文档”需要遍历所有文档。<strong>倒排索引</strong>是“词 → 文档 ID 列表”的映射，直接定位。</p>
+<pre class="mermaid">flowchart LR
+    subgraph Forward["正排索引 (文档 → 词)"]
+        D1["Doc 1: 苹果 手机"] 
+        D2["Doc 2: 华为 手机"]
+        D3["Doc 3: 苹果 电脑"]
+    end
+
+    subgraph Inverted["倒排索引 (词 → 文档)"]
+        T1["苹果 → [Doc 1, Doc 3]"]
+        T2["手机 → [Doc 1, Doc 2]"]
+        T3["华为 → [Doc 2]"]
+        T4["电脑 → [Doc 3]"]
+    end
+
+    Forward -.->|构建| Inverted
+
+    style Inverted fill:#e6ffe6</pre>
+
+<p><strong>倒排索引的核心结构</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>组件</th>
+<th>作用</th>
+<th>示例</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>Term Dictionary（词项字典）</strong></td>
+<td>所有词的集合，有序排列</td>
+<td>[电脑, 手机, 苹果, 华为]</td>
+</tr>
+<tr>
+<td><strong>Posting List（倒排列表）</strong></td>
+<td>每个词对应的文档 ID 列表 + 频率 + 位置</td>
+<td>苹果 → [Doc1: freq&#x3D;1, pos&#x3D;0; Doc3: freq&#x3D;1, pos&#x3D;0]</td>
+</tr>
+<tr>
+<td><strong>Term Index（词项索引）</strong></td>
+<td>词项字典的索引，加速定位</td>
+<td>FST（有限状态转换器），存储在内存中</td>
+</tr>
+</tbody></table>
+<p><strong>为什么倒排索引是“不可变”的？</strong> Lucene 中的倒排索引一旦写入磁盘就永远不会改变。好处是无需锁、无并发问题；坏处是更新需要重建索引。</p>
+<h4 id="1-1-1-深挖：为什么-Lucene-段不可变是好事"><a href="#1-1-1-深挖：为什么-Lucene-段不可变是好事" class="headerlink" title="1.1.1 深挖：为什么 Lucene 段不可变是好事"></a>1.1.1 深挖：为什么 Lucene 段不可变是好事</h4><p>segment 不可变（只能整体新建）看似低效，实际是三个收益的源头：</p>
+<table>
+<thead>
+<tr>
+<th>收益</th>
+<th>机制</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>免锁</td>
+<td>不可变 &#x3D; 无需并发控制，读路径无锁</td>
+</tr>
+<tr>
+<td>缓存友好</td>
+<td>段的词典&#x2F;倒排表可整体缓存，不会失效</td>
+</tr>
+<tr>
+<td>崩溃恢复简单</td>
+<td>已落盘的段永远有效，恢复只重放 translog</td>
+</tr>
+</tbody></table>
+<p><strong>因果链</strong>：不可变 → 免锁 + 可缓存 → 单机查询吞吐高 → 但更新&#x2F;删除是「标记删除」+「新段覆盖」→ 产生段膨胀 → 后台 <strong>merge</strong>（段合并）压缩段数 → 合并是 CPU&#x2F;IO 大户，<strong>大段合并是 ES 性能问题的常见来源</strong>（集群慢先查 merge 指标）。<strong>面试答「ES 的删除是逻辑删除」时，补一句「靠 merge 物理清理」是加分项</strong>。</p>
+<h3 id="1-2-写入链路：从文档到-Segment"><a href="#1-2-写入链路：从文档到-Segment" class="headerlink" title="1.2 写入链路：从文档到 Segment"></a>1.2 写入链路：从文档到 Segment</h3><p>ES 的写入链路涉及 <strong>4 个关键阶段</strong>：Refresh、Translog、Flush、Merge。</p>
+<pre class="mermaid">sequenceDiagram
+    participant Client as 客户端
+    participant Buffer as In-memory Buffer
+    participant Translog as Translog
+    participant SegCache as 文件系统缓存
+    participant Disk as 磁盘
+
+    Client->>Buffer: 1. 写入文档
+    Client->>Translog: 同时写入 Translog
+    Note over Translog: 默认每个请求 fsync&lt;br/>保证数据不丢失
+
+    Note over Buffer: 默认每 1s 触发 Refresh
+    Buffer->>SegCache: 2. Refresh: 生成新 Segment&lt;br/>写入文件系统缓存
+    Note over SegCache: 数据可被搜索&lt;br/>（近实时）
+
+    Note over SegCache: 默认 30min 或 Translog 满 512MB
+    SegCache->>Disk: 3. Flush: fsync 落盘
+    Note over Translog: Flush 后清空 Translog
+
+    Note over Disk: Segment 过多时自动触发
+    Disk->>Disk: 4. Merge: 合并小 Segment&lt;br/>删除已删除文档</pre>
+
+<p><strong>四个阶段的对比</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>阶段</th>
+<th>触发条件</th>
+<th>做了什么</th>
+<th>数据是否可搜索</th>
+<th>数据是否持久化</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>Refresh</strong></td>
+<td>默认每 1s</td>
+<td>Buffer → 新 Segment（文件系统缓存）</td>
+<td>✅ 是</td>
+<td>❌ 否（在缓存中）</td>
+</tr>
+<tr>
+<td><strong>Translog</strong></td>
+<td>每次写入</td>
+<td>写入事务日志</td>
+<td>❌ 否</td>
+<td>✅ 是（默认 fsync）</td>
+</tr>
+<tr>
+<td><strong>Flush</strong></td>
+<td>30min 或 Translog 满 512MB</td>
+<td>fsync Segment 到磁盘 + 清空 Translog</td>
+<td>✅ 是</td>
+<td>✅ 是</td>
+</tr>
+<tr>
+<td><strong>Merge</strong></td>
+<td>Segment 过多时自动</td>
+<td>合并小 Segment，删除已删除文档</td>
+<td>✅ 是</td>
+<td>✅ 是</td>
+</tr>
+</tbody></table>
+<p><strong>核心因果链</strong>：</p>
+<ul>
+<li>为什么 ES 是“近实时”而不是“实时”？因为 Refresh 默认 1 秒一次，写入后最多等 1 秒才可被搜索到。</li>
+<li>为什么数据不会丢？因为 Translog 在写入时同步记录，默认 fsync 落盘，宕机后可从 Translog 恢复。</li>
+<li>为什么需要 Merge？Segment 不可变，更新&#x2F;删除只是标记，Merge 负责清理。</li>
+</ul>
+<p><strong>Segment 不可变的含义</strong>：更新文档 &#x3D; 标记旧文档为删除 + 写入新文档；删除文档 &#x3D; 在 <code>.del</code> 文件中标记，Merge 时才真正清除。</p>
+<h4 id="1-2-1-深挖：一次写入的三段式旅程"><a href="#1-2-1-深挖：一次写入的三段式旅程" class="headerlink" title="1.2.1 深挖：一次写入的三段式旅程"></a>1.2.1 深挖：一次写入的三段式旅程</h4><p><strong>一次写入的完整旅程</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>动作</th>
+<th>数据在哪</th>
+<th>可搜？</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>①</td>
+<td>写入内存 buffer</td>
+<td>内存</td>
+<td>❌</td>
+</tr>
+<tr>
+<td>②</td>
+<td>同步写 translog（事务日志）</td>
+<td>磁盘（日志）</td>
+<td>❌</td>
+</tr>
+<tr>
+<td>③</td>
+<td><strong>refresh（默认 1s）</strong>：buffer → 内存 segment，清空 buffer</td>
+<td>内存 segment</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>④</td>
+<td><strong>flush（默认 30s 或 translog 满）</strong>：segment 落盘，清空 translog</td>
+<td>磁盘</td>
+<td>✅</td>
+</tr>
+</tbody></table>
+<p><strong>三个设计要点的因果链</strong>：</p>
+<ol>
+<li><strong>为什么返回成功时数据还没落盘？</strong> —— 批量写入内存是毫秒级，逐条刷磁盘是毫秒级的几十倍。<strong>ES 选择「先回成功、后落盘」，用 translog 兜底崩溃</strong>：机器挂了，重启后从 translog 重放未落盘的数据——<strong>这与 MySQL 的 WAL（先写 redo log 再改数据页）是同一个思想</strong>，先记日志、后落盘，日志是崩溃恢复的承诺。</li>
+<li><strong>为什么 refresh 1 秒才可搜？</strong> —— 磁盘 segment 是<strong>不可变的</strong>（只能新建不能改），每秒把内存 buffer 攒成一个新 segment 批量落内存。<strong>「近实时」不是缺陷，是「批量化换取吞吐」的必然代价</strong>：要实时可搜就得每请求刷一次盘，吞吐直接崩。1 秒的 refresh 是吞吐与实时性的平衡点。</li>
+<li><strong>translog 为什么要 fsync？</strong> —— 默认每次写入 fsync（<code>index.translog.durability: request</code>）保证 translog 真正落盘，此时才返回成功——<strong>「返回成功」的语义 &#x3D; 「translog 已落盘」</strong>，不是「数据已落盘」。</li>
+</ol>
+<h4 id="1-2-2-动手验证：亲眼看到「近实时」"><a href="#1-2-2-动手验证：亲眼看到「近实时」" class="headerlink" title="1.2.2 动手验证：亲眼看到「近实时」"></a>1.2.2 动手验证：亲眼看到「近实时」</h4><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 起一个单机 ES（Docker）</span></span><br><span class="line">docker run -d -p 9200:9200 -e discovery.type=single-node --name es-test docker.elastic.co/elasticsearch/elasticsearch:8.13.0</span><br><span class="line"><span class="comment"># 8.x 默认安全：生成密码</span></span><br><span class="line">docker <span class="built_in">exec</span> es-test elasticsearch-reset-password -u elastic -i</span><br><span class="line"></span><br><span class="line"><span class="comment"># 写入一条文档</span></span><br><span class="line">curl -X POST <span class="string">&quot;localhost:9200/test/_doc/1&quot;</span> -H <span class="string">&quot;Content-Type: application/json&quot;</span> \</span><br><span class="line">  -d <span class="string">&#x27;&#123;&quot;title&quot;:&quot;hello world&quot;&#125;&#x27;</span> --user elastic:PASSWORD</span><br><span class="line"><span class="comment"># 立即搜索——可能搜不到！</span></span><br><span class="line">curl <span class="string">&quot;localhost:9200/test/_search?q=title:hello&quot;</span> --user elastic:PASSWORD</span><br><span class="line"><span class="comment"># sleep 1.2 秒再搜——能搜到了</span></span><br><span class="line"><span class="built_in">sleep</span> 1.2 &amp;&amp; curl <span class="string">&quot;localhost:9200/test/_search?q=title:hello&quot;</span> --user elastic:PASSWORD</span><br></pre></td></tr></table></figure>
+
+<p>观察点：紧接写入的搜索 <code>hits.total</code> 可能为 0，1.2 秒后变 1——<strong>refresh 间隔的现场</strong>。判定标准：亲自复现「写入后短暂搜不到、1 秒后能搜到」，理解「近实时」的字面含义。生产意义：<strong>刚写入就要立刻搜到的场景（订单即时查询）必须调 <code>refresh=true</code>（性能换实时）或用「可搜索快照」技术，不能指望默认 1 秒</strong>。</p>
+<h4 id="1-2-3-深挖：与-MySQL-WAL-的对照"><a href="#1-2-3-深挖：与-MySQL-WAL-的对照" class="headerlink" title="1.2.3 深挖：与 MySQL WAL 的对照"></a>1.2.3 深挖：与 MySQL WAL 的对照</h4><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>MySQL</th>
+<th>ES</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>先记日志再落盘</td>
+<td>redo log（WAL）</td>
+<td>translog</td>
+</tr>
+<tr>
+<td>落盘周期</td>
+<td>每次提交（innodb_flush_log_at_trx_commit）</td>
+<td>30s 或 translog 满</td>
+</tr>
+<tr>
+<td>崩溃恢复</td>
+<td>redo log 重放</td>
+<td>translog 重放</td>
+</tr>
+<tr>
+<td>批量写</td>
+<td>group commit</td>
+<td>refresh 攒批</td>
+</tr>
+</tbody></table>
+<p><strong>一句话：ES 的 translog 就是搜索引擎界的 WAL——「先记日志、后落盘、日志兜底崩溃」是数据库与搜索引擎共同的设计底座</strong>。面试被问「ES 和 MySQL 的写入设计有什么共同点」，答出这一层是明显加分。</p>
+<h3 id="1-3-分片、副本与路由"><a href="#1-3-分片、副本与路由" class="headerlink" title="1.3 分片、副本与路由"></a>1.3 分片、副本与路由</h3><p><strong>分片（Shard）</strong> 是 ES 水平扩展的核心。一个索引被切分为多个分片，分布在不同的节点上。</p>
+<p><strong>路由公式</strong>：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">shard = hash(routing) % number_of_primary_shards</span><br></pre></td></tr></table></figure>
+
+<p>其中 <code>routing</code> 默认是文档 <code>_id</code>。</p>
+<pre class="mermaid">flowchart TB
+    Doc["文档 _id=P001"] --> Hash["hash(P001)"]
+    Hash --> Mod["% 3 (主分片数)"]
+    Mod --> Shard["Shard 1"]
+
+    subgraph Node1[Node 1]
+        S0["Primary Shard 0"]
+        R1["Replica Shard 1"]
+    end
+
+    subgraph Node2[Node 2]
+        S1["Primary Shard 1"]
+        R2["Replica Shard 2"]
+    end
+
+    subgraph Node3[Node 3]
+        S2["Primary Shard 2"]
+        R0["Replica Shard 0"]
+    end
+
+    S1 -->|同步副本| R1
+    S2 -->|同步副本| R2
+    S0 -->|同步副本| R0
+
+    style S1 fill:#e6ffe6
+    style R1 fill:#e6f0ff</pre>
+
+<p><strong>副本的作用</strong>：</p>
+<ol>
+<li><strong>高可用</strong>：主分片故障时，副本提升为主分片；</li>
+<li><strong>读吞吐</strong>：查询可以并行读主分片或副本。</li>
+</ol>
+<p><strong>注意</strong>：副本分片<strong>不参与写入</strong>。写入请求先到主分片，主分片写入成功后再同步给副本分片。</p>
+<h4 id="1-3-1-深挖：主分片数为什么不可变"><a href="#1-3-1-深挖：主分片数为什么不可变" class="headerlink" title="1.3.1 深挖：主分片数为什么不可变"></a>1.3.1 深挖：主分片数为什么不可变</h4><p>文档写入哪个分片由 <code>routing = hash(_id) % number_of_shards</code> 决定：</p>
+<p><strong>因果链</strong>：主分片数一旦确定就不能改，因为<strong>改了取模的分母，同一文档会被路由到不同分片，旧数据全找不到了</strong>。改分片数只能 <code>_reindex</code> 到新索引（重新 hash 全量重建）。<strong>面试必问「分片数怎么定」的完整答案</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>建议</th>
+<th>依据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>分片大小</td>
+<td>每分片 20-50GB</td>
+<td>过大 merge 慢、恢复慢；过小分片数爆炸</td>
+</tr>
+<tr>
+<td>分片数量</td>
+<td>总数据量 ÷ 30GB 左右</td>
+<td>平衡并行度与开销</td>
+</tr>
+<tr>
+<td>上限参考</td>
+<td>单节点 ≤3-5 分片</td>
+<td>每个分片有独立文件句柄&#x2F;内存开销</td>
+</tr>
+<tr>
+<td>副本数</td>
+<td>≥1（生产必配）</td>
+<td>无副本 &#x3D; 单点，节点挂了数据就 red</td>
+</tr>
+</tbody></table>
+<p><strong>工程经验</strong>：分片数定少了后期只能 reindex（全量重建，灾难）；定多了浪费资源。<strong>「按数据规模反推分片数」是设计时的核心决策，不是部署后能改的</strong>。</p>
+<h4 id="1-3-2-深挖：副本——读扩展-故障转移"><a href="#1-3-2-深挖：副本——读扩展-故障转移" class="headerlink" title="1.3.2 深挖：副本——读扩展 + 故障转移"></a>1.3.2 深挖：副本——读扩展 + 故障转移</h4><table>
+<thead>
+<tr>
+<th>能力</th>
+<th>机制</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>读扩展</td>
+<td>副本分担读请求</td>
+<td>搜索默认在主+副本间负载均衡</td>
+</tr>
+<tr>
+<td>故障转移</td>
+<td>主挂了副本自动升主</td>
+<td>不需要人工干预</td>
+</tr>
+<tr>
+<td>写入一致性</td>
+<td>主写成功 → 同步副本</td>
+<td><code>wait_for_active_shards</code> 可等副本确认（牺牲延迟换一致）</td>
+</tr>
+</tbody></table>
+<p><strong>副本不是备份，是「可用的读副本」</strong>：副本与主分片数据实时同步，搜索请求可打到任意副本——<strong>副本数 &#x3D; 读吞吐的扩展维度</strong>。<strong>生产配置原则</strong>：副本数 ≥1 是底线（否则单节点故障即 red），读多写少的搜索场景副本数可 &#x3D; 2。</p>
+<h4 id="1-3-3-动手验证：看分片分布与路由"><a href="#1-3-3-动手验证：看分片分布与路由" class="headerlink" title="1.3.3 动手验证：看分片分布与路由"></a>1.3.3 动手验证：看分片分布与路由</h4><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 创建指定分片的索引（3 主分片 + 1 副本）</span></span><br><span class="line">curl -X PUT <span class="string">&quot;localhost:9200/orders&quot;</span> -H <span class="string">&quot;Content-Type: application/json&quot;</span> \</span><br><span class="line">  -d <span class="string">&#x27;&#123;&quot;settings&quot;:&#123;&quot;number_of_shards&quot;:3,&quot;number_of_replicas&quot;:1&#125;&#125;&#x27;</span> --user elastic:PASSWORD</span><br><span class="line"><span class="comment"># 看分片分布</span></span><br><span class="line">curl <span class="string">&quot;localhost:9200/_cat/shards/orders?v&quot;</span> --user elastic:PASSWORD</span><br><span class="line"><span class="comment"># 返回 3 个主分片 + 3 个副本，分布在节点上（单节点时副本 unassigned，集群 yellow）</span></span><br></pre></td></tr></table></figure>
+
+<p>观察点：<code>_cat/shards</code> 里主分片 <code>P</code> 与副本 <code>R</code> 的节点分布；单节点时副本显示 <code>UNASSIGNED</code>、集群变 yellow。判定标准：理解「副本必须分布在不同节点才有意义」——<strong>单节点集群配副本是浪费（副本和主在同节点，挂了一起挂）</strong>，这也是「集群为什么 yellow」的第一个答案。</p>
+<h3 id="1-4-查询流程：Query-Then-Fetch"><a href="#1-4-查询流程：Query-Then-Fetch" class="headerlink" title="1.4 查询流程：Query Then Fetch"></a>1.4 查询流程：Query Then Fetch</h3><p>ES 的查询分为两个阶段：<strong>Query 阶段</strong>和 <strong>Fetch 阶段</strong>。</p>
+<pre class="mermaid">sequenceDiagram
+    participant Client as 客户端
+    participant Coord as Coordinating Node
+    participant S1 as Shard 1
+    participant S2 as Shard 2
+    participant S3 as Shard 3
+
+    Client->>Coord: 搜索请求 (from=0, size=10)
+    Note over Coord: Query 阶段
+    Coord->>S1: 查询
+    Coord->>S2: 查询
+    Coord->>S3: 查询
+    S1-->>Coord: 返回 Top 10 文档 ID + 评分
+    S2-->>Coord: 返回 Top 10 文档 ID + 评分
+    S3-->>Coord: 返回 Top 10 文档 ID + 评分
+    Note over Coord: 合并排序，取 Top 10
+
+    Note over Coord: Fetch 阶段
+    Coord->>S1: multi-get 获取文档详情
+    S1-->>Coord: 返回文档 _source
+    Coord-->>Client: 返回最终结果</pre>
+
+<p><strong>深分页问题</strong>：<code>from + size</code> 越大，每个分片需要返回的文档数越多。协调节点需要处理 <code>number_of_shard × (from + size)</code> 个文档。</p>
+<table>
+<thead>
+<tr>
+<th>分页方式</th>
+<th>原理</th>
+<th>适用场景</th>
+<th>限制</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>from + size</code></td>
+<td>每个分片返回 from+size 个结果</td>
+<td>浅分页（&lt; 10000）</td>
+<td>深分页性能急剧下降</td>
+</tr>
+<tr>
+<td><code>search_after</code></td>
+<td>基于上一页最后一条的排序值</td>
+<td>深分页</td>
+<td>不能跳页</td>
+</tr>
+<tr>
+<td><code>scroll</code></td>
+<td>创建快照，分批遍历</td>
+<td>大数据量导出</td>
+<td>占用资源，不能实时反映新数据</td>
+</tr>
+</tbody></table>
+<h4 id="1-4-1-深挖：from-size-为什么只能-1-万行"><a href="#1-4-1-深挖：from-size-为什么只能-1-万行" class="headerlink" title="1.4.1 深挖：from+size 为什么只能 1 万行"></a>1.4.1 深挖：from+size 为什么只能 1 万行</h4><p><code>GET /orders/_search?from=10000&amp;size=10</code> 为什么被拒绝（默认 <code>max_result_window: 10000</code>）？看它在 3 分片集群上的执行路径：</p>
+<pre class="mermaid">sequenceDiagram
+    participant C as 协调节点
+    participant S1 as 分片1
+    participant S2 as 分片2
+    participant S3 as 分片3
+    C->>S1: 取 from+size=10010 条
+    C->>S2: 取 from+size=10010 条
+    C->>S3: 取 from+size=10010 条
+    Note over S1: 各分片按 score 排序取前 10010
+    S1-->>C: 10010 条
+    S2-->>C: 10010 条
+    S3-->>C: 10010 条
+    Note over C: 归并 30030 条，排序，丢弃前 10000 条
+    C-->>C: 最终返回 10 条</pre>
+
+<p><strong>因果链</strong>：from+size 的代价是 <strong>O(from+size) × 分片数</strong>——翻到第 10 万条，每个分片都要取 10 万条到协调节点排序。这不是「ES 蠢」，是<strong>分布式查询的必然</strong>：谁也不知道全局前 10 万条分布在哪个分片，只能每片都取。<strong>这个模型下「深度分页」不是功能缺失，是代价不可接受</strong>，所以 ES 用 <code>max_result_window</code> 直接拦住。</p>
+<p><strong>三个方案的定位（面试核心）</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>方案</th>
+<th>适用场景</th>
+<th>原理</th>
+<th>缺点</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>from+size</td>
+<td>前 10000 条（翻前 100 页）</td>
+<td>每片取全量排序再归并</td>
+<td>深翻页 O(from+size)×分片</td>
+</tr>
+<tr>
+<td><strong>search_after</strong></td>
+<td>实时滚动（下翻 2 万+条）</td>
+<td>记住上页最后一条的排序值，只取「比它大」的</td>
+<td>不能随机跳页、依赖排序值稳定</td>
+</tr>
+<tr>
+<td><strong>scroll</strong></td>
+<td>全量导出（导入导出&#x2F;批处理）</td>
+<td>生成快照游标，每次取一段</td>
+<td>快照期间数据不变、游标耗内存</td>
+</tr>
+</tbody></table>
+<p><strong>search_after 与 scroll 的核心区别一句话：search_after 是「活的」（每次重新查询，新数据能看到），scroll 是「死的」（固定快照，新写入不可见）</strong>。导出数据用 scroll（要一致性快照），实时翻页用 search_after（要新数据），两者用途完全不同。</p>
+<h4 id="1-4-2-动手验证：复现报错与-search-after-翻页"><a href="#1-4-2-动手验证：复现报错与-search-after-翻页" class="headerlink" title="1.4.2 动手验证：复现报错与 search_after 翻页"></a>1.4.2 动手验证：复现报错与 search_after 翻页</h4><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 造 15000 条数据</span></span><br><span class="line"><span class="keyword">for</span> i <span class="keyword">in</span> $(<span class="built_in">seq</span> 1 15000); <span class="keyword">do</span> curl -s -X POST <span class="string">&quot;localhost:9200/big/_doc&quot;</span> -H <span class="string">&quot;Content-Type: application/json&quot;</span> \</span><br><span class="line">  -d <span class="string">&quot;&#123;\&quot;n\&quot;:<span class="variable">$i</span>&#125;&quot;</span> --user elastic:PASSWORD &gt; /dev/null; <span class="keyword">done</span></span><br><span class="line">curl -s -X POST <span class="string">&quot;localhost:9200/big/_refresh&quot;</span> --user elastic:PASSWORD</span><br><span class="line"></span><br><span class="line"><span class="comment"># 1. 深翻页直接报错（默认窗口 10000）</span></span><br><span class="line">curl <span class="string">&quot;localhost:9200/big/_search?size=10&amp;from=10001&quot;</span> --user elastic:PASSWORD</span><br><span class="line"><span class="comment"># → Result window is too large, from + size must be less than or equal to [10000]</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 2. search_after：取第一页，拿最后一个 sort 值，再翻下一页</span></span><br><span class="line">curl -s <span class="string">&quot;localhost:9200/big/_search&quot;</span> -H <span class="string">&quot;Content-Type: application/json&quot;</span> -d \</span><br><span class="line">  <span class="string">&#x27;&#123;&quot;size&quot;:10,&quot;sort&quot;:[&#123;&quot;n&quot;:&quot;asc&quot;&#125;]&#125;&#x27;</span> --user elastic:PASSWORD</span><br><span class="line"><span class="comment"># → 记下最后一行的 &quot;sort&quot;:[n]</span></span><br><span class="line">curl -s <span class="string">&quot;localhost:9200/big/_search&quot;</span> -H <span class="string">&quot;Content-Type: application/json&quot;</span> -d \</span><br><span class="line">  <span class="string">&#x27;&#123;&quot;size&quot;:10,&quot;sort&quot;:[&#123;&quot;n&quot;:&quot;asc&quot;&#125;],&quot;search_after&quot;:[14991]&#125;&#x27;</span> --user elastic:PASSWORD</span><br></pre></td></tr></table></figure>
+
+<p>观察点：from&#x3D;10001 被拒绝；search_after 用上页的 sort 值无缝续翻。判定标准：亲手触发 <code>Result window is too large</code> 并改用 search_after 绕过，理解「不是不能翻，是不能用 from 翻」。</p>
+<h4 id="1-4-3-避坑：search-after-的排序值陷阱"><a href="#1-4-3-避坑：search-after-的排序值陷阱" class="headerlink" title="1.4.3 避坑：search_after 的排序值陷阱"></a>1.4.3 避坑：search_after 的排序值陷阱</h4><table>
+<thead>
+<tr>
+<th>坑</th>
+<th>表现</th>
+<th>解法</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>排序值有并列</td>
+<td>重复&#x2F;漏条</td>
+<td>加唯一字段作 tie-breaker（如 <code>_id</code>）</td>
+</tr>
+<tr>
+<td>排序字段有 null</td>
+<td>排序不稳定</td>
+<td>用 <code>missing:_last</code> 固定空值位置</td>
+</tr>
+<tr>
+<td>索引时间戳排序</td>
+<td>翻页中途新数据插入</td>
+<td>search_after 能看见（这是特性）；需要冻结视图则用 scroll</td>
+</tr>
+<tr>
+<td>多字段复合排序</td>
+<td>遗漏某字段就乱序</td>
+<td>sort 数组里所有字段都要有值</td>
+</tr>
+</tbody></table>
+<p><strong>因果链</strong>：search_after 的正确性建立在「排序值能唯一定位一条记录」上——<strong>排序值并列时它只知道「比这个值大」，不知道「比这条记录靠后」</strong>，所以必须加唯一字段 tie-breaker。这个细节是面试官最爱追问的：「search_after 有重复数据怎么办？」</p>
+<h3 id="1-5-聚合：先局部后归并"><a href="#1-5-聚合：先局部后归并" class="headerlink" title="1.5 聚合：先局部后归并"></a>1.5 聚合：先局部后归并</h3><h4 id="1-5-1-聚合的两步模型"><a href="#1-5-1-聚合的两步模型" class="headerlink" title="1.5.1 聚合的两步模型"></a>1.5.1 聚合的两步模型</h4><p><strong>聚合 &#x3D; 每个分片先算局部结果（bucket&#x2F;metrics），协调节点再归并成全局结果</strong>——与搜索的「每片取 topN 再归并」是同一架构，但代价模型完全不同：</p>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>搜索</th>
+<th>聚合</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>分片结果</td>
+<td>每片 topN（量可控）</td>
+<td>每片全部 bucket（量&#x3D;基数）</td>
+</tr>
+<tr>
+<td>归并成本</td>
+<td>O(topN × 分片数)</td>
+<td>O(bucket 数 × 分片数)</td>
+</tr>
+<tr>
+<td>内存压力</td>
+<td>排序堆</td>
+<td><strong>bucket 全部驻留内存</strong></td>
+</tr>
+</tbody></table>
+<p><strong>聚合慢的真正原因：高基数聚合（如按 user_id 分桶）每个分片都要建几百万个 bucket 存内存，协调节点再合并——基数 × 分片数 &#x3D; 内存爆炸</strong>。这就是为什么「聚合上亿日志按 IP 分桶」会 OOM。</p>
+<h4 id="1-5-2-三招应对高基数聚合"><a href="#1-5-2-三招应对高基数聚合" class="headerlink" title="1.5.2 三招应对高基数聚合"></a>1.5.2 三招应对高基数聚合</h4><table>
+<thead>
+<tr>
+<th>手段</th>
+<th>机制</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>近似聚合</strong>（cardinality）</td>
+<td>HyperLogLog，固定内存算基数</td>
+<td>只数「多少个」，不要明细</td>
+</tr>
+<tr>
+<td><strong>date_histogram</strong></td>
+<td>按时间分桶（桶数可控）</td>
+<td>日志趋势分析</td>
+</tr>
+<tr>
+<td><strong>前置预聚合</strong></td>
+<td>写入时把明细聚成汇总（rollup）</td>
+<td>上亿数据的固定报表</td>
+</tr>
+</tbody></table>
+<p><strong>因果链</strong>：<code>cardinality</code> 是近似值（误差 1% 左右）但内存恒定——<strong>HLL 用「丢了明细换固定内存」</strong>。做报表&#x2F;去重计数选它；要精确值或明细，只能 rollup 或分片预计算。<strong>面试答「聚合优化」的标准句式：「高基数聚合先问三个问题——能近似吗（cardinality）、能按时间降维吗（date_histogram）、能预计算吗（rollup）」</strong>。</p>
+<h4 id="1-5-3-动手验证：看聚合的执行与内存"><a href="#1-5-3-动手验证：看聚合的执行与内存" class="headerlink" title="1.5.3 动手验证：看聚合的执行与内存"></a>1.5.3 动手验证：看聚合的执行与内存</h4><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 按标签聚合（低基数，快）</span></span><br><span class="line">curl -s <span class="string">&quot;localhost:9200/orders/_search&quot;</span> -H <span class="string">&quot;Content-Type: application/json&quot;</span> -d \</span><br><span class="line">  <span class="string">&#x27;&#123;&quot;size&quot;:0,&quot;aggs&quot;:&#123;&quot;by_tag&quot;:&#123;&quot;terms&quot;:&#123;&quot;field&quot;:&quot;tag.keyword&quot;,&quot;size&quot;:10&#125;&#125;&#125;&#125;&#x27;</span> --user elastic:PASSWORD</span><br><span class="line"></span><br><span class="line"><span class="comment"># 精确计数 vs 近似计数（对比 hits 和 errors 字段）</span></span><br><span class="line">curl -s <span class="string">&quot;localhost:9200/big/_search&quot;</span> -H <span class="string">&quot;Content-Type: application/json&quot;</span> -d \</span><br><span class="line">  <span class="string">&#x27;&#123;&quot;size&quot;:0,&quot;aggs&quot;:&#123;&quot;exact&quot;:&#123;&quot;cardinality&quot;:&#123;&quot;field&quot;:&quot;n&quot;&#125;&#125;&#125;&#125;&#x27;</span> --user elastic:PASSWORD</span><br><span class="line"></span><br><span class="line"><span class="comment"># 聚合慢时看节点堆内存（GC 指标）</span></span><br><span class="line">curl <span class="string">&quot;localhost:9200/_cat/nodes?v&amp;h=name,heap.percent,heap.max&quot;</span> --user elastic:PASSWORD</span><br></pre></td></tr></table></figure>
+
+<p>观察点：<code>cardinality</code> 返回的 <code>value</code> 与真实值可能有 ±1% 偏差（<code>HLL</code> 精度参数 <code>precision_threshold</code> 默认 3000）。判定标准：能解释「为什么聚合比搜索更容易打爆内存」，并说出近似聚合的代价（不精确）。</p>
+<h3 id="1-6-BM25-评分算法"><a href="#1-6-BM25-评分算法" class="headerlink" title="1.6 BM25 评分算法"></a>1.6 BM25 评分算法</h3><p>ES 从 5.0 开始默认使用 <strong>Okapi BM25</strong> 作为相似度算法。BM25 基于 TF-IDF 进化而来，核心公式涉及三个因子：</p>
+<pre class="mermaid">flowchart TB
+    BM25["BM25 评分"]
+    BM25 --> TF["词频 TF&lt;br/>词在文档中出现的次数&lt;br/>出现越多，得分越高"]
+    BM25 --> IDF["逆文档频率 IDF&lt;br/>词在所有文档中的稀有程度&lt;br/>越稀有，得分越高"]
+    BM25 --> Norm["字段长度归一化&lt;br/>文档越长，词的权重越低&lt;br/>避免长文档占优"]
+
+    TF --> Sat["饱和度机制&lt;br/>词频增加到一定程度后&lt;br/>得分增长趋缓"]
+    IDF --> Rare["例: '的'出现频率极高&lt;br/>IDF 低，几乎不影响评分"]
+    Norm --> Short["短文档中的词&lt;br/>比长文档中的同词得分高"]
+
+    style BM25 fill:#ffe6e6
+    style Sat fill:#e6f0ff
+    style Rare fill:#e6f0ff
+    style Short fill:#e6f0ff</pre>
+
+<p><strong>BM25 vs TF-IDF 的核心区别</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>TF-IDF</th>
+<th>BM25</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><strong>词频增长</strong></td>
+<td>线性增长（出现越多，得分越高）</td>
+<td><strong>饱和度</strong>（增长趋缓，趋近极值）</td>
+</tr>
+<tr>
+<td><strong>长文档惩罚</strong></td>
+<td>无</td>
+<td>有（字段长度归一化）</td>
+</tr>
+<tr>
+<td><strong>参数</strong></td>
+<td>无</td>
+<td><code>k1=1.2</code>（控制词频饱和度）、<code>b=0.75</code>（控制长度归一化强度）</td>
+</tr>
+</tbody></table>
+<p><strong>一句话理解 BM25</strong>：词出现 100 次和出现 10 次的得分差距，远小于 TF-IDF 中的线性差距——因为“出现 100 次”可能只是堆砌关键词，而“出现 10 次”已经足够说明相关性。</p>
+<h3 id="1-7-集群健康：三色状态与脑裂"><a href="#1-7-集群健康：三色状态与脑裂" class="headerlink" title="1.7 集群健康：三色状态与脑裂"></a>1.7 集群健康：三色状态与脑裂</h3><h4 id="1-7-1-三色健康的真实含义"><a href="#1-7-1-三色健康的真实含义" class="headerlink" title="1.7.1 三色健康的真实含义"></a>1.7.1 三色健康的真实含义</h4><table>
+<thead>
+<tr>
+<th>颜色</th>
+<th>含义</th>
+<th>还能用吗</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>green</td>
+<td>主分片+副本全部就绪</td>
+<td>完全正常</td>
+<td>无需处理</td>
+</tr>
+<tr>
+<td>yellow</td>
+<td>主分片都在，<strong>副本缺失</strong>（unassigned）</td>
+<td>能读能写，<strong>但无故障转移能力</strong></td>
+<td>查为什么副本没起来（节点数不足&#x2F;磁盘满&#x2F;网络隔离）</td>
+</tr>
+<tr>
+<td>red</td>
+<td><strong>有主分片缺失</strong></td>
+<td>该分片数据不可用（部分索引不可搜）</td>
+<td>立即处理：恢复节点或 reroute</td>
+</tr>
+</tbody></table>
+<p><strong>因果链</strong>：yellow 不是「小问题」——它意味着「副本没就位，任何主分片所在节点挂掉，数据就永久丢失（除非还有别的副本）」。<strong>生产铁律：集群 yellow 必须当天处理，不能挂着过夜</strong>——常见的黄色原因（单节点配了副本、新节点加入后副本未分配、磁盘水位线导致不分配）排查路径全部在 <code>_cat/allocation</code> 里。</p>
+<h4 id="1-7-2-脑裂：集群最大的安全风险"><a href="#1-7-2-脑裂：集群最大的安全风险" class="headerlink" title="1.7.2 脑裂：集群最大的安全风险"></a>1.7.2 脑裂：集群最大的安全风险</h4><p><strong>脑裂 &#x3D; 一个集群分裂成两个「各自认为自己是主」的子集群</strong>，两边同时接受写入，数据分裂，集群永久损坏。</p>
+<p><strong>产生条件</strong>（老版本 <code>discovery.zen.minimum_master_nodes</code> 配置不当）：5 节点集群配 <code>minimum_master_nodes=2</code>——网络分区把集群切成 3+2 两半，两边都能选出主节点，各自接受写入 → 恢复后数据冲突，不可修复。</p>
+<p><strong>防护三板斧</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>手段</th>
+<th>机制</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>discovery.zen.minimum_master_nodes = (节点数/2) + 1</code></td>
+<td>选举需要过半数投票，少数派无法选主</td>
+</tr>
+<tr>
+<td>master 节点独立角色</td>
+<td>master-eligible 节点与 data 节点分离，master 不扛数据压力</td>
+</tr>
+<tr>
+<td>8.x 新机制（cluster.auto_shrink_voting_configuration）</td>
+<td>动态调整投票配置，自动规避多数派问题</td>
+</tr>
+</tbody></table>
+<p><strong>因果链</strong>：脑裂的根源是「少数派认为自己合法」——过半数投票规则让少数派选不出主（3 节点集群配 2 票，2+1 分区时 1 票的少数派选不出主）。<strong>面试答「怎么防脑裂」：一句话「minimum_master_nodes 设为过半」+ 一句解释「让少数派选不出主」</strong>，就到位了。</p>
+<h4 id="1-7-3-动手验证：复现-yellow-与理解-unassigned"><a href="#1-7-3-动手验证：复现-yellow-与理解-unassigned" class="headerlink" title="1.7.3 动手验证：复现 yellow 与理解 unassigned"></a>1.7.3 动手验证：复现 yellow 与理解 unassigned</h4><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 单节点集群配了 1 副本 → 必然是 yellow</span></span><br><span class="line">curl <span class="string">&quot;localhost:9200/_cluster/health?pretty&quot;</span> --user elastic:PASSWORD</span><br><span class="line"><span class="comment"># status: &quot;yellow&quot;（主分片 3 个 ok，副本 3 个 unassigned）</span></span><br><span class="line">curl <span class="string">&quot;localhost:9200/_cat/shards?v&quot;</span> --user elastic:PASSWORD   <span class="comment"># 副本 R 全 UNASSIGNED</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 模拟故障：停掉唯一节点 → red（集群没有可用节点，直接失联）</span></span><br><span class="line">docker stop es-test</span><br></pre></td></tr></table></figure>
+
+<p>观察点：单节点 + 副本 → yellow 且 unassigned 列表齐全；节点全停 → 集群失联。判定标准：能解释「为什么单节点集群配副本是 yellow 而不是 green」——<strong>副本需要另一台节点才就位</strong>，这个「节点不足 → 副本不分配 → yellow」链条是集群健康的第一课。</p>
+<hr>
+<h2 id="2-数据同步与一致性：MySQL-到-ES-怎么保证不丢"><a href="#2-数据同步与一致性：MySQL-到-ES-怎么保证不丢" class="headerlink" title="2. 数据同步与一致性：MySQL 到 ES 怎么保证不丢"></a>2. 数据同步与一致性：MySQL 到 ES 怎么保证不丢</h2><h3 id="2-1-为什么难：两个系统没有同一事务"><a href="#2-1-为什么难：两个系统没有同一事务" class="headerlink" title="2.1 为什么难：两个系统没有同一事务"></a>2.1 为什么难：两个系统没有同一事务</h3><p>MySQL 写成功、ES 写失败，数据就不一致了——<strong>根源是「跨系统无原子性」：MySQL 事务管不了 ES，ES 没有事务</strong>。所有方案的本质都是在回答同一个问题：<strong>怎么把「一次业务写」变成「两次可靠写」</strong>。</p>
+<h3 id="2-2-三种方案对比"><a href="#2-2-三种方案对比" class="headerlink" title="2.2 三种方案对比"></a>2.2 三种方案对比</h3><pre class="mermaid">flowchart LR
+    subgraph A["方案一：应用双写"]
+        App["业务应用"] -->|1. 写 MySQL| M1[(MySQL)]
+        App -->|2. 写 ES（可能失败）| E1[(ES)]
+    end
+    subgraph B["方案二：binlog 订阅（Canal）"]
+        M2[(MySQL)] -->|binlog| C2[Canal]
+        C2 -->|解析/转换| MQ2[(MQ)]
+        MQ2 --> W2[同步服务]
+        W2 --> E2[(ES)]
+    end
+    subgraph C["方案三：本地消息表"]
+        M3[(MySQL)] -->|同事务写消息表| T3[本地消息表]
+        T3 -->|定时扫/事务消息| MQ3[(MQ)]
+        MQ3 --> W3[同步服务]
+        W3 --> E3[(ES)]
+    end</pre>
+
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>应用双写</th>
+<th>binlog 订阅（Canal）</th>
+<th>本地消息表</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>一致性时机</td>
+<td>实时（尽力而为）</td>
+<td>近实时（秒级延迟）</td>
+<td>近实时</td>
+</tr>
+<tr>
+<td>与业务解耦</td>
+<td>❌ 侵入业务代码</td>
+<td>✅ 完全解耦</td>
+<td>半解耦（要写消息表）</td>
+</tr>
+<tr>
+<td>对 MySQL 的感知</td>
+<td>无</td>
+<td>只认 binlog（支持 ROW 格式）</td>
+<td>无</td>
+</tr>
+<tr>
+<td>丢失风险</td>
+<td>应用崩溃即丢</td>
+<td>低（Canal 有 offset）</td>
+<td>低（消息表和业务同事务）</td>
+</tr>
+<tr>
+<td>改造量</td>
+<td>最小（但最脆弱）</td>
+<td>中等（Canal+MQ+同步服务）</td>
+<td>中等</td>
+</tr>
+<tr>
+<td>生产推荐</td>
+<td>小流量临时方案</td>
+<td><strong>主流方案</strong></td>
+<td>无 MQ 时的替代</td>
+</tr>
+</tbody></table>
+<p><strong>因果链</strong>：三种方案的演进逻辑是「把「双写」从业务代码里一步步挪出来」——双写侵入业务（方案一）→ 用 binlog 当「MySQL 的变化通知」（方案二，业务无感知）→ 用同事务消息表保证「消息不丢」（方案三，比 Canal 简单但要多写一张表）。<strong>方案二是生产主流：Canal 订阅 binlog → MQ 削峰 → 同步服务写 ES</strong>，延迟秒级、业务零侵入、Canal 挂了对主库无影响。</p>
+<h3 id="2-3-最终一致性兜底：对账与修复"><a href="#2-3-最终一致性兜底：对账与修复" class="headerlink" title="2.3 最终一致性兜底：对账与修复"></a>2.3 最终一致性兜底：对账与修复</h3><p>即使有 Canal，<strong>同步服务崩溃&#x2F;ES 集群故障仍会造成短暂不一致</strong>——所以生产必须加兜底层：</p>
+<table>
+<thead>
+<tr>
+<th>层</th>
+<th>手段</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>重试</td>
+<td>同步失败进重试队列，指数退避</td>
+<td>解决瞬时故障</td>
+</tr>
+<tr>
+<td>对账</td>
+<td>定时任务对比 MySQL 与 ES 数据量&#x2F;版本号</td>
+<td>发现长期不一致</td>
+</tr>
+<tr>
+<td>兜底</td>
+<td>每日全量重建索引（reindex）</td>
+<td>修复一切历史遗留</td>
+</tr>
+</tbody></table>
+<p><strong>因果链</strong>：同步方案保证「绝大多数时间一致」，对账任务保证「发现不一致」，全量重建保证「最终一定一致」——<strong>三层叠加才是完整的最终一致性</strong>。面试答双写问题，说出「Canal + 重试 + 对账 + 定期重建」四件套，比只说 Canal 高一个档次。</p>
+<h3 id="2-4-动手验证：体验「双写」的脆弱"><a href="#2-4-动手验证：体验「双写」的脆弱" class="headerlink" title="2.4 动手验证：体验「双写」的脆弱"></a>2.4 动手验证：体验「双写」的脆弱</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 模拟最朴素的双写失败（不用真实 MySQL，看思路）：</span></span><br><span class="line"><span class="comment"># 1. MySQL 事务已提交，2. ES 写入报错（先故意关掉 ES 的写入）</span></span><br><span class="line">curl -X PUT <span class="string">&quot;localhost:9200/orders/_settings&quot;</span> -H <span class="string">&quot;Content-Type: application/json&quot;</span> \</span><br><span class="line">  -d <span class="string">&#x27;&#123;&quot;index.blocks.write&quot;: true&#125;&#x27;</span> --user elastic:PASSWORD</span><br><span class="line"><span class="comment"># 业务代码里：DB 成功 → ES 报错（index.blocks.write 拒绝写入）→ 数据不一致</span></span><br><span class="line">curl -X POST <span class="string">&quot;localhost:9200/orders/_doc/1&quot;</span> -H <span class="string">&quot;Content-Type: application/json&quot;</span> \</span><br><span class="line">  -d <span class="string">&#x27;&#123;&quot;title&quot;:&quot;x&quot;&#125;&#x27;</span> --user elastic:PASSWORD   <span class="comment"># → blocked by [FORBIDDEN/12/index write]</span></span><br><span class="line"><span class="comment"># 解除写入阻塞</span></span><br><span class="line">curl -X PUT <span class="string">&quot;localhost:9200/orders/_settings&quot;</span> -H <span class="string">&quot;Content-Type: application/json&quot;</span> \</span><br><span class="line">  -d <span class="string">&#x27;&#123;&quot;index.blocks.write&quot;: false&#125;&#x27;</span> --user elastic:PASSWORD</span><br></pre></td></tr></table></figure>
+
+<p>观察点：ES 拒绝写入但业务侧 MySQL 已提交——<strong>「DB 成功、ES 失败」的现场，双写方案必须自己处理这种不一致</strong>（重试&#x2F;补偿&#x2F;消息队列）。判定标准：理解双写方案为何脆弱——<strong>两个系统任何一方抖动，都需要人工或兜底层收尾</strong>。</p>
+<h3 id="2-5-与-MySQL-主从的对照（跨篇联动）"><a href="#2-5-与-MySQL-主从的对照（跨篇联动）" class="headerlink" title="2.5 与 MySQL 主从的对照（跨篇联动）"></a>2.5 与 MySQL 主从的对照（跨篇联动）</h3><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>MySQL</th>
+<th>ES</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>分页</td>
+<td>limit 深翻页要扫全表</td>
+<td>from+size 深翻页每片全量取（代价模型相同）</td>
+</tr>
+<tr>
+<td>大数据分页正解</td>
+<td>游标&#x2F;书签（where id &gt; last）</td>
+<td>search_after（排序值书签）</td>
+</tr>
+<tr>
+<td>异步同步</td>
+<td>主从 binlog 复制</td>
+<td>Canal 订阅 binlog 同步 ES</td>
+</tr>
+<tr>
+<td>一致性保障</td>
+<td>半同步&#x2F;GTID</td>
+<td>重试+对账+重建</td>
+</tr>
+</tbody></table>
+<p><strong>一句话：MySQL 深分页用「书签」绕开 LIMIT 扫描，ES 用 search_after 绕开 from+size——「记住上次的位置，而不是从头上重新数」是分页优化的共同思想</strong>；ES 的 Canal 同步本质上就是「把 MySQL 的 binlog 复制架构搬到了 ES 侧」。跨库答出这层对照，面试是明显的差异化加分。</p>
+<hr>
+<h2 id="3-什么是深分页问题"><a href="#3-什么是深分页问题" class="headerlink" title="3. 什么是深分页问题"></a>3. 什么是深分页问题</h2><p>在 Elasticsearch 中执行分页查询时，如果 <code>from + size</code> 超过 10000，会直接报错：</p>
 <figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">Result window is too large, from + size must be less than or equal to: [10000]</span><br></pre></td></tr></table></figure>
 
 <p>例如：</p>
@@ -450,7 +1177,7 @@
 <p><code>from + size = 10010 &gt; 10000</code>，直接报错。</p>
 <p>这就是 <strong>深分页问题</strong>。</p>
 <hr>
-<h2 id="2-为什么-from-size-深分页会报错"><a href="#2-为什么-from-size-深分页会报错" class="headerlink" title="2. 为什么 from + size 深分页会报错"></a>2. 为什么 from + size 深分页会报错</h2><h3 id="2-1-分布式分页的执行过程"><a href="#2-1-分布式分页的执行过程" class="headerlink" title="2.1 分布式分页的执行过程"></a>2.1 分布式分页的执行过程</h3><p>ES 是分布式的，数据分散在多个分片上。假设索引有 <strong>5 个分片</strong>，每个分片 100 万条数据，要查 <code>from=9990, size=10</code>（第 9991~10000 条）。</p>
+<h2 id="4-为什么-from-size-深分页会报错"><a href="#4-为什么-from-size-深分页会报错" class="headerlink" title="4. 为什么 from + size 深分页会报错"></a>4. 为什么 from + size 深分页会报错</h2><h3 id="4-1-分布式分页的执行过程"><a href="#4-1-分布式分页的执行过程" class="headerlink" title="4.1 分布式分页的执行过程"></a>4.1 分布式分页的执行过程</h3><p>ES 是分布式的，数据分散在多个分片上。假设索引有 <strong>5 个分片</strong>，每个分片 100 万条数据，要查 <code>from=9990, size=10</code>（第 9991~10000 条）。</p>
 <pre class="mermaid">flowchart TB
     Client[客户端请求&lt;br/>from=9990, size=10] --> Coord[协调节点 Coordinating Node]
     Coord --> S1[分片1&lt;br/>取前10000条]
@@ -467,7 +1194,7 @@
     Sort --> Drop[丢弃前 9990 条]
     Drop --> Result[返回第 9991~10000 条]</pre>
 
-<h3 id="2-2-问题本质"><a href="#2-2-问题本质" class="headerlink" title="2.2 问题本质"></a>2.2 问题本质</h3><table>
+<h3 id="4-2-问题本质"><a href="#4-2-问题本质" class="headerlink" title="4.2 问题本质"></a>4.2 问题本质</h3><table>
 <thead>
 <tr>
 <th>问题</th>
@@ -492,7 +1219,7 @@
 </tr>
 </tbody></table>
 <p>翻得越深，协调节点的内存和 CPU 压力越大，高并发下直接 OOM。</p>
-<h3 id="2-3-一个直观的例子"><a href="#2-3-一个直观的例子" class="headerlink" title="2.3 一个直观的例子"></a>2.3 一个直观的例子</h3><table>
+<h3 id="4-3-一个直观的例子"><a href="#4-3-一个直观的例子" class="headerlink" title="4.3 一个直观的例子"></a>4.3 一个直观的例子</h3><table>
 <thead>
 <tr>
 <th>from</th>
@@ -532,11 +1259,11 @@
 </tr>
 </tbody></table>
 <p><strong>最终只返回 10 条，却让每个分片都吐出 100 万条</strong>——这就是深分页的代价。</p>
-<h3 id="2-4-保护机制"><a href="#2-4-保护机制" class="headerlink" title="2.4 保护机制"></a>2.4 保护机制</h3><p>ES 通过索引设置 <code>index.max_result_window</code>（默认 10000）限制 <code>from + size</code> 的最大值：</p>
+<h3 id="4-4-保护机制"><a href="#4-4-保护机制" class="headerlink" title="4.4 保护机制"></a>4.4 保护机制</h3><p>ES 通过索引设置 <code>index.max_result_window</code>（默认 10000）限制 <code>from + size</code> 的最大值：</p>
 <figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">GET /products/_settings?include_defaults=<span class="literal">true</span></span><br><span class="line"><span class="comment"># 默认结果</span></span><br><span class="line"><span class="comment"># &quot;index&quot;: &#123; &quot;max_result_window&quot;: &quot;10000&quot; &#125;</span></span><br></pre></td></tr></table></figure>
 
 <hr>
-<h2 id="3-为什么不建议直接调大-max-result-window"><a href="#3-为什么不建议直接调大-max-result-window" class="headerlink" title="3. 为什么不建议直接调大 max_result_window"></a>3. 为什么不建议直接调大 max_result_window</h2><p>可以调大，但<strong>强烈不推荐</strong>：</p>
+<h2 id="5-为什么不建议直接调大-max-result-window"><a href="#5-为什么不建议直接调大-max-result-window" class="headerlink" title="5. 为什么不建议直接调大 max_result_window"></a>5. 为什么不建议直接调大 max_result_window</h2><p>可以调大，但<strong>强烈不推荐</strong>：</p>
 <figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">PUT /products/_settings</span><br><span class="line">&#123;</span><br><span class="line">  <span class="string">&quot;index.max_result_window&quot;</span>: 100000</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
 
 <p>调大后的后果：</p>
@@ -574,7 +1301,7 @@
 </tbody></table>
 <p><strong>正确做法</strong>：用 <code>search_after</code>、<code>scroll</code>、<code>PIT + search_after</code> 替代深分页。</p>
 <hr>
-<h2 id="4-方案一：search-after"><a href="#4-方案一：search-after" class="headerlink" title="4. 方案一：search_after"></a>4. 方案一：search_after</h2><h3 id="4-1-核心思想"><a href="#4-1-核心思想" class="headerlink" title="4.1 核心思想"></a>4.1 核心思想</h3><p>不要“跳过前 N 条”，而是<strong>“从上一页最后一条之后继续取”</strong>。</p>
+<h2 id="6-方案一：search-after"><a href="#6-方案一：search-after" class="headerlink" title="6. 方案一：search_after"></a>6. 方案一：search_after</h2><h3 id="6-1-核心思想"><a href="#6-1-核心思想" class="headerlink" title="6.1 核心思想"></a>6.1 核心思想</h3><p>不要“跳过前 N 条”，而是<strong>“从上一页最后一条之后继续取”</strong>。</p>
 <p>类比：</p>
 <ul>
 <li><code>from + size</code>：翻书到第 1000 页，得从第 1 页开始数。</li>
@@ -587,11 +1314,11 @@
     A5 -->|sort 值作书签| B1[search_after = 第5条的 sort 值]
     B1 --> Page2["第 2 页：从书签之后继续取"]</pre>
 
-<h3 id="4-2-使用前提：必须有唯一排序字段"><a href="#4-2-使用前提：必须有唯一排序字段" class="headerlink" title="4.2 使用前提：必须有唯一排序字段"></a>4.2 使用前提：必须有唯一排序字段</h3><p><code>search_after</code> 依赖一个<strong>稳定、唯一</strong>的排序值作为“书签”。如果排序值有重复，翻页会丢数据或重复。</p>
+<h3 id="6-2-使用前提：必须有唯一排序字段"><a href="#6-2-使用前提：必须有唯一排序字段" class="headerlink" title="6.2 使用前提：必须有唯一排序字段"></a>6.2 使用前提：必须有唯一排序字段</h3><p><code>search_after</code> 依赖一个<strong>稳定、唯一</strong>的排序值作为“书签”。如果排序值有重复，翻页会丢数据或重复。</p>
 <p>推荐用<strong>业务唯一 ID + 排序字段</strong>组合：</p>
 <figure class="highlight json"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line"><span class="attr">&quot;sort&quot;</span><span class="punctuation">:</span> <span class="punctuation">[</span></span><br><span class="line">  <span class="punctuation">&#123;</span> <span class="attr">&quot;price&quot;</span><span class="punctuation">:</span>      <span class="punctuation">&#123;</span> <span class="attr">&quot;order&quot;</span><span class="punctuation">:</span> <span class="string">&quot;asc&quot;</span> <span class="punctuation">&#125;</span> <span class="punctuation">&#125;</span><span class="punctuation">,</span></span><br><span class="line">  <span class="punctuation">&#123;</span> <span class="attr">&quot;product_id&quot;</span><span class="punctuation">:</span> <span class="punctuation">&#123;</span> <span class="attr">&quot;order&quot;</span><span class="punctuation">:</span> <span class="string">&quot;asc&quot;</span> <span class="punctuation">&#125;</span> <span class="punctuation">&#125;</span></span><br><span class="line"><span class="punctuation">]</span></span><br></pre></td></tr></table></figure>
 
-<h3 id="4-3-完整示例"><a href="#4-3-完整示例" class="headerlink" title="4.3 完整示例"></a>4.3 完整示例</h3><p><strong>准备数据（示例）：</strong></p>
+<h3 id="6-3-完整示例"><a href="#6-3-完整示例" class="headerlink" title="6.3 完整示例"></a>6.3 完整示例</h3><p><strong>准备数据（示例）：</strong></p>
 <table>
 <thead>
 <tr>
@@ -654,7 +1381,7 @@
 <p><strong>第三页：再用第二页最后一条的 <code>sort</code> 值继续</strong></p>
 <figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line">GET /products/_search</span><br><span class="line">&#123;</span><br><span class="line">  <span class="string">&quot;size&quot;</span>: 5,</span><br><span class="line">  <span class="string">&quot;query&quot;</span>: &#123; <span class="string">&quot;match_all&quot;</span>: &#123;&#125; &#125;,</span><br><span class="line">  <span class="string">&quot;sort&quot;</span>: [</span><br><span class="line">    &#123; <span class="string">&quot;price&quot;</span>:      &#123; <span class="string">&quot;order&quot;</span>: <span class="string">&quot;asc&quot;</span> &#125; &#125;,</span><br><span class="line">    &#123; <span class="string">&quot;product_id&quot;</span>: &#123; <span class="string">&quot;order&quot;</span>: <span class="string">&quot;asc&quot;</span> &#125; &#125;</span><br><span class="line">  ],</span><br><span class="line">  <span class="string">&quot;search_after&quot;</span>: [10999.00, <span class="string">&quot;P010&quot;</span>]</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
 
-<h3 id="4-4-客户端执行过程"><a href="#4-4-客户端执行过程" class="headerlink" title="4.4 客户端执行过程"></a>4.4 客户端执行过程</h3><pre class="mermaid">sequenceDiagram
+<h3 id="6-4-客户端执行过程"><a href="#6-4-客户端执行过程" class="headerlink" title="6.4 客户端执行过程"></a>6.4 客户端执行过程</h3><pre class="mermaid">sequenceDiagram
     participant C as 客户端
     participant ES as Elasticsearch
     C->>ES: 第 1 页查询（无 search_after）
@@ -666,7 +1393,7 @@
     C->>ES: 第 3 页查询（search_after = 上页最后 sort）
     ES-->>C: 继续返回</pre>
 
-<h3 id="4-5-分布式取数过程"><a href="#4-5-分布式取数过程" class="headerlink" title="4.5 分布式取数过程"></a>4.5 分布式取数过程</h3><p><code>search_after</code> 每次请求都是<strong>独立的分布式查询</strong>，不依赖前一次的搜索上下文。因为书签已经过滤掉了“书签之前”的数据，每个分片只需要返回 <code>size</code> 条。</p>
+<h3 id="6-5-分布式取数过程"><a href="#6-5-分布式取数过程" class="headerlink" title="6.5 分布式取数过程"></a>6.5 分布式取数过程</h3><p><code>search_after</code> 每次请求都是<strong>独立的分布式查询</strong>，不依赖前一次的搜索上下文。因为书签已经过滤掉了“书签之前”的数据，每个分片只需要返回 <code>size</code> 条。</p>
 <p><strong>第一页请求（无 search_after）：</strong></p>
 <pre class="mermaid">flowchart TB
     Client["客户端&lt;br/>size=5, sort=[price, product_id]"] --> Coord[协调节点]
@@ -720,7 +1447,7 @@
         A3["分片3&lt;br/>过滤后取 10 条"] --> AM
     end</pre>
 
-<h3 id="4-6-特点"><a href="#4-6-特点" class="headerlink" title="4.6 特点"></a>4.6 特点</h3><table>
+<h3 id="6-6-特点"><a href="#6-6-特点" class="headerlink" title="6.6 特点"></a>6.6 特点</h3><table>
 <thead>
 <tr>
 <th>特性</th>
@@ -752,13 +1479,13 @@
 <td><strong>App 无限滚动、下拉加载更多、逐页浏览</strong></td>
 </tr>
 </tbody></table>
-<h3 id="4-7-缺点"><a href="#4-7-缺点" class="headerlink" title="4.7 缺点"></a>4.7 缺点</h3><ul>
+<h3 id="6-7-缺点"><a href="#6-7-缺点" class="headerlink" title="6.7 缺点"></a>6.7 缺点</h3><ul>
 <li>不能跳页（用户不能点“第 100 页”）。</li>
 <li>排序字段必须唯一稳定，否则会漏数据或重复。</li>
 <li>前端需要保存上一页最后一条的 <code>sort</code> 值。</li>
 </ul>
 <hr>
-<h2 id="5-方案二：scroll"><a href="#5-方案二：scroll" class="headerlink" title="5. 方案二：scroll"></a>5. 方案二：scroll</h2><h3 id="5-1-核心思想"><a href="#5-1-核心思想" class="headerlink" title="5.1 核心思想"></a>5.1 核心思想</h3><p><code>scroll</code> 相当于给索引<strong>拍一张快照</strong>，然后反复从这个快照里一批一批地取数据。</p>
+<h2 id="7-方案二：scroll"><a href="#7-方案二：scroll" class="headerlink" title="7. 方案二：scroll"></a>7. 方案二：scroll</h2><h3 id="7-1-核心思想"><a href="#7-1-核心思想" class="headerlink" title="7.1 核心思想"></a>7.1 核心思想</h3><p><code>scroll</code> 相当于给索引<strong>拍一张快照</strong>，然后反复从这个快照里一批一批地取数据。</p>
 <p>类比：</p>
 <ul>
 <li><code>search_after</code>：一边看书一边翻，书的内容可能被人改了。</li>
@@ -772,7 +1499,7 @@
     Batch3 --> Empty[直到 hits 为空]
     Empty --> Clear[手动删除 scroll]</pre>
 
-<h3 id="5-2-完整示例"><a href="#5-2-完整示例" class="headerlink" title="5.2 完整示例"></a>5.2 完整示例</h3><p><strong>第一步：创建 scroll 快照</strong></p>
+<h3 id="7-2-完整示例"><a href="#7-2-完整示例" class="headerlink" title="7.2 完整示例"></a>7.2 完整示例</h3><p><strong>第一步：创建 scroll 快照</strong></p>
 <figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">POST /products/_search?scroll=1m</span><br><span class="line">&#123;</span><br><span class="line">  <span class="string">&quot;size&quot;</span>: 5,</span><br><span class="line">  <span class="string">&quot;query&quot;</span>: &#123; <span class="string">&quot;match_all&quot;</span>: &#123;&#125; &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
 
 <ul>
@@ -794,7 +1521,7 @@
 <p>或清理所有：</p>
 <figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">DELETE /_search/scroll/_all</span><br></pre></td></tr></table></figure>
 
-<h3 id="5-3-客户端执行过程"><a href="#5-3-客户端执行过程" class="headerlink" title="5.3 客户端执行过程"></a>5.3 客户端执行过程</h3><pre class="mermaid">sequenceDiagram
+<h3 id="7-3-客户端执行过程"><a href="#7-3-客户端执行过程" class="headerlink" title="7.3 客户端执行过程"></a>7.3 客户端执行过程</h3><pre class="mermaid">sequenceDiagram
     participant C as 客户端
     participant ES as Elasticsearch
     C->>ES: POST /_search?scroll=1m
@@ -806,7 +1533,7 @@
     C->>ES: DELETE /_search/scroll
     ES-->>C: 快照释放</pre>
 
-<h3 id="5-4-分布式取数过程"><a href="#5-4-分布式取数过程" class="headerlink" title="5.4 分布式取数过程"></a>5.4 分布式取数过程</h3><p><code>scroll</code> 最大的特点是：<strong>第一次请求时，每个分片会创建一个搜索上下文（search context）</strong>，保存当时的数据视图（快照），并维护自己的游标位置。之后每次请求都从各分片的上下文里继续取。</p>
+<h3 id="7-4-分布式取数过程"><a href="#7-4-分布式取数过程" class="headerlink" title="7.4 分布式取数过程"></a>7.4 分布式取数过程</h3><p><code>scroll</code> 最大的特点是：<strong>第一次请求时，每个分片会创建一个搜索上下文（search context）</strong>，保存当时的数据视图（快照），并维护自己的游标位置。之后每次请求都从各分片的上下文里继续取。</p>
 <p><strong>初始化：创建 scroll 快照</strong></p>
 <pre class="mermaid">flowchart TB
     Client["客户端&lt;br/>POST /_search?scroll=1m&lt;br/>size=5"] --> Coord[协调节点]
@@ -896,7 +1623,7 @@
 <li>协调节点<strong>不排序</strong>，只按分片顺序合并。</li>
 <li>每次请求返回一批，直到所有分片都取完。</li>
 </ul>
-<h3 id="5-5-特点"><a href="#5-5-特点" class="headerlink" title="5.5 特点"></a>5.5 特点</h3><table>
+<h3 id="7-5-特点"><a href="#7-5-特点" class="headerlink" title="7.5 特点"></a>7.5 特点</h3><table>
 <thead>
 <tr>
 <th>特性</th>
@@ -928,13 +1655,13 @@
 <td><strong>数据导出、全量同步、批量重建索引、离线分析</strong></td>
 </tr>
 </tbody></table>
-<h3 id="5-6-缺点"><a href="#5-6-缺点" class="headerlink" title="5.6 缺点"></a>5.6 缺点</h3><ul>
+<h3 id="7-6-缺点"><a href="#7-6-缺点" class="headerlink" title="7.6 缺点"></a>7.6 缺点</h3><ul>
 <li>数据不实时（快照）。</li>
 <li>占用资源，超时未清理会一直挂着。</li>
 <li>不适合 Web 端实时分页。</li>
 </ul>
 <hr>
-<h2 id="6-方案三：PIT-search-after"><a href="#6-方案三：PIT-search-after" class="headerlink" title="6. 方案三：PIT + search_after"></a>6. 方案三：PIT + search_after</h2><h3 id="6-1-核心思想"><a href="#6-1-核心思想" class="headerlink" title="6.1 核心思想"></a>6.1 核心思想</h3><p><code>scroll</code> 是快照，但不实时、占资源；<code>search_after</code> 实时、快，但没有快照一致性。</p>
+<h2 id="8-方案三：PIT-search-after"><a href="#8-方案三：PIT-search-after" class="headerlink" title="8. 方案三：PIT + search_after"></a>8. 方案三：PIT + search_after</h2><h3 id="8-1-核心思想"><a href="#8-1-核心思想" class="headerlink" title="8.1 核心思想"></a>8.1 核心思想</h3><p><code>scroll</code> 是快照，但不实时、占资源；<code>search_after</code> 实时、快，但没有快照一致性。</p>
 <p><strong>Point In Time（PIT）</strong> 是 ES 7.10 引入的方案，把两者的优点结合：</p>
 <ul>
 <li>有快照一致性（同一个 PIT 内数据视图固定）。</li>
@@ -948,7 +1675,7 @@
     Query2 --> Query3[继续...]
     Query3 --> Close[关闭 PIT]</pre>
 
-<h3 id="6-2-完整示例"><a href="#6-2-完整示例" class="headerlink" title="6.2 完整示例"></a>6.2 完整示例</h3><p><strong>第一步：创建 PIT</strong></p>
+<h3 id="8-2-完整示例"><a href="#8-2-完整示例" class="headerlink" title="8.2 完整示例"></a>8.2 完整示例</h3><p><strong>第一步：创建 PIT</strong></p>
 <figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">POST /products/_pit?keep_alive=1m</span><br></pre></td></tr></table></figure>
 
 <p>返回：</p>
@@ -965,7 +1692,7 @@
 <p>或清理所有 PIT：</p>
 <figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">DELETE /_search/point_in_time/_all</span><br></pre></td></tr></table></figure>
 
-<h3 id="6-3-客户端执行过程"><a href="#6-3-客户端执行过程" class="headerlink" title="6.3 客户端执行过程"></a>6.3 客户端执行过程</h3><pre class="mermaid">sequenceDiagram
+<h3 id="8-3-客户端执行过程"><a href="#8-3-客户端执行过程" class="headerlink" title="8.3 客户端执行过程"></a>8.3 客户端执行过程</h3><pre class="mermaid">sequenceDiagram
     participant C as 客户端
     participant ES as Elasticsearch
     C->>ES: POST /products/_pit
@@ -977,7 +1704,7 @@
     C->>ES: DELETE /_search/point_in_time
     ES-->>C: PIT 释放</pre>
 
-<h3 id="6-4-分布式取数过程"><a href="#6-4-分布式取数过程" class="headerlink" title="6.4 分布式取数过程"></a>6.4 分布式取数过程</h3><p><strong>打开 PIT</strong></p>
+<h3 id="8-4-分布式取数过程"><a href="#8-4-分布式取数过程" class="headerlink" title="8.4 分布式取数过程"></a>8.4 分布式取数过程</h3><p><strong>打开 PIT</strong></p>
 <p>PIT 打开时，每个分片创建一个 <strong>point-in-time 上下文</strong>，固定数据视图；但和 <code>scroll</code> 不同，<strong>PIT 不预先取数据，只固定视图</strong>。</p>
 <pre class="mermaid">flowchart TB
     Client["客户端&lt;br/>POST /products/_pit?keep_alive=1m"] --> Coord[协调节点]
@@ -1059,7 +1786,7 @@
 <li>每个分片只返回 size 条，与页码无关。</li>
 <li>协调节点汇总后全局排序，和普通 <code>search_after</code> 一致。</li>
 </ul>
-<h3 id="6-5-特点"><a href="#6-5-特点" class="headerlink" title="6.5 特点"></a>6.5 特点</h3><table>
+<h3 id="8-5-特点"><a href="#8-5-特点" class="headerlink" title="8.5 特点"></a>8.5 特点</h3><table>
 <thead>
 <tr>
 <th>特性</th>
@@ -1091,13 +1818,13 @@
 <td><strong>深分页搜索、导出、需要一致性视图的批量操作</strong></td>
 </tr>
 </tbody></table>
-<h3 id="6-6-优势"><a href="#6-6-优势" class="headerlink" title="6.6 优势"></a>6.6 优势</h3><ul>
+<h3 id="8-6-优势"><a href="#8-6-优势" class="headerlink" title="8.6 优势"></a>8.6 优势</h3><ul>
 <li>官方推荐的深分页方案（ES 7.10+）。</li>
 <li>兼顾快照一致性和高效翻页。</li>
 <li>比 <code>scroll</code> 更省资源。</li>
 </ul>
 <hr>
-<h2 id="7-三种方案对比与选型"><a href="#7-三种方案对比与选型" class="headerlink" title="7. 三种方案对比与选型"></a>7. 三种方案对比与选型</h2><h3 id="7-1-对比表"><a href="#7-1-对比表" class="headerlink" title="7.1 对比表"></a>7.1 对比表</h3><table>
+<h2 id="9-三种方案对比与选型"><a href="#9-三种方案对比与选型" class="headerlink" title="9. 三种方案对比与选型"></a>9. 三种方案对比与选型</h2><h3 id="9-1-对比表"><a href="#9-1-对比表" class="headerlink" title="9.1 对比表"></a>9.1 对比表</h3><table>
 <thead>
 <tr>
 <th>维度</th>
@@ -1192,7 +1919,7 @@
 <td>深分页搜索</td>
 </tr>
 </tbody></table>
-<h3 id="7-2-选型决策图"><a href="#7-2-选型决策图" class="headerlink" title="7.2 选型决策图"></a>7.2 选型决策图</h3><pre class="mermaid">flowchart TB
+<h3 id="9-2-选型决策图"><a href="#9-2-选型决策图" class="headerlink" title="9.2 选型决策图"></a>9.2 选型决策图</h3><pre class="mermaid">flowchart TB
     Q{要做什么？}
     Q -->|只看前几页| A[from + size]
     Q -->|App 无限滚动&lt;br/>逐页往后翻| B[search_after]
@@ -1203,7 +1930,7 @@
     C --> C1[先拍快照&lt;br/>用 scroll_id 批量取]
     D --> D1[先开 PIT&lt;br/>再 search_after 翻页]</pre>
 
-<h3 id="7-3-选型建议"><a href="#7-3-选型建议" class="headerlink" title="7.3 选型建议"></a>7.3 选型建议</h3><table>
+<h3 id="9-3-选型建议"><a href="#9-3-选型建议" class="headerlink" title="9.3 选型建议"></a>9.3 选型建议</h3><table>
 <thead>
 <tr>
 <th>场景</th>
@@ -1243,50 +1970,13 @@
 <td><code>PIT + search_after</code></td>
 </tr>
 </tbody></table>
-<h3 id="7-4-一句话记住三种方案"><a href="#7-4-一句话记住三种方案" class="headerlink" title="7.4 一句话记住三种方案"></a>7.4 一句话记住三种方案</h3><ul>
+<h3 id="9-4-一句话记住三种方案"><a href="#9-4-一句话记住三种方案" class="headerlink" title="9.4 一句话记住三种方案"></a>9.4 一句话记住三种方案</h3><ul>
 <li><strong>from + size</strong>：每个分片返回 <code>from + size</code> 条，协调节点汇总量随页码线性增长，深分页时资源爆炸。</li>
 <li><strong>search_after</strong>：每个分片先按书签过滤，只返回 <code>size</code> 条，协调节点汇总量恒定，性能与页码无关。</li>
 <li><strong>scroll</strong>：每个分片创建快照并维护游标，协调节点不排序，只按分片合并，适合批量导出，但占资源、不实时。</li>
 <li><strong>PIT + search_after</strong>：每个分片创建 PIT 快照，每次查询在快照内用 <code>search_after</code> 过滤，只返回 <code>size</code> 条，兼顾一致性和性能，是 ES 7.10+ 推荐的深分页方案。</li>
 </ul>
 <hr>
-<h2 id="8-常见问题与踩坑"><a href="#8-常见问题与踩坑" class="headerlink" title="8. 常见问题与踩坑"></a>8. 常见问题与踩坑</h2><h3 id="8-1-search-after-排序值必须唯一"><a href="#8-1-search-after-排序值必须唯一" class="headerlink" title="8.1 search_after 排序值必须唯一"></a>8.1 search_after 排序值必须唯一</h3><p>如果只用 <code>price</code> 排序，而两条记录价格相同，翻页时可能：</p>
-<ul>
-<li>漏掉某些数据。</li>
-<li>重复返回某些数据。</li>
-</ul>
-<p><strong>解决</strong>：加一个唯一字段（如 <code>_id</code> 或业务 ID）作为第二排序字段。</p>
-<figure class="highlight json"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line"><span class="attr">&quot;sort&quot;</span><span class="punctuation">:</span> <span class="punctuation">[</span></span><br><span class="line">  <span class="punctuation">&#123;</span> <span class="attr">&quot;price&quot;</span><span class="punctuation">:</span>      <span class="punctuation">&#123;</span> <span class="attr">&quot;order&quot;</span><span class="punctuation">:</span> <span class="string">&quot;asc&quot;</span> <span class="punctuation">&#125;</span> <span class="punctuation">&#125;</span><span class="punctuation">,</span></span><br><span class="line">  <span class="punctuation">&#123;</span> <span class="attr">&quot;product_id&quot;</span><span class="punctuation">:</span> <span class="punctuation">&#123;</span> <span class="attr">&quot;order&quot;</span><span class="punctuation">:</span> <span class="string">&quot;asc&quot;</span> <span class="punctuation">&#125;</span> <span class="punctuation">&#125;</span></span><br><span class="line"><span class="punctuation">]</span></span><br></pre></td></tr></table></figure>
-
-<h3 id="8-2-scroll-快照不实时"><a href="#8-2-scroll-快照不实时" class="headerlink" title="8.2 scroll 快照不实时"></a>8.2 scroll 快照不实时</h3><p><code>scroll</code> 创建后，新写入的数据<strong>看不到</strong>。如果需要实时性，改用 <code>search_after</code> 或 <code>PIT + search_after</code>。</p>
-<h3 id="8-3-scroll-忘记清理"><a href="#8-3-scroll-忘记清理" class="headerlink" title="8.3 scroll 忘记清理"></a>8.3 scroll 忘记清理</h3><p><code>scroll</code> 快照会一直占用资源，直到：</p>
-<ul>
-<li>超时（<code>scroll=1m</code> 里设定的时间）。</li>
-<li>手动 <code>DELETE /_search/scroll</code>。</li>
-</ul>
-<p><strong>建议</strong>：用完立即清理，或设置合理的超时时间。</p>
-<h3 id="8-4-PIT-忘记关闭"><a href="#8-4-PIT-忘记关闭" class="headerlink" title="8.4 PIT 忘记关闭"></a>8.4 PIT 忘记关闭</h3><p>PIT 有 <code>keep_alive</code>，超时会自动释放，但最好显式关闭：</p>
-<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">DELETE /_search/point_in_time</span><br><span class="line">&#123;</span><br><span class="line">  <span class="string">&quot;id&quot;</span>: <span class="string">&quot;PIT id&quot;</span></span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<h3 id="8-5-search-after-不能跳页"><a href="#8-5-search-after-不能跳页" class="headerlink" title="8.5 search_after 不能跳页"></a>8.5 search_after 不能跳页</h3><p><code>search_after</code> 只能顺序翻页。如果业务需要跳页（如“跳到第 100 页”），要么：</p>
-<ul>
-<li>业务上改成“滚动加载”。</li>
-<li>用 <code>from + size</code>（但页数不能太深）。</li>
-<li>用其他方案（如自定义游标）。</li>
-</ul>
-<h3 id="8-6-排序字段类型问题"><a href="#8-6-排序字段类型问题" class="headerlink" title="8.6 排序字段类型问题"></a>8.6 排序字段类型问题</h3><p><code>search_after</code> 的值类型必须和排序字段类型匹配。例如 <code>price</code> 是 <code>double</code>，<code>search_after</code> 里也要是数字，不能是字符串。</p>
-<h3 id="8-7-深分页-聚合"><a href="#8-7-深分页-聚合" class="headerlink" title="8.7 深分页 + 聚合"></a>8.7 深分页 + 聚合</h3><p>聚合和深分页是两回事。聚合用 <code>composite aggregation</code> 做分页，不要用 <code>from + size</code>。</p>
-<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br></pre></td><td class="code"><pre><span class="line">GET /products/_search</span><br><span class="line">&#123;</span><br><span class="line">  <span class="string">&quot;size&quot;</span>: 0,</span><br><span class="line">  <span class="string">&quot;aggs&quot;</span>: &#123;</span><br><span class="line">    <span class="string">&quot;my_buckets&quot;</span>: &#123;</span><br><span class="line">      <span class="string">&quot;composite&quot;</span>: &#123;</span><br><span class="line">        <span class="string">&quot;size&quot;</span>: 100,</span><br><span class="line">        <span class="string">&quot;sources&quot;</span>: [</span><br><span class="line">          &#123; <span class="string">&quot;category&quot;</span>: &#123; <span class="string">&quot;terms&quot;</span>: &#123; <span class="string">&quot;field&quot;</span>: <span class="string">&quot;category&quot;</span> &#125; &#125; &#125;</span><br><span class="line">        ]</span><br><span class="line">      &#125;</span><br><span class="line">    &#125;</span><br><span class="line">  &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<h3 id="8-8-max-result-window-调大后依然慢"><a href="#8-8-max-result-window-调大后依然慢" class="headerlink" title="8.8 max_result_window 调大后依然慢"></a>8.8 max_result_window 调大后依然慢</h3><p>即使把 <code>max_result_window</code> 调到 100 万，深分页依然慢。<strong>治标不治本</strong>，还是要用 <code>search_after</code> 或 <code>scroll</code>。</p>
-<hr>
-<h2 id="9-总结"><a href="#9-总结" class="headerlink" title="9. 总结"></a>9. 总结</h2><ul>
-<li><strong>from + size</strong>：简单，但深分页会拖垮集群，ES 用 10000 上限保护自己。</li>
-<li><strong>search_after</strong>：记住“上一页最后一条”，从它后面继续取，实时、快、无限深，适合逐页往后翻。</li>
-<li><strong>scroll</strong>：先拍快照，再慢慢批量取，适合一次性导出全量数据，但不实时、要清理。</li>
-<li><strong>PIT + search_after</strong>：ES 7.10+ 推荐方案，兼顾快照一致性和高效翻页，适合深分页搜索。</li>
-</ul>
-<p><strong>核心原则</strong>：能不用深分页就不用；必须深分页时，优先 <code>search_after</code>，导出场景用 <code>scroll</code>，需要一致性视图用 <code>PIT + search_after</code>。</p>
 
     </div>
 
@@ -1295,18 +1985,21 @@
     
 
     <footer class="post-footer">
+          <div class="post-tags">
+              <a href="/tags/Elasticsearch/" rel="tag"># Elasticsearch</a>
+          </div>
 
         
 
           <div class="post-nav">
             <div class="post-nav-item">
-                <a href="/post/266cb242.html" rel="prev" title="限流算法详解">
-                  <i class="fa fa-angle-left"></i> 限流算法详解
+                <a href="/post/f8f36186.html" rel="prev" title="MySQL 分库分表与设计">
+                  <i class="fa fa-angle-left"></i> MySQL 分库分表与设计
                 </a>
             </div>
             <div class="post-nav-item">
-                <a href="/post/d6ae7f53.html" rel="next" title="Lima 操作指南：在 Mac 上安全练习 Linux 命令">
-                  Lima 操作指南：在 Mac 上安全练习 Linux 命令 <i class="fa fa-angle-right"></i>
+                <a href="/post/88fb6d0c.html" rel="next" title="MySQL 事务、MVCC 与日志">
+                  MySQL 事务、MVCC 与日志 <i class="fa fa-angle-right"></i>
                 </a>
             </div>
           </div>
@@ -1339,14 +2032,14 @@
       <i class="fa fa-chart-line"></i>
     </span>
       <span>Word count total: </span>
-    <span title="Word count total">778k</span>
+    <span title="Word count total">372k</span>
   </span>
   <span class="post-meta-item">
     <span class="post-meta-item-icon">
       <i class="fa fa-coffee"></i>
     </span>
       <span>Reading time total &asymp;</span>
-    <span title="Reading time total">47:08</span>
+    <span title="Reading time total">22:33</span>
   </span>
 </div>
   <div class="powered-by">Powered by <span class="exturl" data-url="aHR0cHM6Ly9oZXhvLmlv">Hexo</span> & <span class="exturl" data-url="aHR0cHM6Ly90aGVtZS1uZXh0LmpzLm9yZw==">NexT.Gemini</span>
