@@ -811,14 +811,14 @@
         <i class="far fa-file-word"></i>
       </span>
       <span class="post-meta-item-text">Word count in article: </span>
-      <span>11k</span>
+      <span>7.9k</span>
     </span>
     <span class="post-meta-item" title="Reading time">
       <span class="post-meta-item-icon">
         <i class="far fa-clock"></i>
       </span>
       <span class="post-meta-item-text">Reading time &asymp;</span>
-      <span>39 mins.</span>
+      <span>29 mins.</span>
     </span>
 </div>
 
@@ -1152,47 +1152,6 @@
 
 <p><strong>处理结果</strong>：发现是某个定时任务与业务高峰叠加，临时降低任务频率，并优化了代码中的死循环。</p>
 <p><strong>复盘结论</strong>：<code>r</code> 队列、<code>us/sy</code>、单核打满这三条线索都指向 CPU 竞争；如果 <code>wa</code> 高而 <code>us</code> 低，方向就要换到磁盘。</p>
-<h3 id="1-4-动手验证：亲手复现一次「CPU-打满」"><a href="#1-4-动手验证：亲手复现一次「CPU-打满」" class="headerlink" title="1.4 动手验证：亲手复现一次「CPU 打满」"></a>1.4 动手验证：亲手复现一次「CPU 打满」</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 1. 造故障：把 1 个核打满（用完必 kill）</span></span><br><span class="line"><span class="built_in">yes</span> &gt; /dev/null &amp;</span><br><span class="line">YPID=$!</span><br><span class="line"><span class="built_in">sleep</span> 2</span><br><span class="line"></span><br><span class="line"><span class="comment"># 2. 观察：top 里 yes 进程接近 100%，交互键 1 后只有一个核满</span></span><br><span class="line">top -b -n 1 | <span class="built_in">head</span> -15</span><br><span class="line">mpstat -P ALL 1 3</span><br><span class="line"></span><br><span class="line"><span class="comment"># 3. 用采样工具看 r 队列（yes 是纯用户态计算，wa/cs 都不高）</span></span><br><span class="line">vmstat 1 3</span><br><span class="line"></span><br><span class="line"><span class="comment"># 4. 清理现场</span></span><br><span class="line"><span class="built_in">kill</span> -9 <span class="variable">$YPID</span></span><br></pre></td></tr></table></figure>
-
-<p><strong>预期观察点与判定标准</strong>：</p>
-<table>
-<thead>
-<tr>
-<th align="left">观察点</th>
-<th align="left">正常</th>
-<th align="left">异常判定</th>
-</tr>
-</thead>
-<tbody><tr>
-<td align="left"><code>uptime</code> 的 load 1 分钟值</td>
-<td align="left">≈ 任务数</td>
-<td align="left">持续 &gt; 核数 × 1.5 视为过载</td>
-</tr>
-<tr>
-<td align="left"><code>us</code>（用户态）</td>
-<td align="left">与业务量匹配</td>
-<td align="left"><code>yes</code> 这类纯计算会顶到接近 100%</td>
-</tr>
-<tr>
-<td align="left"><code>wa</code>（IO 等待）</td>
-<td align="left">个位数</td>
-<td align="left">持续 &gt; 20% 说明磁盘是瓶颈</td>
-</tr>
-<tr>
-<td align="left"><code>si/so</code>（Swap）</td>
-<td align="left">0</td>
-<td align="left"><strong>只要非零，立即查内存</strong></td>
-</tr>
-<tr>
-<td align="left"><code>r</code> 列（vmstat）</td>
-<td align="left">≤ 核数</td>
-<td align="left">持续 &gt; 核数 &#x3D; 有任务排队</td>
-</tr>
-</tbody></table>
-<blockquote>
-<p>更贴近生产的做法是用 <code>stress-ng --cpu 4 --timeout 60s</code> 造多核负载，观察 <code>mpstat -P ALL</code> 的均衡性。</p>
-</blockquote>
-<hr>
 <h2 id="2-文本处理与日志分析"><a href="#2-文本处理与日志分析" class="headerlink" title="2. 文本处理与日志分析"></a>2. 文本处理与日志分析</h2><p>日志分析的战斗力在管道：<code>grep</code> 过滤 → <code>awk</code> 取列 → <code>sort | uniq -c</code> 统计 → <code>sort -rn | head</code> 取 TOP N。grep &#x2F; sed &#x2F; awk 三个工具的完整选项表在 <a href="/post/6e95fc76.html">文本处理三剑客</a>，这里只留<strong>日志场景</strong>最常用的四条件，以及 systemd 日志。</p>
 <h3 id="2-1-四条黄金管道"><a href="#2-1-四条黄金管道" class="headerlink" title="2.1 四条黄金管道"></a>2.1 四条黄金管道</h3><table>
 <thead>
@@ -1227,10 +1186,6 @@
 <figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 1. 统计 500 错误最多的接口（黄金管道）</span></span><br><span class="line">grep <span class="string">&quot; 500 &quot;</span> /var/log/nginx/access.log | awk <span class="string">&#x27;&#123;print $7&#125;&#x27;</span> | <span class="built_in">sort</span> | <span class="built_in">uniq</span> -c | <span class="built_in">sort</span> -rn | <span class="built_in">head</span> -10</span><br><span class="line"><span class="comment"># 输出：</span></span><br><span class="line"><span class="comment">#   1523 /api/v1/orders</span></span><br><span class="line"><span class="comment">#    456 /api/v1/users</span></span><br><span class="line"><span class="comment">#    123 /api/v1/products</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 2. 按状态码统计总体分布</span></span><br><span class="line">awk <span class="string">&#x27;&#123;print $9&#125;&#x27;</span> /var/log/nginx/access.log | <span class="built_in">sort</span> | <span class="built_in">uniq</span> -c | <span class="built_in">sort</span> -rn</span><br><span class="line"></span><br><span class="line"><span class="comment"># 3. 分析慢请求（假设 $NF 为响应时间）</span></span><br><span class="line">awk <span class="string">&#x27;$NF &gt; 3 &#123;print $0&#125;&#x27;</span> /var/log/nginx/access.log | <span class="built_in">head</span> -20</span><br><span class="line"></span><br><span class="line"><span class="comment"># 4. 按小时统计 500 的时间分布</span></span><br><span class="line">grep <span class="string">&quot; 500 &quot;</span> /var/log/nginx/access.log | awk <span class="string">&#x27;&#123;print $4&#125;&#x27;</span> | <span class="built_in">cut</span> -d: -f2 | <span class="built_in">sort</span> | <span class="built_in">uniq</span> -c</span><br><span class="line"></span><br><span class="line"><span class="comment"># 5. 结合应用日志看异常栈</span></span><br><span class="line">grep -n -A 20 <span class="string">&quot;ERROR&quot;</span> /var/log/app/order-service.log | <span class="built_in">head</span> -100</span><br></pre></td></tr></table></figure>
 
 <p><strong>处理结果</strong>：定位到 <code>/api/v1/orders</code> 接口因数据库慢查询导致超时，优化索引后 5xx 下降为 0。</p>
-<h3 id="2-3-动手验证：自造日志跑一遍完整管道"><a href="#2-3-动手验证：自造日志跑一遍完整管道" class="headerlink" title="2.3 动手验证：自造日志跑一遍完整管道"></a>2.3 动手验证：自造日志跑一遍完整管道</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 1. 造一份 Nginx 格式的访问日志（1000 行，含随机状态码和接口）</span></span><br><span class="line"><span class="built_in">mkdir</span> -p /tmp/loglab &amp;&amp; <span class="built_in">cd</span> /tmp/loglab</span><br><span class="line"><span class="keyword">for</span> i <span class="keyword">in</span> $(<span class="built_in">seq</span> 1 1000); <span class="keyword">do</span></span><br><span class="line">  code=$((RANDOM % <span class="number">3</span> == <span class="number">0</span> ? <span class="number">500</span> : <span class="number">200</span>))</span><br><span class="line">  <span class="built_in">echo</span> <span class="string">&quot;10.0.0.<span class="subst">$((RANDOM % 5)</span>) - - [02/Oct/2026:10:<span class="subst">$((RANDOM % 60)</span>):00 +0800] \&quot;GET /api/v<span class="subst">$((RANDOM % 3 + 1)</span>)/item<span class="subst">$((RANDOM % 5)</span>) HTTP/1.1\&quot; <span class="variable">$code</span> 1234 0.<span class="subst">$((RANDOM % 900 + 100)</span>)&quot;</span> &gt;&gt; access.log</span><br><span class="line"><span class="keyword">done</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 2. TOP 接口</span></span><br><span class="line">awk <span class="string">&#x27;&#123;print $7&#125;&#x27;</span> access.log | <span class="built_in">sort</span> | <span class="built_in">uniq</span> -c | <span class="built_in">sort</span> -rn | <span class="built_in">head</span> -5</span><br><span class="line"></span><br><span class="line"><span class="comment"># 3. 状态码分布（应该只有 200/500 两种）</span></span><br><span class="line">awk <span class="string">&#x27;&#123;print $9&#125;&#x27;</span> access.log | <span class="built_in">sort</span> | <span class="built_in">uniq</span> -c | <span class="built_in">sort</span> -rn</span><br><span class="line"></span><br><span class="line"><span class="comment"># 4. 客户端 IP 访问量 TOP5</span></span><br><span class="line">awk <span class="string">&#x27;&#123;print $1&#125;&#x27;</span> access.log | <span class="built_in">sort</span> | <span class="built_in">uniq</span> -c | <span class="built_in">sort</span> -rn | <span class="built_in">head</span> -5</span><br><span class="line"></span><br><span class="line"><span class="comment"># 5. 500 错误里响应最慢的 5 条</span></span><br><span class="line">awk <span class="string">&#x27;$9==500&#x27;</span> access.log | <span class="built_in">sort</span> -k11 -rn | <span class="built_in">head</span> -5</span><br><span class="line"></span><br><span class="line"><span class="comment"># 6. 清理</span></span><br><span class="line"><span class="built_in">cd</span> /tmp &amp;&amp; <span class="built_in">rm</span> -rf /tmp/loglab</span><br></pre></td></tr></table></figure>
-
-<p><strong>判定标准</strong>：第 2 步输出 <code>/api/vX/itemY</code> 的次数降序；第 3 步两行数字相加 &#x3D; 1000（统计口径自洽）。管道里的每一段都可以单独 Ctrl-C 后重跑，这是日志分析和写代码最大的区别——<strong>先看中间结果，再决定下一步</strong>。</p>
-<hr>
 <h2 id="3-在线诊断：JVM-与-Arthas"><a href="#3-在线诊断：JVM-与-Arthas" class="headerlink" title="3. 在线诊断：JVM 与 Arthas"></a>3. 在线诊断：JVM 与 Arthas</h2><p>线上 Java 服务出问题，排查链路是固定的：<strong>先系统（top&#x2F;vmstat）→ 再进程（top -Hp）→ 再 JVM（jstack&#x2F;jstat）→ 再方法（Arthas）→ 最后代码</strong>。</p>
 <pre class="mermaid">graph TD
     A[Service Slow or CPU High] --> B[top -c: locate java pid]
@@ -1469,33 +1424,6 @@
 <h3 id="3-3-生产实践案例：CPU-100-的五步定位"><a href="#3-3-生产实践案例：CPU-100-的五步定位" class="headerlink" title="3.3 生产实践案例：CPU 100% 的五步定位"></a>3.3 生产实践案例：CPU 100% 的五步定位</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 1. 找到最费 CPU 的 Java 进程</span></span><br><span class="line">top -c                            <span class="comment"># 按 P 排序，记下 java 的 PID</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 2. 展开线程，找到最费 CPU 的线程 TID</span></span><br><span class="line">top -Hp &lt;pid&gt;                     <span class="comment"># 记下 TID，例如 12345</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 3. 转十六进制（jstack 里 nid 是十六进制）</span></span><br><span class="line"><span class="built_in">printf</span> <span class="string">&#x27;%x\n&#x27;</span> 12345               <span class="comment"># 输出 3039</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 4. 在线程栈里定位</span></span><br><span class="line">jstack &lt;pid&gt; &gt; /tmp/stack.txt</span><br><span class="line">grep -A 30 <span class="string">&#x27;nid=0x3039&#x27;</span> /tmp/stack.txt</span><br><span class="line"><span class="comment"># 栈顶若落在某个业务方法（如 OrderService.calc），方向就明确了</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 5. 用 Arthas 确认现场（可选的精确一步）</span></span><br><span class="line"><span class="comment"># trace com.x.OrderService calc &#x27;#cost &gt; 100&#x27; -n 5</span></span><br><span class="line"><span class="comment"># watch com.x.OrderService calc &#x27;&#123;params, returnObj&#125;&#x27; -x 2</span></span><br></pre></td></tr></table></figure>
 
 <p><strong>处理结果</strong>：定位到某订单计算方法里的正则回溯（单条 CPU 打满），替换正则后恢复。</p>
-<h3 id="3-4-动手验证：亲手制造一次「CPU-100-」并定位到代码行"><a href="#3-4-动手验证：亲手制造一次「CPU-100-」并定位到代码行" class="headerlink" title="3.4 动手验证：亲手制造一次「CPU 100%」并定位到代码行"></a>3.4 动手验证：亲手制造一次「CPU 100%」并定位到代码行</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 1. 准备一个死循环的 Java 程序（单文件，JDK 11+ 直接运行）</span></span><br><span class="line"><span class="built_in">cat</span> &gt; /tmp/HotLoop.java &lt;&lt;<span class="string">&#x27;EOF&#x27;</span></span><br><span class="line">public class HotLoop &#123;</span><br><span class="line">    public static void main(String[] args) throws Exception &#123;</span><br><span class="line">        Thread t = new Thread(() -&gt; &#123;</span><br><span class="line">            long x = <span class="number">0</span>;</span><br><span class="line">            while (true) &#123; x++; &#125;        // 死循环，线程名 hot-worker</span><br><span class="line">        &#125;, &quot;hot-worker&quot;);</span><br><span class="line">        t.start();</span><br><span class="line">        Thread.sleep(<span class="number">600</span>_000);           // 主线程睡 <span class="number">10</span> 分钟，方便观察</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br><span class="line">EOF</span><br><span class="line">java /tmp/HotLoop.java &amp;</span><br><span class="line">JPID=$!</span><br><span class="line"></span><br><span class="line"># <span class="number">2</span>. 找到它</span><br><span class="line">jps -l | grep HotLoop</span><br><span class="line">ps -o pid,pcpu,comm -p <span class="variable">$JPID</span></span><br><span class="line"></span><br><span class="line"># <span class="number">3</span>. 定位线程（先取 java 进程 PID，再找最热的线程）</span><br><span class="line">PID=$(jps -l | grep HotLoop | awk &#x27;&#123;print <span class="variable">$1</span>&#125;&#x27;)</span><br><span class="line">top -b -H -p <span class="variable">$PID</span> -n <span class="number">1</span> | head -<span class="number">15</span>            # 找 %CPU 最高的 TID</span><br><span class="line">TID=$(top -b -H -p <span class="variable">$PID</span> -n <span class="number">1</span> | awk &#x27;NR&gt;<span class="number">7</span> &amp;&amp; <span class="variable">$9</span>&gt;<span class="number">50</span> &#123;print <span class="variable">$1</span>; exit&#125;&#x27;)</span><br><span class="line"></span><br><span class="line"># <span class="number">4</span>. jstack 对号入座</span><br><span class="line">printf &#x27;TID=%s hex=%x\n&#x27; &quot;<span class="variable">$TID</span>&quot; &quot;<span class="variable">$TID</span>&quot;</span><br><span class="line">jstack <span class="variable">$PID</span> | grep -A <span class="number">15</span> &quot;nid=<span class="number">0</span>x$(printf &#x27;%x&#x27; <span class="variable">$TID</span>)&quot;</span><br><span class="line"></span><br><span class="line"># <span class="number">5</span>. 清理</span><br><span class="line">kill -<span class="number">9</span> <span class="variable">$JPID</span>; rm -f /tmp/HotLoop.java</span><br></pre></td></tr></table></figure>
-
-<p><strong>预期观察点与判定标准</strong>：</p>
-<table>
-<thead>
-<tr>
-<th align="left">观察点</th>
-<th align="left">预期</th>
-</tr>
-</thead>
-<tbody><tr>
-<td align="left"><code>top -H</code> 输出</td>
-<td align="left">一个线程 %CPU 接近 100（单核打满）</td>
-</tr>
-<tr>
-<td align="left"><code>jstack</code> 匹配到的栈</td>
-<td align="left">线程名 <code>hot-worker</code>，栈顶停在 <code>HotLoop.lambda$main$0</code> 的 <code>while</code> 行</td>
-</tr>
-<tr>
-<td align="left">判定标准</td>
-<td align="left"><strong>线程名 + 栈顶方法 + 行号三者对得上</strong>，定位才算完成</td>
-</tr>
-</tbody></table>
-<blockquote>
-<p>这就是生产排查的标准动作：<code>top -Hp</code> 的数字（十进制 TID）必须转成十六进制去 <code>jstack</code> 里搜 <code>nid=</code>，因为 jstack 的 nid 是十六进制——<strong>忘了转换是新手最常见的卡点</strong>。</p>
-</blockquote>
-<hr>
 <h2 id="4-容器与编排基础"><a href="#4-容器与编排基础" class="headerlink" title="4. 容器与编排基础"></a>4. 容器与编排基础</h2><p>容器与编排的系统教程见 <a href="/post/89826705.html">Docker 容器实战</a>、<a href="/post/k8s-2025.html">Kubernetes 入门与实战</a>。本章只保留<strong>排障视角</strong>：Docker 最常用的六条、kubectl 速查，以及两个高频故障（CrashLoopBackOff、ExitCode 137）。</p>
 <h3 id="4-1-Docker：排障最常用的六条"><a href="#4-1-Docker：排障最常用的六条" class="headerlink" title="4.1 Docker：排障最常用的六条"></a>4.1 Docker：排障最常用的六条</h3><table>
 <thead>
@@ -1539,209 +1467,10 @@
 <blockquote>
 <p>镜像构建、网络、卷、Compose 的完整用法见 <a href="/post/89826705.html">Docker 容器实战</a>。</p>
 </blockquote>
-<h3 id="4-2-常用选项清单：Kubernetes（kubectl）"><a href="#4-2-常用选项清单：Kubernetes（kubectl）" class="headerlink" title="4.2 常用选项清单：Kubernetes（kubectl）"></a>4.2 常用选项清单：Kubernetes（kubectl）</h3><h4 id="4-2-1-查看与排查"><a href="#4-2-1-查看与排查" class="headerlink" title="4.2.1 查看与排查"></a>4.2.1 查看与排查</h4><table>
-<thead>
-<tr>
-<th align="left">命令</th>
-<th align="left">核心选项</th>
-<th align="left">说明</th>
-<th align="left">使用场景</th>
-</tr>
-</thead>
-<tbody><tr>
-<td align="left"><code>kubectl get</code></td>
-<td align="left"><code>-A</code></td>
-<td align="left">所有命名空间</td>
-<td align="left">全局盘点</td>
-</tr>
-<tr>
-<td align="left"></td>
-<td align="left"><code>-n &lt;ns&gt;</code></td>
-<td align="left">指定命名空间</td>
-<td align="left">日常</td>
-</tr>
-<tr>
-<td align="left"></td>
-<td align="left"><code>-o wide</code> &#x2F; <code>-o yaml</code> &#x2F; <code>-o json</code></td>
-<td align="left">输出格式</td>
-<td align="left">看节点&#x2F;IP &#x2F; 完整定义</td>
-</tr>
-<tr>
-<td align="left"></td>
-<td align="left"><code>-l app=web</code></td>
-<td align="left">标签选择器</td>
-<td align="left">批量操作</td>
-</tr>
-<tr>
-<td align="left"></td>
-<td align="left"><code>-w</code></td>
-<td align="left">watch 实时变化</td>
-<td align="left">观察滚动更新</td>
-</tr>
-<tr>
-<td align="left"></td>
-<td align="left"><code>--show-labels</code> &#x2F; <code>--sort-by=.metadata.creationTimestamp</code></td>
-<td align="left">显示标签 &#x2F; 排序</td>
-<td align="left">—</td>
-</tr>
-<tr>
-<td align="left"></td>
-<td align="left"><code>-o jsonpath=&#39;&#123;.items[*].metadata.name&#125;&#39;</code></td>
-<td align="left">提取字段</td>
-<td align="left">脚本</td>
-</tr>
-<tr>
-<td align="left"><code>kubectl describe pod &lt;pod&gt;</code></td>
-<td align="left">—</td>
-<td align="left">详情 + <strong>Events</strong></td>
-<td align="left"><strong>排障第一命令</strong></td>
-</tr>
-<tr>
-<td align="left"><code>kubectl logs</code></td>
-<td align="left"><code>-f</code> &#x2F; <code>--tail 100</code> &#x2F; <code>--since 1h</code></td>
-<td align="left">日志</td>
-<td align="left">—</td>
-</tr>
-<tr>
-<td align="left"></td>
-<td align="left"><code>--previous</code></td>
-<td align="left"><strong>上一次退出的日志</strong></td>
-<td align="left">CrashLoopBackOff 必看</td>
-</tr>
-<tr>
-<td align="left"></td>
-<td align="left"><code>-c &lt;容器&gt;</code></td>
-<td align="left">多容器 Pod 指定容器</td>
-<td align="left">—</td>
-</tr>
-<tr>
-<td align="left"><code>kubectl exec</code></td>
-<td align="left"><code>-it &lt;pod&gt; -- bash</code></td>
-<td align="left">进容器</td>
-<td align="left"><code>--</code> 后是容器内命令</td>
-</tr>
-<tr>
-<td align="left"></td>
-<td align="left"><code>-c &lt;容器&gt;</code></td>
-<td align="left">指定容器</td>
-<td align="left">—</td>
-</tr>
-<tr>
-<td align="left"><code>kubectl top pod</code></td>
-<td align="left"><code>--containers</code> &#x2F; <code>--sort-by=cpu</code></td>
-<td align="left">资源使用</td>
-<td align="left"><strong>需 metrics-server</strong></td>
-</tr>
-<tr>
-<td align="left"><code>kubectl get events</code></td>
-<td align="left"><code>--sort-by=.lastTimestamp</code></td>
-<td align="left">事件排序</td>
-<td align="left">集群级排查</td>
-</tr>
-<tr>
-<td align="left"></td>
-<td align="left"><code>--field-selector type=Warning</code></td>
-<td align="left">只看告警</td>
-<td align="left">—</td>
-</tr>
-<tr>
-<td align="left"><code>kubectl port-forward svc/&lt;svc&gt; 8080:80</code></td>
-<td align="left">—</td>
-<td align="left">端口转发</td>
-<td align="left">本地验证服务</td>
-</tr>
-</tbody></table>
-<h4 id="4-2-2-变更与运维"><a href="#4-2-2-变更与运维" class="headerlink" title="4.2.2 变更与运维"></a>4.2.2 变更与运维</h4><table>
-<thead>
-<tr>
-<th align="left">命令</th>
-<th align="left">核心用法</th>
-<th align="left">说明</th>
-</tr>
-</thead>
-<tbody><tr>
-<td align="left"><code>kubectl apply -f x.yaml</code></td>
-<td align="left">声明式应用（<code>-k</code> 处理 kustomize）</td>
-<td align="left">幂等</td>
-</tr>
-<tr>
-<td align="left"><code>kubectl delete -f x.yaml</code> &#x2F; <code>delete pod &lt;pod&gt;</code></td>
-<td align="left">删除</td>
-<td align="left">删 Pod 会被控制器重建</td>
-</tr>
-<tr>
-<td align="left"><code>kubectl edit deploy &lt;name&gt;</code></td>
-<td align="left">在线编辑（立即生效）</td>
-<td align="left">应急改参数</td>
-</tr>
-<tr>
-<td align="left"><code>kubectl scale deploy &lt;name&gt; --replicas=5</code></td>
-<td align="left">扩缩容</td>
-<td align="left">—</td>
-</tr>
-<tr>
-<td align="left"><code>kubectl set image deploy/&lt;name&gt; app=app:v2</code></td>
-<td align="left">更新镜像</td>
-<td align="left"><strong>触发滚动更新</strong></td>
-</tr>
-<tr>
-<td align="left"><code>kubectl rollout status/undo/restart/history deploy/&lt;name&gt;</code></td>
-<td align="left">状态 &#x2F; 回滚 &#x2F; 重启 &#x2F; 历史</td>
-<td align="left"><strong>发布三件套</strong></td>
-</tr>
-<tr>
-<td align="left"><code>kubectl config get-contexts</code> &#x2F; <code>use-context</code></td>
-<td align="left">切换集群</td>
-<td align="left"><strong>多集群防呆第一命令</strong></td>
-</tr>
-</tbody></table>
-<blockquote>
-<p><strong>多集群纪律</strong>：<code>kubectl</code> 上下文切错集群是生产事故的经典来源。操作前先 <code>kubectl config current-context</code>，重要环境建议在提示符显示当前上下文。</p>
-</blockquote>
-<h3 id="4-3-生产实践案例：Pod-频繁重启（CrashLoopBackOff）"><a href="#4-3-生产实践案例：Pod-频繁重启（CrashLoopBackOff）" class="headerlink" title="4.3 生产实践案例：Pod 频繁重启（CrashLoopBackOff）"></a>4.3 生产实践案例：Pod 频繁重启（CrashLoopBackOff）</h3><p><strong>场景</strong>：Kubernetes 中某服务 Pod 频繁重启，服务不稳定。</p>
+<h3 id="4-2-生产实践案例：Pod-频繁重启（CrashLoopBackOff）"><a href="#4-2-生产实践案例：Pod-频繁重启（CrashLoopBackOff）" class="headerlink" title="4.2 生产实践案例：Pod 频繁重启（CrashLoopBackOff）"></a>4.2 生产实践案例：Pod 频繁重启（CrashLoopBackOff）</h3><p><strong>场景</strong>：Kubernetes 中某服务 Pod 频繁重启，服务不稳定。</p>
 <figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 1. 查看 Pod 状态</span></span><br><span class="line">kubectl get pods -n production | grep &lt;app&gt;</span><br><span class="line"><span class="comment"># NAME                    READY   STATUS             RESTARTS   AGE</span></span><br><span class="line"><span class="comment"># app-7d9f8c9b5-abcde    0/1     CrashLoopBackOff   12         30m</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 2. 查看事件（排障第一命令）</span></span><br><span class="line">kubectl describe pod app-7d9f8c9b5-abcde -n production</span><br><span class="line"><span class="comment"># Events:</span></span><br><span class="line"><span class="comment">#   ... OOMKilled ...</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 3. 查看上次退出日志</span></span><br><span class="line">kubectl logs app-7d9f8c9b5-abcde -n production --previous</span><br><span class="line"><span class="comment"># 发现内存使用过大，应用 OOM</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 4. 查看资源限制</span></span><br><span class="line">kubectl get pod app-7d9f8c9b5-abcde -n production -o yaml | grep -A 5 resources</span><br><span class="line"><span class="comment"># memory: 512Mi</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 5. 调整资源限制或优化应用</span></span><br><span class="line">kubectl edit deploy app -n production</span><br><span class="line"><span class="comment"># 将 memory limit 调整为 1Gi，或优化代码减少内存占用</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 6. 验证</span></span><br><span class="line">kubectl get pods -n production -w</span><br><span class="line">kubectl logs app-&lt;new-pod&gt; -n production --<span class="built_in">tail</span>=50</span><br></pre></td></tr></table></figure>
 
 <p><strong>处理结果</strong>：OOM 导致重启，调整内存限制后服务稳定。</p>
-<h3 id="4-4-深挖：ExitCode-137-与容器-OOM"><a href="#4-4-深挖：ExitCode-137-与容器-OOM" class="headerlink" title="4.4 深挖：ExitCode 137 与容器 OOM"></a>4.4 深挖：ExitCode 137 与容器 OOM</h3><p>容器进程退出码不是随便编的：<strong>137 &#x3D; 128 + 9，即被 SIGKILL 杀死</strong>。在容器里，能发出 SIGKILL 的通常就是<strong>内核 OOM Killer</strong>——因为 cgroup 的内存上限触发了内核的强制回收。串起来的因果链：</p>
-<p><strong>cgroup 限制了容器可用内存 → 进程超限时内核在 cgroup 内选「最胖」的进程杀 → 容器主进程（PID 1）被杀 → <code>docker ps</code> 显示 Exited (137) &#x2F; K8s 显示 OOMKilled</strong>。</p>
-<table>
-<thead>
-<tr>
-<th align="left">证据</th>
-<th align="left">来源</th>
-<th align="left">含义</th>
-</tr>
-</thead>
-<tbody><tr>
-<td align="left"><code>docker inspect -f &#39;&#123;&#123;.State.ExitCode&#125;&#125;&#39;</code> &#x3D; 137</td>
-<td align="left">Docker</td>
-<td align="left">被 SIGKILL</td>
-</tr>
-<tr>
-<td align="left"><code>kubectl describe pod</code> 里 <code>Reason: OOMKilled</code></td>
-<td align="left">K8s</td>
-<td align="left">明确是内存超限</td>
-</tr>
-<tr>
-<td align="left"><code>dmesg -T | grep -i oom</code></td>
-<td align="left">内核</td>
-<td align="left">宿主层面 OOM（可能是整机，不一定是容器）</td>
-</tr>
-<tr>
-<td align="left"><code>docker stats</code> 的 MEM USAGE &#x2F; LIMIT</td>
-<td align="left">Docker</td>
-<td align="left">实时逼近上限</td>
-</tr>
-<tr>
-<td align="left">JVM 场景：<code>-XX:MaxRAMPercentage</code></td>
-<td align="left">JVM</td>
-<td align="left"><strong>容器内默认只按 25% 限额用堆</strong>，堆外（元空间&#x2F;线程栈&#x2F;直接内存）超了照样 137</td>
-</tr>
-</tbody></table>
-<blockquote>
-<p>与 <a href="/post/89826705.html">Docker 容器实战</a> 里 cgroup 章节的呼应：<code>--memory</code> 限制的是<strong>整个 cgroup</strong>（堆 + 堆外 + 页缓存），不是 JVM 堆。Java 应用在 K8s 里 OOMKilled，一半的锅要分给「堆外内存没算进 limit」。</p>
-</blockquote>
-<hr>
 <h2 id="5-Git-事故处置"><a href="#5-Git-事故处置" class="headerlink" title="5. Git 事故处置"></a>5. Git 事故处置</h2><p>Git 的对象模型与内部原理见 <a href="/post/e8c9512e.html">Git 原理与实践</a>，本章是命令速查与「出事了怎么救」的处置表。</p>
 <h3 id="5-1-常用选项清单"><a href="#5-1-常用选项清单" class="headerlink" title="5.1 常用选项清单"></a>5.1 常用选项清单</h3><h4 id="5-1-1-状态与历史"><a href="#5-1-1-状态与历史" class="headerlink" title="5.1.1 状态与历史"></a>5.1.1 状态与历史</h4><table>
 <thead>
@@ -2090,96 +1819,7 @@
 <blockquote>
 <p><strong>第一纪律</strong>：区分<strong>公共历史</strong>和<strong>本地历史</strong>。<code>reset</code>&#x2F;<code>amend</code>&#x2F;<code>rebase</code> 是本地历史的工具；一旦推送，改历史就必须 <code>--force-with-lease</code> 并通知协作者，能用 <code>revert</code> 就别改写。</p>
 </blockquote>
-<h3 id="5-3-动手验证：误删分支的完整复活流程"><a href="#5-3-动手验证：误删分支的完整复活流程" class="headerlink" title="5.3 动手验证：误删分支的完整复活流程"></a>5.3 动手验证：误删分支的完整复活流程</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 1. 造一个仓库和一条&quot;宝贵&quot;的提交</span></span><br><span class="line"><span class="built_in">mkdir</span> -p /tmp/gitlab &amp;&amp; <span class="built_in">cd</span> /tmp/gitlab &amp;&amp; git init -q</span><br><span class="line">git config user.email t@t &amp;&amp; git config user.name t</span><br><span class="line"><span class="built_in">echo</span> <span class="string">&quot;important&quot;</span> &gt; precious.txt &amp;&amp; git add . &amp;&amp; git commit -qm <span class="string">&quot;precious work&quot;</span></span><br><span class="line">git branch feature-important      <span class="comment"># 用分支指向它</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 2. 模拟误删分支</span></span><br><span class="line">git branch -D feature-important</span><br><span class="line">git branch                        <span class="comment"># 已经看不到 feature-important</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 3. 用 reflog 找到丢掉的提交</span></span><br><span class="line">git reflog | <span class="built_in">head</span> -5              <span class="comment"># 找到 &quot;precious work&quot; 的 sha</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 4. 复活</span></span><br><span class="line">git branch feature-important &lt;sha&gt;   <span class="comment"># 或者 git checkout -b feature-important &lt;sha&gt;</span></span><br><span class="line">git <span class="built_in">log</span> --oneline feature-important</span><br><span class="line"></span><br><span class="line"><span class="comment"># 5. 清理</span></span><br><span class="line"><span class="built_in">cd</span> /tmp &amp;&amp; <span class="built_in">rm</span> -rf /tmp/gitlab</span><br></pre></td></tr></table></figure>
-
-<p><strong>判定标准</strong>：能说清 <code>reflog</code> 里每一行 <code>HEAD@&#123;n&#125;</code> 的意思（HEAD 的第 n 次移动），就算掌握。<strong>只要提交过，Git 几乎不会真正丢数据</strong>——gc 之前都有救。</p>
-<hr>
-<h2 id="6-磁盘排查"><a href="#6-磁盘排查" class="headerlink" title="6. 磁盘排查"></a>6. 磁盘排查</h2><h3 id="6-1-常用选项清单"><a href="#6-1-常用选项清单" class="headerlink" title="6.1 常用选项清单"></a>6.1 常用选项清单</h3><h4 id="6-1-1-df-du：磁盘使用率与目录占用"><a href="#6-1-1-df-du：磁盘使用率与目录占用" class="headerlink" title="6.1.1 df &#x2F; du：磁盘使用率与目录占用"></a>6.1.1 <code>df</code> &#x2F; <code>du</code>：磁盘使用率与目录占用</h4><table>
-<thead>
-<tr>
-<th align="left">命令</th>
-<th align="left">核心选项</th>
-<th align="left">说明</th>
-<th align="left">使用场景</th>
-</tr>
-</thead>
-<tbody><tr>
-<td align="left"><code>df</code></td>
-<td align="left"><code>-h</code></td>
-<td align="left">人类可读使用率</td>
-<td align="left">第一眼判断是否打满</td>
-</tr>
-<tr>
-<td align="left"></td>
-<td align="left"><code>-hT</code></td>
-<td align="left">附带文件系统类型</td>
-<td align="left">确认 ext4&#x2F;xfs&#x2F;nfs</td>
-</tr>
-<tr>
-<td align="left"></td>
-<td align="left"><code>-i</code></td>
-<td align="left">inode 使用率</td>
-<td align="left"><strong>「磁盘没满但创建不了文件」必查</strong></td>
-</tr>
-<tr>
-<td align="left"></td>
-<td align="left"><code>--total</code></td>
-<td align="left">汇总行</td>
-<td align="left">多分区机器</td>
-</tr>
-<tr>
-<td align="left"></td>
-<td align="left"><code>-x tmpfs</code></td>
-<td align="left">排除临时文件系统</td>
-<td align="left">输出更干净</td>
-</tr>
-<tr>
-<td align="left"><code>du</code></td>
-<td align="left"><code>-sh *</code></td>
-<td align="left">当前目录各子项总大小</td>
-<td align="left"><strong>最常用</strong>：找大目录</td>
-</tr>
-<tr>
-<td align="left"></td>
-<td align="left"><code>-h --max-depth=1 /var</code></td>
-<td align="left">按层级下钻</td>
-<td align="left">逐层定位</td>
-</tr>
-<tr>
-<td align="left"></td>
-<td align="left"><code>-sh</code></td>
-<td align="left">当前目录总大小</td>
-<td align="left">快速了解占用</td>
-</tr>
-<tr>
-<td align="left"></td>
-<td align="left"><code>--exclude=&#39;*.log&#39;</code></td>
-<td align="left">排除</td>
-<td align="left">排除已知噪音</td>
-</tr>
-<tr>
-<td align="left"></td>
-<td align="left"><code>-x</code></td>
-<td align="left">不跨文件系统</td>
-<td align="left">只统计本分区</td>
-</tr>
-<tr>
-<td align="left"><strong>常用组合</strong></td>
-<td align="left"><code>du -sh /* 2&gt;/dev/null | sort -rh | head -10</code></td>
-<td align="left">根目录 TOP10 大目录</td>
-<td align="left">磁盘告警第一招</td>
-</tr>
-<tr>
-<td align="left"></td>
-<td align="left"><code>du -h --max-depth=1 dir | sort -rh | head</code></td>
-<td align="left">逐层下钻</td>
-<td align="left">定位到具体文件</td>
-</tr>
-</tbody></table>
-<blockquote>
-<p><strong>注意</strong>：<code>df</code> 看的是文件系统层（块使用），<code>du</code> 看的是文件层（目录遍历）——两者不一致很常见，原因见 7.3。</p>
-</blockquote>
-<h4 id="6-1-2-lsof-stat：文件句柄与属性"><a href="#6-1-2-lsof-stat：文件句柄与属性" class="headerlink" title="6.1.2 lsof &#x2F; stat：文件句柄与属性"></a>6.1.2 <code>lsof</code> &#x2F; <code>stat</code>：文件句柄与属性</h4><table>
+<h2 id="6-磁盘排查"><a href="#6-磁盘排查" class="headerlink" title="6. 磁盘排查"></a>6. 磁盘排查</h2><h3 id="6-1-常用选项清单"><a href="#6-1-常用选项清单" class="headerlink" title="6.1 常用选项清单"></a>6.1 常用选项清单</h3><h4 id="6-1-1-lsof-stat：文件句柄与属性"><a href="#6-1-1-lsof-stat：文件句柄与属性" class="headerlink" title="6.1.1 lsof &#x2F; stat：文件句柄与属性"></a>6.1.1 <code>lsof</code> &#x2F; <code>stat</code>：文件句柄与属性</h4><table>
 <thead>
 <tr>
 <th align="left">命令</th>
@@ -2231,7 +1871,7 @@
 <td align="left">批量列出 mtime</td>
 </tr>
 </tbody></table>
-<h4 id="6-1-3-truncate：清空文件"><a href="#6-1-3-truncate：清空文件" class="headerlink" title="6.1.3 truncate：清空文件"></a>6.1.3 <code>truncate</code>：清空文件</h4><table>
+<h4 id="6-1-2-truncate：清空文件"><a href="#6-1-2-truncate：清空文件" class="headerlink" title="6.1.2 truncate：清空文件"></a>6.1.2 <code>truncate</code>：清空文件</h4><table>
 <thead>
 <tr>
 <th align="left">命令</th>
@@ -2252,35 +1892,6 @@
 <figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 1. 查看磁盘使用情况</span></span><br><span class="line"><span class="built_in">df</span> -hT</span><br><span class="line"><span class="comment"># /dev/sda1 已使用 95%</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 2. 定位大目录</span></span><br><span class="line"><span class="built_in">du</span> -sh /* 2&gt;/dev/null | <span class="built_in">sort</span> -rh | <span class="built_in">head</span> -10</span><br><span class="line"><span class="comment"># /var 占用 80G</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 3. 继续深入</span></span><br><span class="line"><span class="built_in">du</span> -h --max-depth=1 /var 2&gt;/dev/null | <span class="built_in">sort</span> -rh | <span class="built_in">head</span></span><br><span class="line"><span class="comment"># /var/log 占用 70G</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 4. 查看具体文件</span></span><br><span class="line"><span class="built_in">ls</span> -lht /var/log</span><br><span class="line"><span class="comment"># 发现 messages 和 nginx/access.log 文件异常大</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 5. 检查是否有已删除文件未释放空间</span></span><br><span class="line">lsof +L1 | grep deleted</span><br><span class="line"><span class="comment"># 发现某个进程仍占用已删除的日志文件，导致空间未释放</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 6. 临时处理：清空日志文件或重启对应进程</span></span><br><span class="line"><span class="built_in">truncate</span> -s 0 /var/log/nginx/access.log</span><br><span class="line"><span class="comment"># 对于被删除未释放的文件，可重启占用进程或 kill -USR1 让 nginx 重新打开日志</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 7. 修复 logrotate 配置</span></span><br><span class="line"><span class="built_in">cat</span> /etc/logrotate.d/nginx</span><br><span class="line">logrotate -d /etc/logrotate.d/nginx   <span class="comment"># 调试模式，只打印不执行</span></span><br><span class="line">logrotate -f /etc/logrotate.d/nginx   <span class="comment"># 强制执行一次</span></span><br></pre></td></tr></table></figure>
 
 <p><strong>处理结果</strong>：日志文件被 logrotate 正常切割，磁盘使用率降至 60%，并配置了告警阈值。</p>
-<h3 id="6-3-深挖：df-和-du-对不上账的三种原因"><a href="#6-3-深挖：df-和-du-对不上账的三种原因" class="headerlink" title="6.3 深挖：df 和 du 对不上账的三种原因"></a>6.3 深挖：<code>df</code> 和 <code>du</code> 对不上账的三种原因</h3><p>排查磁盘时最常见的困惑是「<code>du -sh</code> 加起来才 40G，<code>df</code> 却说用了 90G」。原因就三类：</p>
-<table>
-<thead>
-<tr>
-<th align="left">现象</th>
-<th align="left">机制</th>
-<th align="left">处理</th>
-</tr>
-</thead>
-<tbody><tr>
-<td align="left">有进程还开着<strong>已删除</strong>的文件</td>
-<td align="left">Linux 文件在最后一个引用关闭前不释放块（inode 链接数为 0 但 fd 仍存在）</td>
-<td align="left"><code>lsof +L1</code> 找到进程 → 重启进程 &#x2F; <code>truncate -s 0 /proc/&lt;pid&gt;/fd/&lt;fd&gt;</code></td>
-</tr>
-<tr>
-<td align="left">文件系统<strong>保留块</strong></td>
-<td align="left">ext4 默认给 root 保留 5%（<code>tune2fs -m</code>）</td>
-<td align="left"><code>tune2fs -l /dev/sda1 | grep -i reserved</code> 查看</td>
-</tr>
-<tr>
-<td align="left">目录被<strong>挂载覆盖</strong></td>
-<td align="left">有数据写进了覆盖隐藏的目录，挂载点下的原始数据不可见</td>
-<td align="left"><code>umount</code> 后能看到，或 <code>findmnt</code> 排查嵌套挂载</td>
-</tr>
-</tbody></table>
-<h3 id="6-4-动手验证：亲手复现「删除文件后空间不释放」"><a href="#6-4-动手验证：亲手复现「删除文件后空间不释放」" class="headerlink" title="6.4 动手验证：亲手复现「删除文件后空间不释放」"></a>6.4 动手验证：亲手复现「删除文件后空间不释放」</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 1. 造一个 500M 的文件</span></span><br><span class="line">fallocate -l 500M /tmp/leak.img</span><br><span class="line"><span class="built_in">df</span> -h /tmp | <span class="built_in">tail</span> -1          <span class="comment"># 记下已用空间</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 2. 用进程打开它，然后删除</span></span><br><span class="line"><span class="built_in">tail</span> -f /tmp/leak.img &amp;        <span class="comment"># tail 持有 fd</span></span><br><span class="line">TPID=$!</span><br><span class="line"><span class="built_in">rm</span> -f /tmp/leak.img</span><br><span class="line"></span><br><span class="line"><span class="comment"># 3. 观察：ls 已经看不到了，但空间没释放</span></span><br><span class="line"><span class="built_in">ls</span> -l /tmp/leak.img            <span class="comment"># No such file</span></span><br><span class="line"><span class="built_in">df</span> -h /tmp | <span class="built_in">tail</span> -1           <span class="comment"># 已用空间不变</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 4. 用 lsof 找出元凶</span></span><br><span class="line">lsof +L1 | grep leak           <span class="comment"># 能看到 tail 进程 + &quot;(deleted)&quot;</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 5. 释放空间并清理</span></span><br><span class="line"><span class="built_in">kill</span> <span class="variable">$TPID</span>                     <span class="comment"># 关闭 fd，空间立即释放</span></span><br><span class="line"><span class="built_in">df</span> -h /tmp | <span class="built_in">tail</span> -1</span><br></pre></td></tr></table></figure>
-
-<p><strong>判定标准</strong>：<code>lsof +L1</code> 能列出 <code>(deleted)</code> 文件即命中；<code>kill</code> 掉持有进程后 <code>df</code> 立即回落。生产上清理这类文件**不要用 <code>rm</code>**（已经删过了），要么重启进程，要么 <code>truncate -s 0 /proc/&lt;pid&gt;/fd/&lt;fd&gt;</code>。</p>
-<hr>
 <h2 id="7-进程与服务管理"><a href="#7-进程与服务管理" class="headerlink" title="7. 进程与服务管理"></a>7. 进程与服务管理</h2><h3 id="7-1-常用选项清单"><a href="#7-1-常用选项清单" class="headerlink" title="7.1 常用选项清单"></a>7.1 常用选项清单</h3><h4 id="7-1-1-ps-pstree-pgrep：进程查看"><a href="#7-1-1-ps-pstree-pgrep：进程查看" class="headerlink" title="7.1.1 ps &#x2F; pstree &#x2F; pgrep：进程查看"></a>7.1.1 <code>ps</code> &#x2F; <code>pstree</code> &#x2F; <code>pgrep</code>：进程查看</h4><table>
 <thead>
 <tr>
@@ -2584,10 +2195,6 @@
 <blockquote>
 <p><strong>深挖一层</strong>：worker 死于 <code>signal 9</code> 有两种来源——OOM Killer（查 <code>dmesg -T | grep -i oom</code>）或 <code>pm.max_children</code> 这类自身限额。前者是内存真的不够，后者是配置的并发上限，处理方向完全不同。</p>
 </blockquote>
-<h3 id="7-3-动手验证：后台任务、作业控制与探活"><a href="#7-3-动手验证：后台任务、作业控制与探活" class="headerlink" title="7.3 动手验证：后台任务、作业控制与探活"></a>7.3 动手验证：后台任务、作业控制与探活</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 1. 起一个后台任务</span></span><br><span class="line"><span class="built_in">sleep</span> 300 &amp;</span><br><span class="line">JOB=$!</span><br><span class="line"><span class="built_in">jobs</span> -l                       <span class="comment"># 看到作业号和 PID</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 2. 探活：kill -0 不发信号，只测存在性</span></span><br><span class="line"><span class="built_in">kill</span> -0 <span class="variable">$JOB</span> &amp;&amp; <span class="built_in">echo</span> <span class="string">&quot;alive&quot;</span></span><br><span class="line"><span class="built_in">echo</span> $?                       <span class="comment"># 0 = 存在</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 3. 转成&quot;脱离终端&quot;：先 Ctrl-Z 暂停 → bg 转后台 → disown 移除</span></span><br><span class="line"><span class="built_in">disown</span> -h <span class="variable">$JOB</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 4. 优雅终止</span></span><br><span class="line"><span class="built_in">kill</span> -15 <span class="variable">$JOB</span></span><br><span class="line"><span class="built_in">sleep</span> 1</span><br><span class="line"><span class="built_in">kill</span> -0 <span class="variable">$JOB</span> 2&gt;/dev/null || <span class="built_in">echo</span> <span class="string">&quot;gone&quot;</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 5. 看进程树，理解服务由谁拉起</span></span><br><span class="line">pstree -p $$ | <span class="built_in">head</span> -5</span><br></pre></td></tr></table></figure>
-
-<p><strong>判定标准</strong>：<code>kill -0</code> 对存在的进程返回 0、对已退出进程返回非 0——这是所有进程守护脚本的基础。<code>jobs</code> 只显示<strong>当前 shell 的</strong>作业，换个终端就看不到了，这也是为什么生产任务要么进 systemd、要么用 <code>tmux</code>&#x2F;<code>nohup</code>。</p>
-<hr>
 <h2 id="8-网络排查基础"><a href="#8-网络排查基础" class="headerlink" title="8. 网络排查基础"></a>8. 网络排查基础</h2><p>网络排查的顺序：<strong>本机 → 链路 → 端口 → 应用</strong>。域名解析正常不代表服务正常，<code>curl</code> 能通不代表防火墙没拦——每一层都要有证据。</p>
 <pre class="mermaid">graph TD
     Q[Cannot Access Service] --> A[curl -Iv: client side ok?]
@@ -3017,37 +2624,6 @@
 <blockquote>
 <p><strong>TIME_WAIT 不是故障，是协议在保证可靠性</strong>。作为后端，你该关注的是 <strong>CLOSE_WAIT 高 → 自己的代码漏关了连接</strong>，这是真正的 BUG。TIME_WAIT 高 → 说明你的服务短连接过多，方向是<strong>上连接池&#x2F;长连接</strong>，而不是去改内核参数（那是运维的活）。</p>
 </blockquote>
-<h3 id="8-4-动手验证：抓一次完整的-TCP-握手与挥手"><a href="#8-4-动手验证：抓一次完整的-TCP-握手与挥手" class="headerlink" title="8.4 动手验证：抓一次完整的 TCP 握手与挥手"></a>8.4 动手验证：抓一次完整的 TCP 握手与挥手</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 1. 本地起一个监听（用 nc，用完即关）</span></span><br><span class="line">nc -lk 9000 &amp;</span><br><span class="line"></span><br><span class="line"><span class="comment"># 2. 另开一段：探测端口 + 发起连接</span></span><br><span class="line">nc -zv 127.0.0.1 9000</span><br><span class="line">ss -tnp | grep 9000</span><br><span class="line"></span><br><span class="line"><span class="comment"># 3. 抓包看握手（-c 10 抓够就走，-nn 不解析）</span></span><br><span class="line"><span class="built_in">timeout</span> 5 tcpdump -i lo0 -nn <span class="string">&#x27;tcp port 9000&#x27;</span> -c 10 &amp;</span><br><span class="line"><span class="built_in">sleep</span> 1</span><br><span class="line"><span class="built_in">echo</span> <span class="string">&quot;hello&quot;</span> | nc -w1 127.0.0.1 9000</span><br><span class="line"></span><br><span class="line"><span class="comment"># 4. 观察连接状态（TIME_WAIT 会出现几秒）</span></span><br><span class="line">ss -tan | grep 9000</span><br><span class="line"></span><br><span class="line"><span class="comment"># 5. 清理</span></span><br><span class="line">pkill -f <span class="string">&quot;nc -lk 9000&quot;</span></span><br></pre></td></tr></table></figure>
-
-<p><strong>预期观察点与判定标准</strong>：</p>
-<table>
-<thead>
-<tr>
-<th align="left">观察点</th>
-<th align="left">说明</th>
-</tr>
-</thead>
-<tbody><tr>
-<td align="left"><code>tcpdump</code> 输出 <code>Flags [S]</code> → <code>[S.]</code> → <code>[.]</code></td>
-<td align="left">三次握手：SYN → SYN+ACK → ACK</td>
-</tr>
-<tr>
-<td align="left">结束时 <code>Flags [F.]</code> 成对出现</td>
-<td align="left">四次挥手（FIN+ACK 常合并显示）</td>
-</tr>
-<tr>
-<td align="left"><code>ss -tan</code> 出现 <code>TIME_WAIT</code></td>
-<td align="left">主动关闭方进入，约 60 秒后消失</td>
-</tr>
-<tr>
-<td align="left"><code>nc -z</code> 返回 <code>succeeded</code></td>
-<td align="left">端口连通判定</td>
-</tr>
-</tbody></table>
-<blockquote>
-<p>macOS 上回环网卡是 <code>lo0</code>，Linux 上是 <code>lo</code>——抓包命令的网卡名要按平台换。</p>
-</blockquote>
-<hr>
 
       
     </div>
@@ -3350,14 +2926,14 @@
       <i class="fa fa-chart-line"></i>
     </span>
       <span>Word count total: </span>
-    <span title="Word count total">365k</span>
+    <span title="Word count total">362k</span>
   </span>
   <span class="post-meta-item">
     <span class="post-meta-item-icon">
       <i class="fa fa-coffee"></i>
     </span>
       <span>Reading time total &asymp;</span>
-    <span title="Reading time total">22:07</span>
+    <span title="Reading time total">21:57</span>
   </span>
 </div>
   <div class="powered-by">Powered by <span class="exturl" data-url="aHR0cHM6Ly9oZXhvLmlv">Hexo</span> & <span class="exturl" data-url="aHR0cHM6Ly90aGVtZS1uZXh0LmpzLm9yZw==">NexT.Gemini</span>
