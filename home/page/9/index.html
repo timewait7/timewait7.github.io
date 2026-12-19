@@ -262,6 +262,836 @@
   
 
   <article itemscope itemtype="http://schema.org/Article" class="post-content" lang="">
+    <link itemprop="mainEntityOfPage" href="http://timewait7.github.io/post/63c21b5b.html">
+
+    <span hidden itemprop="author" itemscope itemtype="http://schema.org/Person">
+      <meta itemprop="image" content="/images/avatar.gif">
+      <meta itemprop="name" content="">
+    </span>
+
+    <span hidden itemprop="publisher" itemscope itemtype="http://schema.org/Organization">
+      <meta itemprop="name" content="知行栈">
+      <meta itemprop="description" content="">
+    </span>
+
+    <span hidden itemprop="post" itemscope itemtype="http://schema.org/CreativeWork">
+      <meta itemprop="name" content=" | 知行栈">
+      <meta itemprop="description" content="">
+    </span>
+      <header class="post-header">
+        <h2 class="post-title" itemprop="name headline">
+          <a href="/post/63c21b5b.html" class="post-title-link" itemprop="url">Redis 复制、哨兵与 Cluster</a>
+        </h2>
+
+        <div class="post-meta-container">
+          <div class="post-meta">
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-calendar"></i>
+      </span>
+      <span class="post-meta-item-text">Posted on</span>
+
+      <time title="Created: 2026-12-06 09:00:00" itemprop="dateCreated datePublished" datetime="2026-12-06T09:00:00+08:00">2026-12-06</time>
+    </span>
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-folder"></i>
+      </span>
+      <span class="post-meta-item-text">In</span>
+        <span itemprop="about" itemscope itemtype="http://schema.org/Thing">
+          <a href="/categories/%E6%95%B0%E6%8D%AE%E5%AD%98%E5%82%A8/" itemprop="url" rel="index"><span itemprop="name">数据存储</span></a>
+        </span>
+    </span>
+
+  
+    <span class="post-meta-break"></span>
+    <span class="post-meta-item" title="Word count in article">
+      <span class="post-meta-item-icon">
+        <i class="far fa-file-word"></i>
+      </span>
+      <span class="post-meta-item-text">Word count in article: </span>
+      <span>3.2k</span>
+    </span>
+    <span class="post-meta-item" title="Reading time">
+      <span class="post-meta-item-icon">
+        <i class="far fa-clock"></i>
+      </span>
+      <span class="post-meta-item-text">Reading time &asymp;</span>
+      <span>11 mins.</span>
+    </span>
+</div>
+
+        </div>
+      </header>
+
+    
+    
+    
+    <div class="post-body" itemprop="articleBody">
+          <h2 id="1-复制：全量同步与部分重同步"><a href="#1-复制：全量同步与部分重同步" class="headerlink" title="1. 复制：全量同步与部分重同步"></a>1. 复制：全量同步与部分重同步</h2><h3 id="1-1-PSYNC-的流程"><a href="#1-1-PSYNC-的流程" class="headerlink" title="1.1 PSYNC 的流程"></a>1.1 <code>PSYNC</code> 的流程</h3><pre class="mermaid">sequenceDiagram
+    participant S as Replica
+    participant M as Master
+    S->>M: PSYNC ? -1（首次连接）
+    M-->>S: FULLRESYNC replid offset
+    M->>M: BGSAVE 生成 RDB
+    M-->>S: RDB 文件
+    M-->>S: 期间的写命令（repl buffer）
+    S->>S: 加载 RDB + 重放缓冲
+    S->>M: PSYNC replid offset（断线重连）
+    M-->>S: CONTINUE（增量，不传 RDB）</pre>
+
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th>结果</th>
+<th>代价</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>首次连接</td>
+<td><code>FULLRESYNC</code>：传整个 RDB</td>
+<td>与数据量成正比</td>
+</tr>
+<tr>
+<td>短暂断线后重连</td>
+<td><code>CONTINUE</code>：只补 offset 之后的命令</td>
+<td>极小</td>
+</tr>
+<tr>
+<td>断线太久（超出 backlog）</td>
+<td>又变成全量</td>
+<td>大</td>
+</tr>
+</tbody></table>
+<h3 id="1-2-实测：全量同步与部分重同步"><a href="#1-2-实测：全量同步与部分重同步" class="headerlink" title="1.2 实测：全量同步与部分重同步"></a>1.2 实测：全量同步与部分重同步</h3><p>搭一主一从（<code>--replicaof r-master 6379</code>），写入 10000 个 key：</p>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>主库</th>
+<th>从库</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>role</td>
+<td>master</td>
+<td>slave</td>
+</tr>
+<tr>
+<td>connected_slaves</td>
+<td>1</td>
+<td>—</td>
+</tr>
+<tr>
+<td><code>master_link_status</code></td>
+<td>—</td>
+<td><strong>up</strong></td>
+</tr>
+<tr>
+<td>dbsize</td>
+<td>10,000</td>
+<td><strong>10,000</strong></td>
+</tr>
+<tr>
+<td><code>master_repl_offset</code></td>
+<td>535,669</td>
+<td>535,669（<code>slave_repl_offset</code>）</td>
+</tr>
+<tr>
+<td><code>sync_full</code> &#x2F; <code>sync_partial_ok</code></td>
+<td><strong>1 &#x2F; 0</strong></td>
+<td>—</td>
+</tr>
+</tbody></table>
+<p><strong>offset 相等就代表追平</strong>——这是比 <code>lag</code> 更硬的判据（<code>lag</code> 是秒级粒度，offset 是字节级）。</p>
+<p>然后重启从库，观察重连行为：</p>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>重启前</th>
+<th>重启后</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>sync_full</code></td>
+<td>1</td>
+<td><strong>1</strong>（没增加）</td>
+</tr>
+<tr>
+<td><code>sync_partial_ok</code></td>
+<td>0</td>
+<td><strong>1</strong></td>
+</tr>
+<tr>
+<td>链路恢复耗时</td>
+<td>—</td>
+<td><strong>0.31 s</strong></td>
+</tr>
+<tr>
+<td>从库数据</td>
+<td>10,000</td>
+<td>10,000（无损）</td>
+</tr>
+</tbody></table>
+<p><strong>结论</strong>：短时间断线走的是部分重同步，没有重新传 RDB。这依赖 <code>repl-backlog-size</code>（默认 1 MB）能覆盖断线期间的写入量——如果你的写入很猛、断线又久，backlog 撑不住就会退化成全量同步。</p>
+<h3 id="1-3-复制延迟的三种来源"><a href="#1-3-复制延迟的三种来源" class="headerlink" title="1.3 复制延迟的三种来源"></a>1.3 复制延迟的三种来源</h3><table>
+<thead>
+<tr>
+<th>来源</th>
+<th>表现</th>
+<th>处理</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>网络</td>
+<td><code>master_link_status</code> 抖动、offset 差距波动</td>
+<td>同机房部署</td>
+</tr>
+<tr>
+<td>从库负载</td>
+<td>从库在跑 <code>BGSAVE</code>&#x2F;大查询</td>
+<td>持久化放到专用从库（⑦）</td>
+</tr>
+<tr>
+<td>主库写入过猛</td>
+<td>offset 持续落后</td>
+<td>分批写、限流</td>
+</tr>
+</tbody></table>
+<h2 id="2-哨兵：把「主从」变成「高可用」"><a href="#2-哨兵：把「主从」变成「高可用」" class="headerlink" title="2. 哨兵：把「主从」变成「高可用」"></a>2. 哨兵：把「主从」变成「高可用」</h2><h3 id="2-1-判定与投票"><a href="#2-1-判定与投票" class="headerlink" title="2.1 判定与投票"></a>2.1 判定与投票</h3><pre class="mermaid">flowchart TD
+    A["Sentinel 每秒 PING master"] --> B{"超时 > down-after?"}
+    B -- yes --> C["主观下线 s-down"]
+    C --> D{"quorum 个哨兵&lt;br/>都认为下线?"}
+    D -- yes --> E["客观下线 o-down"]
+    E --> F["选 leader 哨兵"]
+    F --> G["提升某个 replica"]
+    G --> H["其余 replica 改指向新主"]
+    H --> I["通知客户端（新地址）"]</pre>
+
+<h3 id="2-2-实测：3-哨兵，3-33-秒完成切换"><a href="#2-2-实测：3-哨兵，3-33-秒完成切换" class="headerlink" title="2.2 实测：3 哨兵，3.33 秒完成切换"></a>2.2 实测：3 哨兵，3.33 秒完成切换</h3><p>配置：<code>quorum 2</code>、<code>down-after-milliseconds 2000</code>、<code>failover-timeout 10000</code>，3 个哨兵 + 1 主 1 从。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 3 个哨兵的配置（用 IP，原因见 2.3）</span></span><br><span class="line">sentinel monitor mymaster 172.19.0.2 6379 2</span><br><span class="line">sentinel down-after-milliseconds mymaster 2000</span><br><span class="line">sentinel failover-timeout mymaster 10000</span><br></pre></td></tr></table></figure>
+
+<p>实测流程：</p>
+<table>
+<thead>
+<tr>
+<th>步骤</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>3 个哨兵都认到 master</td>
+<td><code>SENTINEL get-master-addr-by-name mymaster</code> → 172.19.0.2</td>
+</tr>
+<tr>
+<td>已知副本数</td>
+<td>1</td>
+</tr>
+<tr>
+<td><code>kill -9</code> 主库</td>
+<td>—</td>
+</tr>
+<tr>
+<td><strong>哨兵确认新主</strong></td>
+<td><strong>3.33 s</strong>，新主 172.19.0.3</td>
+</tr>
+<tr>
+<td>从库角色</td>
+<td><code>role:master</code></td>
+</tr>
+<tr>
+<td>写入新主</td>
+<td><code>OK</code></td>
+</tr>
+</tbody></table>
+<p><strong>3.33 秒是怎么来的</strong>：<code>down-after = 2000ms</code> 判定主观下线 + quorum 内互相确认 + 选举 leader + 提升从库 + 通知其余节点。想更快就把 <code>down-after</code> 调小，但误判风险上升（网络抖动 1 秒就被判死，代价是一次不必要的切换）。</p>
+<h3 id="2-3-一个真实的坑：哨兵启动时解析不了主机名"><a href="#2-3-一个真实的坑：哨兵启动时解析不了主机名" class="headerlink" title="2.3 一个真实的坑：哨兵启动时解析不了主机名"></a>2.3 一个真实的坑：哨兵启动时解析不了主机名</h3><p>第一次我用容器名配置：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">sentinel monitor mymaster r-master 6379 2</span><br></pre></td></tr></table></figure>
+
+<p>哨兵直接启动失败：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">*** FATAL CONFIG FILE ERROR ***</span><br><span class="line">&gt;&gt;&gt; &#x27;sentinel monitor mymaster r-master 6379 2&#x27;</span><br><span class="line">Can&#x27;t resolve instance hostname.</span><br></pre></td></tr></table></figure>
+
+<p><strong>原因</strong>：哨兵在解析配置时就要解析主机名，此时容器的 DNS 可能还没就绪。改成 IP 后立刻正常。</p>
+<p><strong>生产建议</strong>：哨兵配置里用 IP 或「启动时就一定能解析的域名」，不要依赖容器编排的动态名称。</p>
+<h3 id="2-4-哨兵的三个参数"><a href="#2-4-哨兵的三个参数" class="headerlink" title="2.4 哨兵的三个参数"></a>2.4 哨兵的三个参数</h3><table>
+<thead>
+<tr>
+<th>参数</th>
+<th>本文设置</th>
+<th>生产建议</th>
+<th>作用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>quorum</code></td>
+<td>2</td>
+<td>哨兵数&#x2F;2 + 1</td>
+<td>多少个哨兵认为下线才算「客观下线」</td>
+</tr>
+<tr>
+<td><code>down-after-milliseconds</code></td>
+<td>2000</td>
+<td>5000~30000</td>
+<td>判定主观下线的超时</td>
+</tr>
+<tr>
+<td><code>failover-timeout</code></td>
+<td>10000</td>
+<td>60000+</td>
+<td>切换失败后的重试间隔与总超时</td>
+</tr>
+<tr>
+<td><code>parallel-syncs</code></td>
+<td>1</td>
+<td>1~2</td>
+<td>同时向新主同步的从库数</td>
+</tr>
+</tbody></table>
+<h2 id="3-Cluster：16384-个槽"><a href="#3-Cluster：16384-个槽" class="headerlink" title="3. Cluster：16384 个槽"></a>3. Cluster：16384 个槽</h2><h3 id="3-1-槽与重定向"><a href="#3-1-槽与重定向" class="headerlink" title="3.1 槽与重定向"></a>3.1 槽与重定向</h3><pre class="mermaid">flowchart LR
+    C["Client"] -->|"GET user:1"| N1["Node A&lt;br/>slots 0-5460"]
+    N1 -.->|"MOVED 10778 172.19.0.7"| C
+    C -->|"retry"| N2["Node B&lt;br/>slots 5461-10922&lt;br/>owns 10778"]
+    N2 --> R["value"]</pre>
+
+<h3 id="3-2-实测：3-主-3-从"><a href="#3-2-实测：3-主-3-从" class="headerlink" title="3.2 实测：3 主 3 从"></a>3.2 实测：3 主 3 从</h3><p>用 6 个节点建集群（<code>--cluster-replicas 1</code>）：</p>
+<table>
+<thead>
+<tr>
+<th>节点</th>
+<th>角色</th>
+<th>槽</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>172.19.0.2</td>
+<td>master</td>
+<td>0-5460</td>
+</tr>
+<tr>
+<td>172.19.0.7</td>
+<td>master</td>
+<td>5461-10922</td>
+</tr>
+<tr>
+<td>172.19.0.8</td>
+<td>master</td>
+<td>10923-16383</td>
+</tr>
+<tr>
+<td>172.19.0.9 &#x2F; .10 &#x2F; .11</td>
+<td>slave</td>
+<td>—</td>
+</tr>
+</tbody></table>
+<p><code>CLUSTER INFO</code> 实测：<code>cluster_state:ok</code>、<code>cluster_slots_assigned:16384</code>、<code>cluster_known_nodes:6</code>、<code>cluster_size:3</code>。</p>
+<p><strong>重定向实测</strong>：在错误的节点上写入：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># user:1 的槽是 10778，属于 172.19.0.7，但我在 172.19.0.2 上写</span></span><br><span class="line">docker <span class="built_in">exec</span> r-c1 redis-cli SET user:1 alice</span><br><span class="line"><span class="comment"># -&gt; MOVED 10778 172.19.0.7:6379</span></span><br></pre></td></tr></table></figure>
+
+<p>用 <code>-c</code> 参数（自动跟随重定向）：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">docker <span class="built_in">exec</span> r-c2 redis-cli -c SET user:1 alice2   <span class="comment"># OK</span></span><br><span class="line">docker <span class="built_in">exec</span> r-c2 redis-cli -c GET user:1          <span class="comment"># alice2</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>跨槽操作实测</strong>：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">docker <span class="built_in">exec</span> r-c1 redis-cli CLUSTER KEYSLOT user:1   <span class="comment"># 10778</span></span><br><span class="line">docker <span class="built_in">exec</span> r-c1 redis-cli CLUSTER KEYSLOT user:2   <span class="comment"># 6777</span></span><br><span class="line">docker <span class="built_in">exec</span> r-c1 redis-cli -c MGET user:1 user:2</span><br><span class="line"><span class="comment"># -&gt; CROSSSLOT Keys in request don&#x27;t hash to the same slot</span></span><br></pre></td></tr></table></figure>
+
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>单 key 操作</td>
+<td>自动重定向</td>
+</tr>
+<tr>
+<td>跨槽 <code>MGET</code> &#x2F; <code>MSET</code></td>
+<td><strong>CROSSSLOT 错误</strong></td>
+</tr>
+<tr>
+<td>跨槽 Lua（⑥ 实测）</td>
+<td><strong>CROSSSLOT 错误</strong></td>
+</tr>
+<tr>
+<td>需要跨槽</td>
+<td>用 <code>&#123;&#125;</code> hash tag，或应用侧拆分</td>
+</tr>
+</tbody></table>
+<h3 id="3-3-实测：Cluster-故障转移-6-9-秒"><a href="#3-3-实测：Cluster-故障转移-6-9-秒" class="headerlink" title="3.3 实测：Cluster 故障转移 6.9 秒"></a>3.3 实测：Cluster 故障转移 6.9 秒</h3><p>杀掉持有 <code>5461-10922</code> 的主节点（<code>--cluster-node-timeout 5000</code>）：</p>
+<table>
+<thead>
+<tr>
+<th>指标</th>
+<th>实测</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>从库被提升为新主</td>
+<td><strong>6.9 s</strong></td>
+</tr>
+<tr>
+<td>集群状态</td>
+<td>回到 <code>cluster_state:ok</code></td>
+</tr>
+<tr>
+<td>槽覆盖</td>
+<td>16384 全部 ok</td>
+</tr>
+<tr>
+<td>写入</td>
+<td><code>OK</code></td>
+</tr>
+</tbody></table>
+<p><strong>为什么比哨兵慢</strong>：Cluster 的故障判定依赖 <code>cluster-node-timeout</code>（本文 5 秒）+ gossip 传播 + 选举，天然比「哨兵专门盯一个主」慢一截。</p>
+<pre class="mermaid">flowchart LR
+    A["master killed"] --> B["node-timeout 5s&lt;br/>mark pfail"]
+    B --> C["gossip: majority fail"]
+    C --> D["replica election"]
+    D --> E["promote + take slots&lt;br/>6.9s total"]
+    E --> F["cluster_state ok"]</pre>
+
+<h3 id="3-4-三种高可用方案对比"><a href="#3-4-三种高可用方案对比" class="headerlink" title="3.4 三种高可用方案对比"></a>3.4 三种高可用方案对比</h3><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>主从（手工切换）</th>
+<th>哨兵</th>
+<th>Cluster</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>自动故障转移</td>
+<td>❌</td>
+<td>✅ 3.33 s（本文）</td>
+<td>✅ 6.9 s（本文）</td>
+</tr>
+<tr>
+<td>分片能力</td>
+<td>❌</td>
+<td>❌</td>
+<td>✅ 16384 槽</td>
+</tr>
+<tr>
+<td>客户端复杂度</td>
+<td>低</td>
+<td>中（要问哨兵要地址）</td>
+<td>高（要处理 MOVED&#x2F;ASK）</td>
+</tr>
+<tr>
+<td>多 key 操作</td>
+<td>随意</td>
+<td>随意</td>
+<td>受槽限制</td>
+</tr>
+<tr>
+<td>适用数据量</td>
+<td>单机内存内</td>
+<td>单机内存内</td>
+<td>超过单机内存</td>
+</tr>
+<tr>
+<td>运维复杂度</td>
+<td>低</td>
+<td>中</td>
+<td>高</td>
+</tr>
+</tbody></table>
+<p><strong>选型顺序</strong>：主从 → 哨兵 → Cluster。只有当<strong>数据量超过单机内存</strong>时才该上 Cluster——很多人为了「高可用」直接上 Cluster，结果是给自己加了一堆槽限制。</p>
+<h2 id="4-一致性代价"><a href="#4-一致性代价" class="headerlink" title="4. 一致性代价"></a>4. 一致性代价</h2><h3 id="4-1-异步复制的丢失窗口"><a href="#4-1-异步复制的丢失窗口" class="headerlink" title="4.1 异步复制的丢失窗口"></a>4.1 异步复制的丢失窗口</h3><p>Redis 复制是<strong>异步</strong>的：主库写完就回客户端，不等从库确认。所以：</p>
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th>会丢什么</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>主库宕机，从库未收到最后 N 条</td>
+<td>丢掉这 N 条（N 由网络与负载决定）</td>
+</tr>
+<tr>
+<td>主库磁盘坏 + AOF 也没了</td>
+<td>丢到上次 RDB&#x2F;AOF</td>
+</tr>
+<tr>
+<td>切换后旧主恢复</td>
+<td>旧主上的数据可能被丢弃（新主成为权威）</td>
+</tr>
+</tbody></table>
+<p><strong>缓解手段</strong>：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 至少 1 个从库在线才允许写（牺牲可用性换一致性）</span></span><br><span class="line">min-replicas-to-write 1</span><br><span class="line">min-replicas-max-lag 10</span><br></pre></td></tr></table></figure>
+
+<p>代价很直接：从库全挂时主库会拒绝写入。<strong>这是「可用性 vs 一致性」的显式选择</strong>，不是免费的。</p>
+<h3 id="4-2-切换瞬间会丢锁（⑪-的伏笔）"><a href="#4-2-切换瞬间会丢锁（⑪-的伏笔）" class="headerlink" title="4.2 切换瞬间会丢锁（⑪ 的伏笔）"></a>4.2 切换瞬间会丢锁（⑪ 的伏笔）</h3><p>一个具体的连锁反应：</p>
+<ol>
+<li>客户端 A 用 <code>SET lock:order 1 NX PX 30000</code> 拿到了锁（写在主库）；</li>
+<li>主库在把这条命令同步给从库前宕机；</li>
+<li>哨兵把从库提升为新主——<strong>这把锁不存在了</strong>；</li>
+<li>客户端 B 用同样的 key 加锁，成功。</li>
+</ol>
+<p>于是 A 和 B 同时认为自己持有锁。这就是 ⑪ 要讲的「RedLock 争议」的现实版。</p>
+<h2 id="5-单实例的三个上限"><a href="#5-单实例的三个上限" class="headerlink" title="5. 单实例的三个上限"></a>5. 单实例的三个上限</h2><pre class="mermaid">flowchart TD
+    A["Single Redis instance"] --> Q["QPS ceiling&lt;br/>~30 万 GET/s（本文）"]
+    A --> M["Memory ceiling&lt;br/>keys x per-key bytes"]
+    A --> C["Connection ceiling&lt;br/>maxclients 10000（实测）"]
+    Q --> S1["more clients != more QPS&lt;br/>only more latency"]
+    M --> S2["eviction / OOM / 碎片"]
+    C --> S3["Too many connections"]</pre>
+
+<h3 id="5-1-QPS：8-个连接就到顶了"><a href="#5-1-QPS：8-个连接就到顶了" class="headerlink" title="5.1 QPS：8 个连接就到顶了"></a>5.1 QPS：8 个连接就到顶了</h3><p>单实例、10 万 key 已预热、GET 压测：</p>
+<table>
+<thead>
+<tr>
+<th>并发连接</th>
+<th>QPS</th>
+<th>p50</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1</td>
+<td>32,916</td>
+<td>0.031 ms</td>
+</tr>
+<tr>
+<td>8</td>
+<td><strong>275,103</strong></td>
+<td>0.023 ms</td>
+</tr>
+<tr>
+<td>32</td>
+<td>310,078</td>
+<td>0.055 ms</td>
+</tr>
+<tr>
+<td>64</td>
+<td>322,581</td>
+<td>0.103 ms</td>
+</tr>
+<tr>
+<td>128</td>
+<td>328,947</td>
+<td><strong>0.199 ms</strong></td>
+</tr>
+</tbody></table>
+<p><strong>读法</strong>：</p>
+<ol>
+<li><strong>8 个连接就把单核吃满了</strong>（27.5 万 rps）；</li>
+<li>从 8 加到 128，QPS 只涨 19%，<strong>p50 涨了 8.6 倍</strong>；</li>
+<li>所以「加连接数」在单实例上不是扩容，是<strong>用延迟换一点点吞吐</strong>。</li>
+</ol>
+<blockquote>
+<p>这是 loopback 的数字，生产环境受网络与客户端影响会更低；但「拐点在个位数到几十个连接」这个结论是普适的——因为 Redis 执行命令只有一个线程。</p>
+</blockquote>
+<h3 id="5-2-内存：按-key-数算，不是按-value-大小算"><a href="#5-2-内存：按-key-数算，不是按-value-大小算" class="headerlink" title="5.2 内存：按 key 数算，不是按 value 大小算"></a>5.2 内存：按 key 数算，不是按 value 大小算</h3><p>实测（<code>MEMORY USAGE</code> 抽样）：</p>
+<table>
+<thead>
+<tr>
+<th>value 大小</th>
+<th>单 key 实际占用</th>
+<th>额外开销</th>
+<th>1 亿 key 估算</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>64 B</td>
+<td><strong>128 B</strong></td>
+<td>64 B</td>
+<td>11.9 GB</td>
+</tr>
+<tr>
+<td>1 KB</td>
+<td><strong>1,328 B</strong></td>
+<td>304 B</td>
+<td>123.7 GB</td>
+</tr>
+<tr>
+<td>10 KB</td>
+<td><strong>12,336 B</strong></td>
+<td>2,096 B</td>
+<td><strong>1,148.9 GB</strong></td>
+</tr>
+</tbody></table>
+<p>三个必须知道的点：</p>
+<ol>
+<li><strong>小 value 的开销占比最高</strong>（64B 的 value 实际占 128B，开销 100%）；</li>
+<li><strong>大 value 有 jemalloc size class 效应</strong>（10 KB → 12 KB 桶，多 20%）；</li>
+<li><strong>1 亿个 10 KB 的 key 要 1.1 TB 内存</strong>——这时候必须分片，不是为了 QPS。</li>
+</ol>
+<p>容量公式：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">需要内存 ≈ key 数 × (value 向上取整到 jemalloc size class + 64~300 B)</span><br><span class="line">再乘：副本数（主从）× 1.1~1.3（碎片与 fork 余量）</span><br></pre></td></tr></table></figure>
+
+<h3 id="5-3-连接数：10000-是默认上限"><a href="#5-3-连接数：10000-是默认上限" class="headerlink" title="5.3 连接数：10000 是默认上限"></a>5.3 连接数：10000 是默认上限</h3><table>
+<thead>
+<tr>
+<th>指标</th>
+<th>实测</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>maxclients</code></td>
+<td><strong>10000</strong></td>
+</tr>
+<tr>
+<td>单连接内存开销</td>
+<td>约几十 KB（输入&#x2F;输出缓冲 + 客户端结构）</td>
+</tr>
+</tbody></table>
+<p>10000 个连接 × 几十 KB 也是几百 MB，所以「连接数」既是限制也是内存成本。</p>
+<h3 id="5-4-该扩容的信号"><a href="#5-4-该扩容的信号" class="headerlink" title="5.4 该扩容的信号"></a>5.4 该扩容的信号</h3><table>
+<thead>
+<tr>
+<th>信号</th>
+<th>阈值</th>
+<th>该做什么</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>QPS 到拐点</td>
+<td>单实例 ~30 万（本文）</td>
+<td>加从库（读扩展）或分片</td>
+</tr>
+<tr>
+<td>内存接近上限</td>
+<td><code>used_memory &gt; maxmemory</code> 的 80%</td>
+<td>加内存、调淘汰、清理大 key</td>
+</tr>
+<tr>
+<td>淘汰持续发生</td>
+<td><code>evicted_keys</code> 持续增长</td>
+<td>先算真实容量（本文 1.2）</td>
+</tr>
+<tr>
+<td>单 key 过大</td>
+<td>&gt; 10 KB 或集合 &gt; 5000</td>
+<td>拆 key（③）</td>
+</tr>
+<tr>
+<td>fork 停顿明显</td>
+<td><code>rdb_last_fork_usec</code> 增长</td>
+<td>减小实例内存、把持久化挪到从库</td>
+</tr>
+<tr>
+<td>连接数接近上限</td>
+<td>接近 10000</td>
+<td>加连接池上限管理，或分实例</td>
+</tr>
+</tbody></table>
+<h2 id="6-分片：什么时候该上-Cluster"><a href="#6-分片：什么时候该上-Cluster" class="headerlink" title="6. 分片：什么时候该上 Cluster"></a>6. 分片：什么时候该上 Cluster</h2><h3 id="6-1-决策路径"><a href="#6-1-决策路径" class="headerlink" title="6.1 决策路径"></a>6.1 决策路径</h3><pre class="mermaid">flowchart TD
+    A["Capacity alert"] --> B{"CPU-bound?&lt;br/>QPS at knee"}
+    B -- yes --> C["Read scaling:&lt;br/>replicas + client routing"]
+    C --> D{" writes also hot?"}
+    D -- yes --> E["Sharding"]
+    B -- no --> F{"memory-bound?"}
+    F -- yes --> G{"can we shrink keys?&lt;br/>TTL / big key split"}
+    G -- yes --> H["Fix data model first"]
+    G -- no --> E
+    E --> I["Choose shard key,&lt;br/>then reshard plan"]</pre>
+
+<p><strong>判断顺序</strong>：先确认是 CPU 还是内存瓶颈 → 能靠读扩展&#x2F;数据治理解决就不分片 → 都不行才分片。</p>
+<h3 id="6-2-三种分片方式"><a href="#6-2-三种分片方式" class="headerlink" title="6.2 三种分片方式"></a>6.2 三种分片方式</h3><table>
+<thead>
+<tr>
+<th>方式</th>
+<th>扩容影响</th>
+<th>客户端复杂度</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>客户端分片（取模）</td>
+<td>换 N 就全量迁移</td>
+<td>高（业务自己算路由）</td>
+<td>早期、分片数固定</td>
+</tr>
+<tr>
+<td>代理分片（Codis&#x2F;Twemproxy）</td>
+<td>中</td>
+<td>低（客户端无感）</td>
+<td>已有代理层</td>
+</tr>
+<tr>
+<td><strong>Redis Cluster</strong></td>
+<td>槽迁移，可在线</td>
+<td>中（要处理 MOVED&#x2F;ASK）</td>
+<td>主流选择</td>
+</tr>
+</tbody></table>
+<h3 id="6-3-分片键：三个判据"><a href="#6-3-分片键：三个判据" class="headerlink" title="6.3 分片键：三个判据"></a>6.3 分片键：三个判据</h3><table>
+<thead>
+<tr>
+<th>判据</th>
+<th>好</th>
+<th>坏</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>均匀</td>
+<td>用户 ID 哈希</td>
+<td>状态、地区</td>
+</tr>
+<tr>
+<td>查询能定位单片</td>
+<td><code>user:&#123;id&#125;:profile</code></td>
+<td>只有 <code>SCAN</code> 类需求</td>
+</tr>
+<tr>
+<td>允许跨片？</td>
+<td>单 key 操作</td>
+<td>跨片 <code>MGET</code>&#x2F;Lua（⑥ 实测 <code>CROSSSLOT</code>）</td>
+</tr>
+</tbody></table>
+<p><strong>hash tag 是分片设计的一部分</strong>：<code>&#123;user:1&#125;:name</code> 与 <code>&#123;user:1&#125;:age</code> 会落到同一个槽（⑧ 实测：都是 10778），这是「同一实体的多字段需要原子操作」的前提。</p>
+<h3 id="6-4-分片的真实代价"><a href="#6-4-分片的真实代价" class="headerlink" title="6.4 分片的真实代价"></a>6.4 分片的真实代价</h3><table>
+<thead>
+<tr>
+<th>代价</th>
+<th>具体表现</th>
+<th>缓解</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>跨片操作</td>
+<td><code>MGET</code>&#x2F;Lua 报 <code>CROSSSLOT</code></td>
+<td>hash tag、应用侧拆分</td>
+</tr>
+<tr>
+<td>多一次重定向</td>
+<td>请求打错节点返回 <code>MOVED</code>，客户端重试</td>
+<td>Smart client 缓存槽映射</td>
+</tr>
+<tr>
+<td>运维复杂</td>
+<td>扩缩容、槽迁移、故障转移</td>
+<td>用成熟方案 + 演练</td>
+</tr>
+<tr>
+<td>一致性变难</td>
+<td>跨片事务不可用</td>
+<td>业务拆分、最终一致</td>
+</tr>
+<tr>
+<td>监控维度变多</td>
+<td>要按节点看命中率&#x2F;内存</td>
+<td>统一看板</td>
+</tr>
+</tbody></table>
+<p><strong>一个常被忽略的成本</strong>：<code>MOVED</code> 重定向意味着一次请求变成两次往返。⑧ 的实测里，<code>SET user:1</code> 在错误节点上直接返回：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">MOVED 10778 172.19.0.7:6379</span><br></pre></td></tr></table></figure>
+
+<p>客户端要再发一次。按 ② 的「一次往返 31 µs」算，<strong>每次重定向多一次 RTT</strong>；如果客户端不做槽缓存，所有请求都多一次 RTT，吞吐直接腰斩。</p>
+<h2 id="7-容量规划模板"><a href="#7-容量规划模板" class="headerlink" title="7. 容量规划模板"></a>7. 容量规划模板</h2><pre class="mermaid">flowchart LR
+    A["Target QPS"] --> B["Instance QPS ceiling&lt;br/>e.g. 200k"]
+    B --> C["Shards by QPS"]
+    D["Key count"] --> E["Per-key bytes&lt;br/>e.g. 1.3 KB"]
+    E --> F["Raw memory"]
+    F --> G["x replica x frag factor"]
+    G --> H["Shards by memory"]
+    C --> I["max(QPS shards, memory shards)"]
+    H --> I</pre>
+
+<h3 id="7-1-一张表算清"><a href="#7-1-一张表算清" class="headerlink" title="7.1 一张表算清"></a>7.1 一张表算清</h3><table>
+<thead>
+<tr>
+<th>输入</th>
+<th>取值</th>
+<th>来源</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>目标 QPS</td>
+<td>例如 50 万</td>
+<td>业务预估</td>
+</tr>
+<tr>
+<td>单实例 QPS 上限</td>
+<td>例如 20 万（保守）</td>
+<td>本文 1.1 实测打折</td>
+</tr>
+<tr>
+<td>需要实例数（读）</td>
+<td>3 主 + 3 从</td>
+<td>主从分摊读</td>
+</tr>
+<tr>
+<td>key 数量</td>
+<td>例如 2 亿</td>
+<td>业务</td>
+</tr>
+<tr>
+<td>单 key 内存</td>
+<td>例如 1.3 KB（1KB value）</td>
+<td>本文 1.2</td>
+</tr>
+<tr>
+<td>裸内存</td>
+<td>2 亿 × 1.3 KB ≈ 260 GB</td>
+<td>计算</td>
+</tr>
+<tr>
+<td>加副本与碎片（×2.5）</td>
+<td>≈ 650 GB</td>
+<td>经验系数</td>
+</tr>
+<tr>
+<td>单机内存上限</td>
+<td>例如 64 GB</td>
+<td>硬件</td>
+</tr>
+<tr>
+<td>分片数</td>
+<td>650 &#x2F; 64 ≈ 11 → 12 片</td>
+<td>向上取整</td>
+</tr>
+</tbody></table>
+<p><strong>结论</strong>：这个场景需要 12 个分片（可以 12 主 + 12 从），而不是「加一台更大的机器」。</p>
+<h3 id="7-2-分片前必须做的三件事"><a href="#7-2-分片前必须做的三件事" class="headerlink" title="7.2 分片前必须做的三件事"></a>7.2 分片前必须做的三件事</h3><table>
+<thead>
+<tr>
+<th>事项</th>
+<th>为什么</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>清理大 key</td>
+<td>大 key 会让分片不均（③⑤）</td>
+</tr>
+<tr>
+<td>统一 TTL 策略</td>
+<td>避免集中失效（⑨）</td>
+</tr>
+<tr>
+<td>客户端支持 MOVED</td>
+<td>否则每次请求多一次 RTT</td>
+</tr>
+</tbody></table>
+
+      
+    </div>
+
+    
+    
+    
+
+    <footer class="post-footer">
+        <div class="post-eof"></div>
+      
+    </footer>
+  </article>
+</div>
+
+
+
+
+    
+
+
+<div class="post-block">
+  
+  
+
+  <article itemscope itemtype="http://schema.org/Article" class="post-content" lang="">
     <link itemprop="mainEntityOfPage" href="http://timewait7.github.io/post/6a7a58b3.html">
 
     <span hidden itemprop="author" itemscope itemtype="http://schema.org/Person">
@@ -1834,7 +2664,7 @@
   
 
   <article itemscope itemtype="http://schema.org/Article" class="post-content" lang="">
-    <link itemprop="mainEntityOfPage" href="http://timewait7.github.io/post/63c21b5b.html">
+    <link itemprop="mainEntityOfPage" href="http://timewait7.github.io/post/1d7a96da.html">
 
     <span hidden itemprop="author" itemscope itemtype="http://schema.org/Person">
       <meta itemprop="image" content="/images/avatar.gif">
@@ -1852,7 +2682,7 @@
     </span>
       <header class="post-header">
         <h2 class="post-title" itemprop="name headline">
-          <a href="/post/63c21b5b.html" class="post-title-link" itemprop="url">Redis 复制、哨兵与 Cluster</a>
+          <a href="/post/1d7a96da.html" class="post-title-link" itemprop="url">Redis 缓存、锁与限流</a>
         </h2>
 
         <div class="post-meta-container">
@@ -1882,14 +2712,14 @@
         <i class="far fa-file-word"></i>
       </span>
       <span class="post-meta-item-text">Word count in article: </span>
-      <span>3.2k</span>
+      <span>6.7k</span>
     </span>
     <span class="post-meta-item" title="Reading time">
       <span class="post-meta-item-icon">
         <i class="far fa-clock"></i>
       </span>
       <span class="post-meta-item-text">Reading time &asymp;</span>
-      <span>11 mins.</span>
+      <span>24 mins.</span>
     </span>
 </div>
 
@@ -1900,744 +2730,1181 @@
     
     
     <div class="post-body" itemprop="articleBody">
-          <h2 id="1-复制：全量同步与部分重同步"><a href="#1-复制：全量同步与部分重同步" class="headerlink" title="1. 复制：全量同步与部分重同步"></a>1. 复制：全量同步与部分重同步</h2><h3 id="1-1-PSYNC-的流程"><a href="#1-1-PSYNC-的流程" class="headerlink" title="1.1 PSYNC 的流程"></a>1.1 <code>PSYNC</code> 的流程</h3><pre class="mermaid">sequenceDiagram
-    participant S as Replica
-    participant M as Master
-    S->>M: PSYNC ? -1（首次连接）
-    M-->>S: FULLRESYNC replid offset
-    M->>M: BGSAVE 生成 RDB
-    M-->>S: RDB 文件
-    M-->>S: 期间的写命令（repl buffer）
-    S->>S: 加载 RDB + 重放缓冲
-    S->>M: PSYNC replid offset（断线重连）
-    M-->>S: CONTINUE（增量，不传 RDB）</pre>
-
-<table>
+          <h2 id="1-三个问题，三张位置图"><a href="#1-三个问题，三张位置图" class="headerlink" title="1. 三个问题，三张位置图"></a>1. 三个问题，三张位置图</h2><table>
 <thead>
 <tr>
-<th>场景</th>
-<th>结果</th>
-<th>代价</th>
+<th>问题</th>
+<th>一句话定义</th>
+<th>触发条件</th>
+<th>数据库压力</th>
 </tr>
 </thead>
 <tbody><tr>
-<td>首次连接</td>
-<td><code>FULLRESYNC</code>：传整个 RDB</td>
-<td>与数据量成正比</td>
+<td>穿透（penetration）</td>
+<td>查<strong>不存在</strong>的数据，缓存永远不命中</td>
+<td>恶意攻击、脏 ID</td>
+<td>每个请求都打库</td>
 </tr>
 <tr>
-<td>短暂断线后重连</td>
-<td><code>CONTINUE</code>：只补 offset 之后的命令</td>
-<td>极小</td>
+<td>击穿（breakdown）</td>
+<td><strong>单个热 key</strong> 失效瞬间，大量请求同时回源</td>
+<td>热点 key 过期</td>
+<td>瞬时尖刺</td>
 </tr>
 <tr>
-<td>断线太久（超出 backlog）</td>
-<td>又变成全量</td>
-<td>大</td>
+<td>雪崩（avalanche）</td>
+<td><strong>大量 key 同时失效</strong>，或缓存整体不可用</td>
+<td>TTL 集中、实例宕机</td>
+<td>持续高压</td>
 </tr>
 </tbody></table>
-<h3 id="1-2-实测：全量同步与部分重同步"><a href="#1-2-实测：全量同步与部分重同步" class="headerlink" title="1.2 实测：全量同步与部分重同步"></a>1.2 实测：全量同步与部分重同步</h3><p>搭一主一从（<code>--replicaof r-master 6379</code>），写入 10000 个 key：</p>
-<table>
-<thead>
-<tr>
-<th>指标</th>
-<th>主库</th>
-<th>从库</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>role</td>
-<td>master</td>
-<td>slave</td>
-</tr>
-<tr>
-<td>connected_slaves</td>
-<td>1</td>
-<td>—</td>
-</tr>
-<tr>
-<td><code>master_link_status</code></td>
-<td>—</td>
-<td><strong>up</strong></td>
-</tr>
-<tr>
-<td>dbsize</td>
-<td>10,000</td>
-<td><strong>10,000</strong></td>
-</tr>
-<tr>
-<td><code>master_repl_offset</code></td>
-<td>535,669</td>
-<td>535,669（<code>slave_repl_offset</code>）</td>
-</tr>
-<tr>
-<td><code>sync_full</code> &#x2F; <code>sync_partial_ok</code></td>
-<td><strong>1 &#x2F; 0</strong></td>
-<td>—</td>
-</tr>
-</tbody></table>
-<p><strong>offset 相等就代表追平</strong>——这是比 <code>lag</code> 更硬的判据（<code>lag</code> 是秒级粒度，offset 是字节级）。</p>
-<p>然后重启从库，观察重连行为：</p>
-<table>
-<thead>
-<tr>
-<th>指标</th>
-<th>重启前</th>
-<th>重启后</th>
-</tr>
-</thead>
-<tbody><tr>
-<td><code>sync_full</code></td>
-<td>1</td>
-<td><strong>1</strong>（没增加）</td>
-</tr>
-<tr>
-<td><code>sync_partial_ok</code></td>
-<td>0</td>
-<td><strong>1</strong></td>
-</tr>
-<tr>
-<td>链路恢复耗时</td>
-<td>—</td>
-<td><strong>0.31 s</strong></td>
-</tr>
-<tr>
-<td>从库数据</td>
-<td>10,000</td>
-<td>10,000（无损）</td>
-</tr>
-</tbody></table>
-<p><strong>结论</strong>：短时间断线走的是部分重同步，没有重新传 RDB。这依赖 <code>repl-backlog-size</code>（默认 1 MB）能覆盖断线期间的写入量——如果你的写入很猛、断线又久，backlog 撑不住就会退化成全量同步。</p>
-<h3 id="1-3-复制延迟的三种来源"><a href="#1-3-复制延迟的三种来源" class="headerlink" title="1.3 复制延迟的三种来源"></a>1.3 复制延迟的三种来源</h3><table>
-<thead>
-<tr>
-<th>来源</th>
-<th>表现</th>
-<th>处理</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>网络</td>
-<td><code>master_link_status</code> 抖动、offset 差距波动</td>
-<td>同机房部署</td>
-</tr>
-<tr>
-<td>从库负载</td>
-<td>从库在跑 <code>BGSAVE</code>&#x2F;大查询</td>
-<td>持久化放到专用从库（⑦）</td>
-</tr>
-<tr>
-<td>主库写入过猛</td>
-<td>offset 持续落后</td>
-<td>分批写、限流</td>
-</tr>
-</tbody></table>
-<h2 id="2-哨兵：把「主从」变成「高可用」"><a href="#2-哨兵：把「主从」变成「高可用」" class="headerlink" title="2. 哨兵：把「主从」变成「高可用」"></a>2. 哨兵：把「主从」变成「高可用」</h2><h3 id="2-1-判定与投票"><a href="#2-1-判定与投票" class="headerlink" title="2.1 判定与投票"></a>2.1 判定与投票</h3><pre class="mermaid">flowchart TD
-    A["Sentinel 每秒 PING master"] --> B{"超时 > down-after?"}
-    B -- yes --> C["主观下线 s-down"]
-    C --> D{"quorum 个哨兵&lt;br/>都认为下线?"}
-    D -- yes --> E["客观下线 o-down"]
-    E --> F["选 leader 哨兵"]
-    F --> G["提升某个 replica"]
-    G --> H["其余 replica 改指向新主"]
-    H --> I["通知客户端（新地址）"]</pre>
-
-<h3 id="2-2-实测：3-哨兵，3-33-秒完成切换"><a href="#2-2-实测：3-哨兵，3-33-秒完成切换" class="headerlink" title="2.2 实测：3 哨兵，3.33 秒完成切换"></a>2.2 实测：3 哨兵，3.33 秒完成切换</h3><p>配置：<code>quorum 2</code>、<code>down-after-milliseconds 2000</code>、<code>failover-timeout 10000</code>，3 个哨兵 + 1 主 1 从。</p>
-<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 3 个哨兵的配置（用 IP，原因见 2.3）</span></span><br><span class="line">sentinel monitor mymaster 172.19.0.2 6379 2</span><br><span class="line">sentinel down-after-milliseconds mymaster 2000</span><br><span class="line">sentinel failover-timeout mymaster 10000</span><br></pre></td></tr></table></figure>
-
-<p>实测流程：</p>
-<table>
-<thead>
-<tr>
-<th>步骤</th>
-<th>结果</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>3 个哨兵都认到 master</td>
-<td><code>SENTINEL get-master-addr-by-name mymaster</code> → 172.19.0.2</td>
-</tr>
-<tr>
-<td>已知副本数</td>
-<td>1</td>
-</tr>
-<tr>
-<td><code>kill -9</code> 主库</td>
-<td>—</td>
-</tr>
-<tr>
-<td><strong>哨兵确认新主</strong></td>
-<td><strong>3.33 s</strong>，新主 172.19.0.3</td>
-</tr>
-<tr>
-<td>从库角色</td>
-<td><code>role:master</code></td>
-</tr>
-<tr>
-<td>写入新主</td>
-<td><code>OK</code></td>
-</tr>
-</tbody></table>
-<p><strong>3.33 秒是怎么来的</strong>：<code>down-after = 2000ms</code> 判定主观下线 + quorum 内互相确认 + 选举 leader + 提升从库 + 通知其余节点。想更快就把 <code>down-after</code> 调小，但误判风险上升（网络抖动 1 秒就被判死，代价是一次不必要的切换）。</p>
-<h3 id="2-3-一个真实的坑：哨兵启动时解析不了主机名"><a href="#2-3-一个真实的坑：哨兵启动时解析不了主机名" class="headerlink" title="2.3 一个真实的坑：哨兵启动时解析不了主机名"></a>2.3 一个真实的坑：哨兵启动时解析不了主机名</h3><p>第一次我用容器名配置：</p>
-<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">sentinel monitor mymaster r-master 6379 2</span><br></pre></td></tr></table></figure>
-
-<p>哨兵直接启动失败：</p>
-<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">*** FATAL CONFIG FILE ERROR ***</span><br><span class="line">&gt;&gt;&gt; &#x27;sentinel monitor mymaster r-master 6379 2&#x27;</span><br><span class="line">Can&#x27;t resolve instance hostname.</span><br></pre></td></tr></table></figure>
-
-<p><strong>原因</strong>：哨兵在解析配置时就要解析主机名，此时容器的 DNS 可能还没就绪。改成 IP 后立刻正常。</p>
-<p><strong>生产建议</strong>：哨兵配置里用 IP 或「启动时就一定能解析的域名」，不要依赖容器编排的动态名称。</p>
-<h3 id="2-4-哨兵的三个参数"><a href="#2-4-哨兵的三个参数" class="headerlink" title="2.4 哨兵的三个参数"></a>2.4 哨兵的三个参数</h3><table>
-<thead>
-<tr>
-<th>参数</th>
-<th>本文设置</th>
-<th>生产建议</th>
-<th>作用</th>
-</tr>
-</thead>
-<tbody><tr>
-<td><code>quorum</code></td>
-<td>2</td>
-<td>哨兵数&#x2F;2 + 1</td>
-<td>多少个哨兵认为下线才算「客观下线」</td>
-</tr>
-<tr>
-<td><code>down-after-milliseconds</code></td>
-<td>2000</td>
-<td>5000~30000</td>
-<td>判定主观下线的超时</td>
-</tr>
-<tr>
-<td><code>failover-timeout</code></td>
-<td>10000</td>
-<td>60000+</td>
-<td>切换失败后的重试间隔与总超时</td>
-</tr>
-<tr>
-<td><code>parallel-syncs</code></td>
-<td>1</td>
-<td>1~2</td>
-<td>同时向新主同步的从库数</td>
-</tr>
-</tbody></table>
-<h2 id="3-Cluster：16384-个槽"><a href="#3-Cluster：16384-个槽" class="headerlink" title="3. Cluster：16384 个槽"></a>3. Cluster：16384 个槽</h2><h3 id="3-1-槽与重定向"><a href="#3-1-槽与重定向" class="headerlink" title="3.1 槽与重定向"></a>3.1 槽与重定向</h3><pre class="mermaid">flowchart LR
-    C["Client"] -->|"GET user:1"| N1["Node A&lt;br/>slots 0-5460"]
-    N1 -.->|"MOVED 10778 172.19.0.7"| C
-    C -->|"retry"| N2["Node B&lt;br/>slots 5461-10922&lt;br/>owns 10778"]
-    N2 --> R["value"]</pre>
-
-<h3 id="3-2-实测：3-主-3-从"><a href="#3-2-实测：3-主-3-从" class="headerlink" title="3.2 实测：3 主 3 从"></a>3.2 实测：3 主 3 从</h3><p>用 6 个节点建集群（<code>--cluster-replicas 1</code>）：</p>
-<table>
-<thead>
-<tr>
-<th>节点</th>
-<th>角色</th>
-<th>槽</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>172.19.0.2</td>
-<td>master</td>
-<td>0-5460</td>
-</tr>
-<tr>
-<td>172.19.0.7</td>
-<td>master</td>
-<td>5461-10922</td>
-</tr>
-<tr>
-<td>172.19.0.8</td>
-<td>master</td>
-<td>10923-16383</td>
-</tr>
-<tr>
-<td>172.19.0.9 &#x2F; .10 &#x2F; .11</td>
-<td>slave</td>
-<td>—</td>
-</tr>
-</tbody></table>
-<p><code>CLUSTER INFO</code> 实测：<code>cluster_state:ok</code>、<code>cluster_slots_assigned:16384</code>、<code>cluster_known_nodes:6</code>、<code>cluster_size:3</code>。</p>
-<p><strong>重定向实测</strong>：在错误的节点上写入：</p>
-<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># user:1 的槽是 10778，属于 172.19.0.7，但我在 172.19.0.2 上写</span></span><br><span class="line">docker <span class="built_in">exec</span> r-c1 redis-cli SET user:1 alice</span><br><span class="line"><span class="comment"># -&gt; MOVED 10778 172.19.0.7:6379</span></span><br></pre></td></tr></table></figure>
-
-<p>用 <code>-c</code> 参数（自动跟随重定向）：</p>
-<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">docker <span class="built_in">exec</span> r-c2 redis-cli -c SET user:1 alice2   <span class="comment"># OK</span></span><br><span class="line">docker <span class="built_in">exec</span> r-c2 redis-cli -c GET user:1          <span class="comment"># alice2</span></span><br></pre></td></tr></table></figure>
-
-<p><strong>跨槽操作实测</strong>：</p>
-<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">docker <span class="built_in">exec</span> r-c1 redis-cli CLUSTER KEYSLOT user:1   <span class="comment"># 10778</span></span><br><span class="line">docker <span class="built_in">exec</span> r-c1 redis-cli CLUSTER KEYSLOT user:2   <span class="comment"># 6777</span></span><br><span class="line">docker <span class="built_in">exec</span> r-c1 redis-cli -c MGET user:1 user:2</span><br><span class="line"><span class="comment"># -&gt; CROSSSLOT Keys in request don&#x27;t hash to the same slot</span></span><br></pre></td></tr></table></figure>
-
-<table>
-<thead>
-<tr>
-<th>场景</th>
-<th>结果</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>单 key 操作</td>
-<td>自动重定向</td>
-</tr>
-<tr>
-<td>跨槽 <code>MGET</code> &#x2F; <code>MSET</code></td>
-<td><strong>CROSSSLOT 错误</strong></td>
-</tr>
-<tr>
-<td>跨槽 Lua（⑥ 实测）</td>
-<td><strong>CROSSSLOT 错误</strong></td>
-</tr>
-<tr>
-<td>需要跨槽</td>
-<td>用 <code>&#123;&#125;</code> hash tag，或应用侧拆分</td>
-</tr>
-</tbody></table>
-<h3 id="3-3-实测：Cluster-故障转移-6-9-秒"><a href="#3-3-实测：Cluster-故障转移-6-9-秒" class="headerlink" title="3.3 实测：Cluster 故障转移 6.9 秒"></a>3.3 实测：Cluster 故障转移 6.9 秒</h3><p>杀掉持有 <code>5461-10922</code> 的主节点（<code>--cluster-node-timeout 5000</code>）：</p>
-<table>
-<thead>
-<tr>
-<th>指标</th>
-<th>实测</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>从库被提升为新主</td>
-<td><strong>6.9 s</strong></td>
-</tr>
-<tr>
-<td>集群状态</td>
-<td>回到 <code>cluster_state:ok</code></td>
-</tr>
-<tr>
-<td>槽覆盖</td>
-<td>16384 全部 ok</td>
-</tr>
-<tr>
-<td>写入</td>
-<td><code>OK</code></td>
-</tr>
-</tbody></table>
-<p><strong>为什么比哨兵慢</strong>：Cluster 的故障判定依赖 <code>cluster-node-timeout</code>（本文 5 秒）+ gossip 传播 + 选举，天然比「哨兵专门盯一个主」慢一截。</p>
 <pre class="mermaid">flowchart LR
-    A["master killed"] --> B["node-timeout 5s&lt;br/>mark pfail"]
-    B --> C["gossip: majority fail"]
-    C --> D["replica election"]
-    D --> E["promote + take slots&lt;br/>6.9s total"]
-    E --> F["cluster_state ok"]</pre>
+    C["Client"] --> R{"Redis 命中?"}
+    R -- hit --> OK["返回"]
+    R -- miss --> D["查 MySQL"]
+    D --> W["回写缓存"]
+    P["穿透：key 根本不存在&lt;br/>永远 miss"] -.-> D
+    B["击穿：热 key 刚过期&lt;br/>并发同时 miss"] -.-> D
+    A["雪崩：大量 key 同时过期&lt;br/>或 Redis 挂了"] -.-> D</pre>
 
-<h3 id="3-4-三种高可用方案对比"><a href="#3-4-三种高可用方案对比" class="headerlink" title="3.4 三种高可用方案对比"></a>3.4 三种高可用方案对比</h3><table>
-<thead>
-<tr>
-<th>维度</th>
-<th>主从（手工切换）</th>
-<th>哨兵</th>
-<th>Cluster</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>自动故障转移</td>
-<td>❌</td>
-<td>✅ 3.33 s（本文）</td>
-<td>✅ 6.9 s（本文）</td>
-</tr>
-<tr>
-<td>分片能力</td>
-<td>❌</td>
-<td>❌</td>
-<td>✅ 16384 槽</td>
-</tr>
-<tr>
-<td>客户端复杂度</td>
-<td>低</td>
-<td>中（要问哨兵要地址）</td>
-<td>高（要处理 MOVED&#x2F;ASK）</td>
-</tr>
-<tr>
-<td>多 key 操作</td>
-<td>随意</td>
-<td>随意</td>
-<td>受槽限制</td>
-</tr>
-<tr>
-<td>适用数据量</td>
-<td>单机内存内</td>
-<td>单机内存内</td>
-<td>超过单机内存</td>
-</tr>
-<tr>
-<td>运维复杂度</td>
-<td>低</td>
-<td>中</td>
-<td>高</td>
-</tr>
-</tbody></table>
-<p><strong>选型顺序</strong>：主从 → 哨兵 → Cluster。只有当<strong>数据量超过单机内存</strong>时才该上 Cluster——很多人为了「高可用」直接上 Cluster，结果是给自己加了一堆槽限制。</p>
-<h2 id="4-一致性代价"><a href="#4-一致性代价" class="headerlink" title="4. 一致性代价"></a>4. 一致性代价</h2><h3 id="4-1-异步复制的丢失窗口"><a href="#4-1-异步复制的丢失窗口" class="headerlink" title="4.1 异步复制的丢失窗口"></a>4.1 异步复制的丢失窗口</h3><p>Redis 复制是<strong>异步</strong>的：主库写完就回客户端，不等从库确认。所以：</p>
+<h2 id="2-穿透：查不存在的数据"><a href="#2-穿透：查不存在的数据" class="headerlink" title="2. 穿透：查不存在的数据"></a>2. 穿透：查不存在的数据</h2><h3 id="2-1-实测：全命中-vs-全穿透"><a href="#2-1-实测：全命中-vs-全穿透" class="headerlink" title="2.1 实测：全命中 vs 全穿透"></a>2.1 实测：全命中 vs 全穿透</h3><p>环境：Redis 7.4.11 + MySQL 8.0，<code>users</code> 表 10 万行，50 线程、每场景 5 秒，客户端复用连接。</p>
 <table>
 <thead>
 <tr>
 <th>场景</th>
-<th>会丢什么</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>主库宕机，从库未收到最后 N 条</td>
-<td>丢掉这 N 条（N 由网络与负载决定）</td>
-</tr>
-<tr>
-<td>主库磁盘坏 + AOF 也没了</td>
-<td>丢到上次 RDB&#x2F;AOF</td>
-</tr>
-<tr>
-<td>切换后旧主恢复</td>
-<td>旧主上的数据可能被丢弃（新主成为权威）</td>
-</tr>
-</tbody></table>
-<p><strong>缓解手段</strong>：</p>
-<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 至少 1 个从库在线才允许写（牺牲可用性换一致性）</span></span><br><span class="line">min-replicas-to-write 1</span><br><span class="line">min-replicas-max-lag 10</span><br></pre></td></tr></table></figure>
-
-<p>代价很直接：从库全挂时主库会拒绝写入。<strong>这是「可用性 vs 一致性」的显式选择</strong>，不是免费的。</p>
-<h3 id="4-2-切换瞬间会丢锁（⑪-的伏笔）"><a href="#4-2-切换瞬间会丢锁（⑪-的伏笔）" class="headerlink" title="4.2 切换瞬间会丢锁（⑪ 的伏笔）"></a>4.2 切换瞬间会丢锁（⑪ 的伏笔）</h3><p>一个具体的连锁反应：</p>
-<ol>
-<li>客户端 A 用 <code>SET lock:order 1 NX PX 30000</code> 拿到了锁（写在主库）；</li>
-<li>主库在把这条命令同步给从库前宕机；</li>
-<li>哨兵把从库提升为新主——<strong>这把锁不存在了</strong>；</li>
-<li>客户端 B 用同样的 key 加锁，成功。</li>
-</ol>
-<p>于是 A 和 B 同时认为自己持有锁。这就是 ⑪ 要讲的「RedLock 争议」的现实版。</p>
-<h2 id="5-单实例的三个上限"><a href="#5-单实例的三个上限" class="headerlink" title="5. 单实例的三个上限"></a>5. 单实例的三个上限</h2><pre class="mermaid">flowchart TD
-    A["Single Redis instance"] --> Q["QPS ceiling&lt;br/>~30 万 GET/s（本文）"]
-    A --> M["Memory ceiling&lt;br/>keys x per-key bytes"]
-    A --> C["Connection ceiling&lt;br/>maxclients 10000（实测）"]
-    Q --> S1["more clients != more QPS&lt;br/>only more latency"]
-    M --> S2["eviction / OOM / 碎片"]
-    C --> S3["Too many connections"]</pre>
-
-<h3 id="5-1-QPS：8-个连接就到顶了"><a href="#5-1-QPS：8-个连接就到顶了" class="headerlink" title="5.1 QPS：8 个连接就到顶了"></a>5.1 QPS：8 个连接就到顶了</h3><p>单实例、10 万 key 已预热、GET 压测：</p>
-<table>
-<thead>
-<tr>
-<th>并发连接</th>
+<th>总请求</th>
 <th>QPS</th>
-<th>p50</th>
+<th>未命中</th>
+<th><strong>DB 查询</strong></th>
+<th><strong>DB QPS</strong></th>
 </tr>
 </thead>
 <tbody><tr>
-<td>1</td>
-<td>32,916</td>
-<td>0.031 ms</td>
+<td>A 全命中（1000 个热 key）</td>
+<td>78,374</td>
+<td>15,669</td>
+<td>0</td>
+<td><strong>0</strong></td>
+<td><strong>0</strong></td>
 </tr>
 <tr>
-<td>8</td>
-<td><strong>275,103</strong></td>
-<td>0.023 ms</td>
-</tr>
-<tr>
-<td>32</td>
-<td>310,078</td>
-<td>0.055 ms</td>
-</tr>
-<tr>
-<td>64</td>
-<td>322,581</td>
-<td>0.103 ms</td>
-</tr>
-<tr>
-<td>128</td>
-<td>328,947</td>
-<td><strong>0.199 ms</strong></td>
+<td>B 穿透（1 万个不存在的 id，不缓存空值）</td>
+<td>46,446</td>
+<td>9,241</td>
+<td>46,446</td>
+<td><strong>46,446</strong></td>
+<td><strong>9,241</strong></td>
 </tr>
 </tbody></table>
-<p><strong>读法</strong>：</p>
+<p><strong>两条结论</strong>：</p>
 <ol>
-<li><strong>8 个连接就把单核吃满了</strong>（27.5 万 rps）；</li>
-<li>从 8 加到 128，QPS 只涨 19%，<strong>p50 涨了 8.6 倍</strong>；</li>
-<li>所以「加连接数」在单实例上不是扩容，是<strong>用延迟换一点点吞吐</strong>。</li>
+<li>缓存正常工作时，数据库压力是 <strong>0</strong>——这就是缓存的价值；</li>
+<li>穿透时，<strong>每一个请求都变成一次数据库查询</strong>，且 QPS 从 15,669 掉到 9,241（-41%），因为数据库比 Redis 慢一个数量级。</li>
 </ol>
-<blockquote>
-<p>这是 loopback 的数字，生产环境受网络与客户端影响会更低；但「拐点在个位数到几十个连接」这个结论是普适的——因为 Redis 执行命令只有一个线程。</p>
-</blockquote>
-<h3 id="5-2-内存：按-key-数算，不是按-value-大小算"><a href="#5-2-内存：按-key-数算，不是按-value-大小算" class="headerlink" title="5.2 内存：按 key 数算，不是按 value 大小算"></a>5.2 内存：按 key 数算，不是按 value 大小算</h3><p>实测（<code>MEMORY USAGE</code> 抽样）：</p>
+<h3 id="2-2-解法一：缓存空值"><a href="#2-2-解法一：缓存空值" class="headerlink" title="2.2 解法一：缓存空值"></a>2.2 解法一：缓存空值</h3><p>把「查不到」也缓存起来（值为空字符串，短 TTL）：</p>
 <table>
 <thead>
 <tr>
-<th>value 大小</th>
-<th>单 key 实际占用</th>
-<th>额外开销</th>
-<th>1 亿 key 估算</th>
+<th>场景</th>
+<th>总请求</th>
+<th>QPS</th>
+<th>DB 查询</th>
+<th>DB QPS</th>
+<th>相对穿透</th>
 </tr>
 </thead>
 <tbody><tr>
-<td>64 B</td>
-<td><strong>128 B</strong></td>
-<td>64 B</td>
-<td>11.9 GB</td>
+<td>B 无保护</td>
+<td>46,446</td>
+<td>9,241</td>
+<td>46,446</td>
+<td>9,241</td>
+<td>—</td>
 </tr>
 <tr>
-<td>1 KB</td>
-<td><strong>1,328 B</strong></td>
-<td>304 B</td>
-<td>123.7 GB</td>
-</tr>
-<tr>
-<td>10 KB</td>
-<td><strong>12,336 B</strong></td>
-<td>2,096 B</td>
-<td><strong>1,148.9 GB</strong></td>
+<td>C 空值缓存（TTL 5s）</td>
+<td>63,443</td>
+<td>12,634</td>
+<td><strong>10,011</strong></td>
+<td><strong>1,994</strong></td>
+<td><strong>DB -78%</strong></td>
 </tr>
 </tbody></table>
-<p>三个必须知道的点：</p>
-<ol>
-<li><strong>小 value 的开销占比最高</strong>（64B 的 value 实际占 128B，开销 100%）；</li>
-<li><strong>大 value 有 jemalloc size class 效应</strong>（10 KB → 12 KB 桶，多 20%）；</li>
-<li><strong>1 亿个 10 KB 的 key 要 1.1 TB 内存</strong>——这时候必须分片，不是为了 QPS。</li>
-</ol>
-<p>容量公式：</p>
-<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">需要内存 ≈ key 数 × (value 向上取整到 jemalloc size class + 64~300 B)</span><br><span class="line">再乘：副本数（主从）× 1.1~1.3（碎片与 fork 余量）</span><br></pre></td></tr></table></figure>
+<p><strong>代价</strong>：如果攻击者每次用不同的随机 ID，空值缓存也挡不住（缓存会被垃圾 key 填满）。这时需要布隆过滤器或参数校验。</p>
+<h3 id="2-3-解法二：布隆过滤器"><a href="#2-3-解法二：布隆过滤器" class="headerlink" title="2.3 解法二：布隆过滤器"></a>2.3 解法二：布隆过滤器</h3><p>用 Redis 的 bitmap 实现一个 100 万位、3 个哈希函数的布隆过滤器，预先把 10 万个存在的 id 写进去：</p>
+<table>
+<thead>
+<tr>
+<th>场景</th>
+<th>总请求</th>
+<th>QPS</th>
+<th>DB 查询</th>
+<th>DB QPS</th>
+<th>误判</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>D 布隆过滤器</td>
+<td>36,446</td>
+<td>12,053</td>
+<td><strong>554</strong></td>
+<td><strong>183</strong></td>
+<td><strong>1.5%</strong></td>
+</tr>
+</tbody></table>
+<pre class="mermaid">flowchart LR
+    Q["查询 id"] --> BF{"布隆过滤器&lt;br/>说存在?"}
+    BF -- "不存在（确定）" --> N["直接返回空&lt;br/>不查库"]
+    BF -- "可能存在（概率）" --> DB["查 MySQL"]
+    DB --> W["回写缓存"]</pre>
 
-<h3 id="5-3-连接数：10000-是默认上限"><a href="#5-3-连接数：10000-是默认上限" class="headerlink" title="5.3 连接数：10000 是默认上限"></a>5.3 连接数：10000 是默认上限</h3><table>
-<thead>
-<tr>
-<th>指标</th>
-<th>实测</th>
-</tr>
-</thead>
-<tbody><tr>
-<td><code>maxclients</code></td>
-<td><strong>10000</strong></td>
-</tr>
-<tr>
-<td>单连接内存开销</td>
-<td>约几十 KB（输入&#x2F;输出缓冲 + 客户端结构）</td>
-</tr>
-</tbody></table>
-<p>10000 个连接 × 几十 KB 也是几百 MB，所以「连接数」既是限制也是内存成本。</p>
-<h3 id="5-4-该扩容的信号"><a href="#5-4-该扩容的信号" class="headerlink" title="5.4 该扩容的信号"></a>5.4 该扩容的信号</h3><table>
-<thead>
-<tr>
-<th>信号</th>
-<th>阈值</th>
-<th>该做什么</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>QPS 到拐点</td>
-<td>单实例 ~30 万（本文）</td>
-<td>加从库（读扩展）或分片</td>
-</tr>
-<tr>
-<td>内存接近上限</td>
-<td><code>used_memory &gt; maxmemory</code> 的 80%</td>
-<td>加内存、调淘汰、清理大 key</td>
-</tr>
-<tr>
-<td>淘汰持续发生</td>
-<td><code>evicted_keys</code> 持续增长</td>
-<td>先算真实容量（本文 1.2）</td>
-</tr>
-<tr>
-<td>单 key 过大</td>
-<td>&gt; 10 KB 或集合 &gt; 5000</td>
-<td>拆 key（③）</td>
-</tr>
-<tr>
-<td>fork 停顿明显</td>
-<td><code>rdb_last_fork_usec</code> 增长</td>
-<td>减小实例内存、把持久化挪到从库</td>
-</tr>
-<tr>
-<td>连接数接近上限</td>
-<td>接近 10000</td>
-<td>加连接池上限管理，或分实例</td>
-</tr>
-</tbody></table>
-<h2 id="6-分片：什么时候该上-Cluster"><a href="#6-分片：什么时候该上-Cluster" class="headerlink" title="6. 分片：什么时候该上 Cluster"></a>6. 分片：什么时候该上 Cluster</h2><h3 id="6-1-决策路径"><a href="#6-1-决策路径" class="headerlink" title="6.1 决策路径"></a>6.1 决策路径</h3><pre class="mermaid">flowchart TD
-    A["Capacity alert"] --> B{"CPU-bound?&lt;br/>QPS at knee"}
-    B -- yes --> C["Read scaling:&lt;br/>replicas + client routing"]
-    C --> D{" writes also hot?"}
-    D -- yes --> E["Sharding"]
-    B -- no --> F{"memory-bound?"}
-    F -- yes --> G{"can we shrink keys?&lt;br/>TTL / big key split"}
-    G -- yes --> H["Fix data model first"]
-    G -- no --> E
-    E --> I["Choose shard key,&lt;br/>then reshard plan"]</pre>
+<p><strong>554 次 DB 查询来自误判</strong>（3 个 bit 都被别的 id 置位了）。误判率可以用公式估算：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">误判率 ≈ (1 - e^(-k*n/m))^k     k=3, n=10万, m=100万位  → 约 1.5%</span><br></pre></td></tr></table></figure>
 
-<p><strong>判断顺序</strong>：先确认是 CPU 还是内存瓶颈 → 能靠读扩展&#x2F;数据治理解决就不分片 → 都不行才分片。</p>
-<h3 id="6-2-三种分片方式"><a href="#6-2-三种分片方式" class="headerlink" title="6.2 三种分片方式"></a>6.2 三种分片方式</h3><table>
+<p>实测 554&#x2F;36,446 &#x3D; 1.52%，和公式吻合。</p>
+<table>
 <thead>
 <tr>
-<th>方式</th>
-<th>扩容影响</th>
-<th>客户端复杂度</th>
+<th>方案</th>
+<th>DB 压力</th>
+<th>代价</th>
 <th>适用</th>
 </tr>
 </thead>
 <tbody><tr>
-<td>客户端分片（取模）</td>
-<td>换 N 就全量迁移</td>
-<td>高（业务自己算路由）</td>
-<td>早期、分片数固定</td>
+<td>空值缓存</td>
+<td>-78%</td>
+<td>缓存可能被垃圾 key 占满</td>
+<td>ID 空间有限、可枚举</td>
 </tr>
 <tr>
-<td>代理分片（Codis&#x2F;Twemproxy）</td>
-<td>中</td>
-<td>低（客户端无感）</td>
-<td>已有代理层</td>
+<td>布隆过滤器</td>
+<td>**-98%**（554&#x2F;46,446）</td>
+<td>需要维护位图、有误判</td>
+<td>恶意随机 ID、ID 空间大</td>
 </tr>
 <tr>
-<td><strong>Redis Cluster</strong></td>
-<td>槽迁移，可在线</td>
-<td>中（要处理 MOVED&#x2F;ASK）</td>
-<td>主流选择</td>
+<td>参数校验</td>
+<td>视情况</td>
+<td>只能挡明显非法的</td>
+<td>第一道防线</td>
 </tr>
 </tbody></table>
-<h3 id="6-3-分片键：三个判据"><a href="#6-3-分片键：三个判据" class="headerlink" title="6.3 分片键：三个判据"></a>6.3 分片键：三个判据</h3><table>
+<h3 id="2-4-动手验证：在你自己的库上复现穿透"><a href="#2-4-动手验证：在你自己的库上复现穿透" class="headerlink" title="2.4 动手验证：在你自己的库上复现穿透"></a>2.4 动手验证：在你自己的库上复现穿透</h3><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 缓存旁路模式：读不到就查库，可选缓存空值</span></span><br><span class="line"><span class="keyword">def</span> <span class="title function_">get_user</span>(<span class="params">uid, null_cache=<span class="literal">False</span></span>):</span><br><span class="line">    key = <span class="string">f&#x27;user:<span class="subst">&#123;uid&#125;</span>&#x27;</span></span><br><span class="line">    v = redis.get(key)</span><br><span class="line">    <span class="keyword">if</span> v <span class="keyword">is</span> <span class="keyword">not</span> <span class="literal">None</span>:</span><br><span class="line">        <span class="keyword">return</span> v                       <span class="comment"># 命中（包括缓存的空值 &#x27;&#x27;）</span></span><br><span class="line">    row = db_query(uid)                <span class="comment"># 打数据库</span></span><br><span class="line">    <span class="keyword">if</span> row: redis.<span class="built_in">set</span>(key, row, ex=<span class="number">60</span>)</span><br><span class="line">    <span class="keyword">elif</span> null_cache: redis.<span class="built_in">set</span>(key, <span class="string">&#x27;&#x27;</span>, ex=<span class="number">5</span>)</span><br><span class="line">    <span class="keyword">return</span> row</span><br></pre></td></tr></table></figure>
+
+<p><strong>预期观察点</strong>：用一个不存在的 ID 循环压测，<code>INFO stats</code> 的 <code>keyspace_misses</code> 与 MySQL 的 <code>Questions</code> 同步增长。</p>
+<p><strong>判定标准</strong>：</p>
+<ul>
+<li>MySQL <code>Questions</code> 增速 ≈ 应用 QPS → 完全穿透，必须加保护；</li>
+<li>加了空值缓存后 MySQL 增速降到 1&#x2F;5 以下 → 生效；</li>
+<li>空值缓存也挡不住 → 请求的 ID 是随机的，上布隆过滤器。</li>
+</ul>
+<h2 id="3-击穿：热-key-失效的瞬间"><a href="#3-击穿：热-key-失效的瞬间" class="headerlink" title="3. 击穿：热 key 失效的瞬间"></a>3. 击穿：热 key 失效的瞬间</h2><h3 id="3-1-实测：50-并发同时重建"><a href="#3-1-实测：50-并发同时重建" class="headerlink" title="3.1 实测：50 并发同时重建"></a>3.1 实测：50 并发同时重建</h3><p>把数据库查询人为加 50ms 延迟（模拟慢 SQL），然后让热点 key 失效，50 个线程同时来：</p>
+<table>
 <thead>
 <tr>
-<th>判据</th>
-<th>好</th>
-<th>坏</th>
+<th>方案</th>
+<th>请求</th>
+<th>未命中</th>
+<th><strong>DB 查询</strong></th>
 </tr>
 </thead>
 <tbody><tr>
-<td>均匀</td>
-<td>用户 ID 哈希</td>
-<td>状态、地区</td>
+<td>无互斥（各自回源）</td>
+<td>48,264</td>
+<td>50</td>
+<td><strong>50</strong></td>
 </tr>
 <tr>
-<td>查询能定位单片</td>
-<td><code>user:&#123;id&#125;:profile</code></td>
-<td>只有 <code>SCAN</code> 类需求</td>
-</tr>
-<tr>
-<td>允许跨片？</td>
-<td>单 key 操作</td>
-<td>跨片 <code>MGET</code>&#x2F;Lua（⑥ 实测 <code>CROSSSLOT</code>）</td>
+<td>互斥重建（<code>SET NX</code>）</td>
+<td>49,097</td>
+<td>442</td>
+<td><strong>2</strong></td>
 </tr>
 </tbody></table>
-<p><strong>hash tag 是分片设计的一部分</strong>：<code>&#123;user:1&#125;:name</code> 与 <code>&#123;user:1&#125;:age</code> 会落到同一个槽（⑧ 实测：都是 10778），这是「同一实体的多字段需要原子操作」的前提。</p>
-<h3 id="6-4-分片的真实代价"><a href="#6-4-分片的真实代价" class="headerlink" title="6.4 分片的真实代价"></a>6.4 分片的真实代价</h3><table>
+<p><strong>50 → 2</strong>，25 倍差距。关键在于：如果没有互斥，<strong>50 个线程会同时发起 50 条相同的慢查询</strong>，数据库瞬间多出 50 个 50ms 的查询；并发再高一点，连接池就被打满（MySQL 系列 ⑪ 的因果）。</p>
+<h3 id="3-2-互斥重建的实现"><a href="#3-2-互斥重建的实现" class="headerlink" title="3.2 互斥重建的实现"></a>3.2 互斥重建的实现</h3><pre class="mermaid">sequenceDiagram
+    participant A as Thread A
+    participant B as Thread B
+    participant R as Redis
+    participant D as MySQL
+    A->>R: GET hot:1 -> nil
+    B->>R: GET hot:1 -> nil
+    A->>R: SET lock:hot:1 1 NX EX 3 -> OK
+    B->>R: SET lock:hot:1 1 NX EX 3 -> nil
+    A->>D: SELECT ...（50ms）
+    B->>B: sleep 5ms，回头再读缓存
+    A->>R: SET hot:1 value EX 60
+    A->>R: DEL lock:hot:1
+    B->>R: GET hot:1 -> value</pre>
+
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> String <span class="title function_">getHot</span><span class="params">(String key)</span> &#123;</span><br><span class="line">    <span class="type">String</span> <span class="variable">v</span> <span class="operator">=</span> redis.get(key);</span><br><span class="line">    <span class="keyword">if</span> (v != <span class="literal">null</span>) <span class="keyword">return</span> v;</span><br><span class="line">    <span class="comment">// 只有抢到锁的线程去回源</span></span><br><span class="line">    <span class="keyword">if</span> (redis.set(<span class="string">&quot;lock:&quot;</span> + key, <span class="string">&quot;1&quot;</span>, SetParams.setParams().nx().ex(<span class="number">3</span>))) &#123;</span><br><span class="line">        <span class="keyword">try</span> &#123;</span><br><span class="line">            v = db.query(key);                 <span class="comment">// 慢查询</span></span><br><span class="line">            redis.set(key, v, <span class="number">60</span>, TimeUnit.SECONDS);</span><br><span class="line">            <span class="keyword">return</span> v;</span><br><span class="line">        &#125; <span class="keyword">finally</span> &#123;</span><br><span class="line">            redis.del(<span class="string">&quot;lock:&quot;</span> + key);</span><br><span class="line">        &#125;</span><br><span class="line">    &#125;</span><br><span class="line">    <span class="comment">// 没抢到：短暂自旋后重试缓存</span></span><br><span class="line">    sleep(<span class="number">5</span>);</span><br><span class="line">    <span class="keyword">return</span> redis.get(key);</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><strong>两个必须注意的点</strong>：</p>
+<table>
 <thead>
 <tr>
+<th>问题</th>
+<th>后果</th>
+<th>对策</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>锁没有超时</td>
+<td>回源线程崩了，锁永久占住，所有请求都拿不到</td>
+<td><code>EX</code> 必须设，且大于最长回源时间</td>
+</tr>
+<tr>
+<td>没抢到锁的线程直接返回 null</td>
+<td>用户看到「数据不存在」</td>
+<td>短暂自旋 + 重试读缓存，或返回降级数据</td>
+</tr>
+</tbody></table>
+<h3 id="3-3-另一种解法：逻辑过期"><a href="#3-3-另一种解法：逻辑过期" class="headerlink" title="3.3 另一种解法：逻辑过期"></a>3.3 另一种解法：逻辑过期</h3><p>不删 key，而是把「过期时间」放在 value 里；读到过期数据时，<strong>先返回旧值</strong>，再异步触发重建。</p>
+<table>
+<thead>
+<tr>
+<th>方案</th>
+<th>一致性</th>
+<th>延迟</th>
+<th>实现复杂度</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>互斥重建</td>
+<td>强（等新值）</td>
+<td>一个回源周期</td>
+<td>低</td>
+</tr>
+<tr>
+<td>逻辑过期</td>
+<td>弱（短暂返回旧值）</td>
+<td><strong>无等待</strong></td>
+<td>中（要异步线程池）</td>
+</tr>
+</tbody></table>
+<p><strong>选型</strong>：能接受「短暂旧数据」用逻辑过期（比如商品详情）；必须读到最新值的用互斥重建。</p>
+<h3 id="3-4-动手验证：量一次击穿"><a href="#3-4-动手验证：量一次击穿" class="headerlink" title="3.4 动手验证：量一次击穿"></a>3.4 动手验证：量一次击穿</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 1) 预热热点 key</span></span><br><span class="line">redis-cli -p 6380 SET hot:1 <span class="string">&quot;<span class="subst">$(date)</span>&quot;</span> EX 60</span><br><span class="line"><span class="comment"># 2) 删掉它，同时用并发压测打它</span></span><br><span class="line">redis-cli -p 6380 DEL hot:1</span><br><span class="line"><span class="comment"># 3) 观察 MySQL 的 Questions 增量与 Redis 的 keyspace_misses</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>预期观察点</strong>：无互斥时，MySQL 的 <code>Questions</code> 会在 key 失效的瞬间跳一下（等于并发数）；有互斥时只跳 1~2。</p>
+<p><strong>判定标准</strong>：</p>
+<ul>
+<li>跳变量 ≈ 并发线程数 → 没有互斥，必须修；</li>
+<li>跳变量 ≈ 1 → 互斥生效；</li>
+<li>跳变量远大于并发数 → 有别的原因（比如缓存写回失败、内存淘汰）。</li>
+</ul>
+<h2 id="4-雪崩：大规模同时失效"><a href="#4-雪崩：大规模同时失效" class="headerlink" title="4. 雪崩：大规模同时失效"></a>4. 雪崩：大规模同时失效</h2><h3 id="4-1-实测：1-万个-key-同时失效"><a href="#4-1-实测：1-万个-key-同时失效" class="headerlink" title="4.1 实测：1 万个 key 同时失效"></a>4.1 实测：1 万个 key 同时失效</h3><table>
+<thead>
+<tr>
+<th>场景</th>
+<th>请求</th>
+<th>未命中</th>
+<th><strong>DB 查询</strong></th>
+<th><strong>DB QPS</strong></th>
+</tr>
+</thead>
+<tbody><tr>
+<td>1 万个 key 同时失效</td>
+<td>30,324</td>
+<td>9,581</td>
+<td><strong>9,581</strong></td>
+<td><strong>3,194</strong></td>
+</tr>
+<tr>
+<td>只有 20% 失效（模拟抖动）</td>
+<td>45,026</td>
+<td>2,003</td>
+<td><strong>2,003</strong></td>
+<td>668</td>
+</tr>
+</tbody></table>
+<p><strong>同时失效让数据库压力涨到 4.8 倍</strong>，而且这不是瞬时尖刺——9,581 次查询分布在 3 秒里，持续压着数据库。</p>
+<h3 id="4-2-解法一：TTL-抖动"><a href="#4-2-解法一：TTL-抖动" class="headerlink" title="4.2 解法一：TTL 抖动"></a>4.2 解法一：TTL 抖动</h3><figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 反例：所有 key 都是 1 小时过期</span></span><br><span class="line">redis.set(key, value, <span class="number">3600</span>, TimeUnit.SECONDS);</span><br><span class="line"></span><br><span class="line"><span class="comment">// 正例：基础 TTL + 随机抖动</span></span><br><span class="line"><span class="type">int</span> <span class="variable">ttl</span> <span class="operator">=</span> <span class="number">3600</span> + ThreadLocalRandom.current().nextInt(<span class="number">600</span>);   <span class="comment">// 3600~4200s</span></span><br><span class="line">redis.set(key, value, ttl, TimeUnit.SECONDS);</span><br></pre></td></tr></table></figure>
+
+<table>
+<thead>
+<tr>
+<th>做法</th>
+<th>失效分布</th>
+<th>峰值压力</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>固定 TTL</td>
+<td>同一秒集中失效</td>
+<td>高</td>
+</tr>
+<tr>
+<td>TTL ± 10% 抖动</td>
+<td>摊到 10 分钟内</td>
+<td>低</td>
+</tr>
+</tbody></table>
+<h3 id="4-3-解法二：多级缓存-限流兜底"><a href="#4-3-解法二：多级缓存-限流兜底" class="headerlink" title="4.3 解法二：多级缓存 + 限流兜底"></a>4.3 解法二：多级缓存 + 限流兜底</h3><pre class="mermaid">flowchart LR
+    C["Client"] --> L1["本地缓存&lt;br/>(Caffeine)"]
+    L1 -- miss --> L2["Redis"]
+    L2 -- miss --> DB["MySQL"]
+    L2 -.->|"Redis 整体不可用"| FUSE["熔断/限流"]
+    FUSE --> FALLBACK["返回降级数据或排队"]</pre>
+
+<table>
+<thead>
+<tr>
+<th>手段</th>
+<th>作用</th>
 <th>代价</th>
-<th>具体表现</th>
-<th>缓解</th>
 </tr>
 </thead>
 <tbody><tr>
-<td>跨片操作</td>
-<td><code>MGET</code>&#x2F;Lua 报 <code>CROSSSLOT</code></td>
-<td>hash tag、应用侧拆分</td>
+<td>本地缓存（Caffeine）</td>
+<td>Redis 挂了还有一层</td>
+<td>一致性问题（多实例）</td>
 </tr>
 <tr>
-<td>多一次重定向</td>
-<td>请求打错节点返回 <code>MOVED</code>，客户端重试</td>
-<td>Smart client 缓存槽映射</td>
+<td>限流（Sentinel&#x2F;令牌桶）</td>
+<td>保护数据库不被打穿</td>
+<td>部分请求被拒</td>
 </tr>
 <tr>
-<td>运维复杂</td>
-<td>扩缩容、槽迁移、故障转移</td>
-<td>用成熟方案 + 演练</td>
+<td>熔断</td>
+<td>数据库撑不住时快速失败</td>
+<td>用户看到降级页</td>
 </tr>
 <tr>
-<td>一致性变难</td>
-<td>跨片事务不可用</td>
-<td>业务拆分、最终一致</td>
-</tr>
-<tr>
-<td>监控维度变多</td>
-<td>要按节点看命中率&#x2F;内存</td>
-<td>统一看板</td>
+<td>预热</td>
+<td>发布&#x2F;重启后先灌热点</td>
+<td>需要知道热点是什么</td>
 </tr>
 </tbody></table>
-<p><strong>一个常被忽略的成本</strong>：<code>MOVED</code> 重定向意味着一次请求变成两次往返。⑧ 的实测里，<code>SET user:1</code> 在错误节点上直接返回：</p>
-<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">MOVED 10778 172.19.0.7:6379</span><br></pre></td></tr></table></figure>
+<h3 id="4-4-动手验证：制造一次雪崩"><a href="#4-4-动手验证：制造一次雪崩" class="headerlink" title="4.4 动手验证：制造一次雪崩"></a>4.4 动手验证：制造一次雪崩</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 1) 预热 1 万个 key</span></span><br><span class="line"><span class="keyword">for</span> i <span class="keyword">in</span> $(<span class="built_in">seq</span> 1 10000); <span class="keyword">do</span> <span class="built_in">echo</span> <span class="string">&quot;SET user:<span class="variable">$i</span> x EX 300&quot;</span>; <span class="keyword">done</span> | redis-cli -p 6380 --pipe</span><br><span class="line"><span class="comment"># 2) 同时删掉（模拟集中过期）</span></span><br><span class="line"><span class="keyword">for</span> i <span class="keyword">in</span> $(<span class="built_in">seq</span> 1 10000); <span class="keyword">do</span> <span class="built_in">echo</span> <span class="string">&quot;DEL user:<span class="variable">$i</span>&quot;</span>; <span class="keyword">done</span> | redis-cli -p 6380 --pipe</span><br><span class="line"><span class="comment"># 3) 打请求，观察 MySQL Questions 的增速</span></span><br></pre></td></tr></table></figure>
 
-<p>客户端要再发一次。按 ② 的「一次往返 31 µs」算，<strong>每次重定向多一次 RTT</strong>；如果客户端不做槽缓存，所有请求都多一次 RTT，吞吐直接腰斩。</p>
-<h2 id="7-容量规划模板"><a href="#7-容量规划模板" class="headerlink" title="7. 容量规划模板"></a>7. 容量规划模板</h2><pre class="mermaid">flowchart LR
-    A["Target QPS"] --> B["Instance QPS ceiling&lt;br/>e.g. 200k"]
-    B --> C["Shards by QPS"]
-    D["Key count"] --> E["Per-key bytes&lt;br/>e.g. 1.3 KB"]
-    E --> F["Raw memory"]
-    F --> G["x replica x frag factor"]
-    G --> H["Shards by memory"]
-    C --> I["max(QPS shards, memory shards)"]
-    H --> I</pre>
-
-<h3 id="7-1-一张表算清"><a href="#7-1-一张表算清" class="headerlink" title="7.1 一张表算清"></a>7.1 一张表算清</h3><table>
+<p><strong>预期观察点</strong>：删除后的一段时间内，MySQL 的 <code>Questions</code> 增速是正常时的数倍，且 <code>SHOW PROCESSLIST</code> 里出现大量相同的查询。</p>
+<p><strong>判定标准</strong>：</p>
+<ul>
+<li>MySQL QPS 涨到平时的 3 倍以上 → 雪崩成立，需要 TTL 抖动；</li>
+<li>MySQL QPS 没变 → 你的 key 没有集中失效，或者根本没缓存。</li>
+</ul>
+<h2 id="5-生产组合方案"><a href="#5-生产组合方案" class="headerlink" title="5. 生产组合方案"></a>5. 生产组合方案</h2><h3 id="5-1-一张决策表"><a href="#5-1-一张决策表" class="headerlink" title="5.1 一张决策表"></a>5.1 一张决策表</h3><table>
 <thead>
 <tr>
-<th>输入</th>
-<th>取值</th>
-<th>来源</th>
+<th>问题</th>
+<th>首选</th>
+<th>兜底</th>
+<th>备注</th>
 </tr>
 </thead>
 <tbody><tr>
-<td>目标 QPS</td>
-<td>例如 50 万</td>
-<td>业务预估</td>
+<td>穿透</td>
+<td>参数校验 + 空值缓存</td>
+<td>布隆过滤器</td>
+<td>随机 ID 攻击必须上布隆</td>
 </tr>
 <tr>
-<td>单实例 QPS 上限</td>
-<td>例如 20 万（保守）</td>
-<td>本文 1.1 实测打折</td>
+<td>击穿</td>
+<td>互斥重建（<code>SET NX</code>）</td>
+<td>逻辑过期</td>
+<td>锁必须带超时</td>
 </tr>
 <tr>
-<td>需要实例数（读）</td>
-<td>3 主 + 3 从</td>
-<td>主从分摊读</td>
-</tr>
-<tr>
-<td>key 数量</td>
-<td>例如 2 亿</td>
-<td>业务</td>
-</tr>
-<tr>
-<td>单 key 内存</td>
-<td>例如 1.3 KB（1KB value）</td>
-<td>本文 1.2</td>
-</tr>
-<tr>
-<td>裸内存</td>
-<td>2 亿 × 1.3 KB ≈ 260 GB</td>
-<td>计算</td>
-</tr>
-<tr>
-<td>加副本与碎片（×2.5）</td>
-<td>≈ 650 GB</td>
-<td>经验系数</td>
-</tr>
-<tr>
-<td>单机内存上限</td>
-<td>例如 64 GB</td>
-<td>硬件</td>
-</tr>
-<tr>
-<td>分片数</td>
-<td>650 &#x2F; 64 ≈ 11 → 12 片</td>
-<td>向上取整</td>
+<td>雪崩</td>
+<td>TTL 抖动</td>
+<td>多级缓存 + 限流</td>
+<td>还要考虑 Redis 整体挂掉</td>
 </tr>
 </tbody></table>
-<p><strong>结论</strong>：这个场景需要 12 个分片（可以 12 主 + 12 从），而不是「加一台更大的机器」。</p>
-<h3 id="7-2-分片前必须做的三件事"><a href="#7-2-分片前必须做的三件事" class="headerlink" title="7.2 分片前必须做的三件事"></a>7.2 分片前必须做的三件事</h3><table>
+<h3 id="5-2-与-MySQL-系列的联动"><a href="#5-2-与-MySQL-系列的联动" class="headerlink" title="5.2 与 MySQL 系列的联动"></a>5.2 与 MySQL 系列的联动</h3><table>
 <thead>
 <tr>
-<th>事项</th>
-<th>为什么</th>
+<th>问题</th>
+<th>本文实测</th>
+<th>MySQL 侧的对应能力</th>
 </tr>
 </thead>
 <tbody><tr>
-<td>清理大 key</td>
-<td>大 key 会让分片不均（③⑤）</td>
+<td>穿透打到 9,241 DB QPS</td>
+<td>一个接口占单机拐点（约 5 万）的 18%</td>
+<td>索引与慢查询优化（③④）</td>
 </tr>
 <tr>
-<td>统一 TTL 策略</td>
-<td>避免集中失效（⑨）</td>
+<td>击穿瞬间 50 个慢查询</td>
+<td>连接池被占满的风险</td>
+<td>池大小与等待（⑪）</td>
 </tr>
 <tr>
-<td>客户端支持 MOVED</td>
-<td>否则每次请求多一次 RTT</td>
+<td>雪崩 3,194 DB QPS 持续 3 秒</td>
+<td>需要限流兜底</td>
+<td>容量规划（⑫）</td>
 </tr>
 </tbody></table>
+<p><strong>核心认知</strong>：缓存的三大问题，本质都是「数据库的容量问题」。缓存只是把请求挡在数据库前面，挡不住的部分会以 QPS 的形式砸到 MySQL 上。</p>
+<h2 id="6-四种写策略"><a href="#6-四种写策略" class="headerlink" title="6. 四种写策略"></a>6. 四种写策略</h2><table>
+<thead>
+<tr>
+<th>策略</th>
+<th>顺序</th>
+<th>直觉</th>
+<th>本文实测</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>A</td>
+<td>先更库，再删缓存</td>
+<td>最常见，Cache-Aside 标准做法</td>
+<td>0&#x2F;60 不一致</td>
+</tr>
+<tr>
+<td>B</td>
+<td>先删缓存，再更库</td>
+<td>「让缓存先失效更保险」</td>
+<td><strong>60&#x2F;60 不一致</strong></td>
+</tr>
+<tr>
+<td>C</td>
+<td>先删缓存，更库，延迟再删一次</td>
+<td>延迟双删</td>
+<td>0&#x2F;60 不一致</td>
+</tr>
+<tr>
+<td>D</td>
+<td>只更库，不动缓存</td>
+<td>靠 TTL 自然过期</td>
+<td>60&#x2F;60 不一致</td>
+</tr>
+</tbody></table>
+<pre class="mermaid">sequenceDiagram
+    participant W as Writer
+    participant R as Reader
+    participant DB as MySQL
+    participant C as Redis
+    Note over W,C: B: delete-then-update (broken)
+    W->>C: DEL item:1
+    R->>C: GET item:1 -> nil
+    R->>DB: SELECT -> old value A
+    R->>C: SET item:1 = A
+    W->>DB: UPDATE -> B
+    Note over C: cache still A, DB is B</pre>
+
+<h2 id="7-实测：谁会真的不一致"><a href="#7-实测：谁会真的不一致" class="headerlink" title="7. 实测：谁会真的不一致"></a>7. 实测：谁会真的不一致</h2><p>方法：60 轮，每轮 8 个读线程持续读（读不到就回源并写回缓存），写线程执行一次更新，立刻对比缓存与数据库。</p>
+<table>
+<thead>
+<tr>
+<th>策略</th>
+<th>不一致轮数</th>
+<th>不一致率</th>
+<th>结束时 cache &#x2F; db</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>A 先更库再删缓存</td>
+<td><strong>0</strong> &#x2F; 60</td>
+<td>0%</td>
+<td>B &#x2F; B ✅</td>
+</tr>
+<tr>
+<td>B 先删缓存再更库</td>
+<td><strong>60</strong> &#x2F; 60</td>
+<td><strong>100%</strong></td>
+<td>A &#x2F; B ❌</td>
+</tr>
+<tr>
+<td>C 先删-更库-延迟再删</td>
+<td><strong>0</strong> &#x2F; 60</td>
+<td>0%</td>
+<td>B &#x2F; B ✅</td>
+</tr>
+<tr>
+<td>D 只更库不动缓存</td>
+<td><strong>60</strong> &#x2F; 60</td>
+<td>100%</td>
+<td>A &#x2F; B ❌</td>
+</tr>
+</tbody></table>
+<p><strong>为什么 B 全错</strong>：读线程在「缓存已删、数据库还没更新」的窗口里回源，读到旧值 A 并写回缓存。写线程随后把数据库改成 B，但缓存里已经是 A——而且<strong>没有任何机制会再删它</strong>，直到 TTL 到期。</p>
+<h3 id="7-1-B-的危险在于「持续」而不是「短暂」"><a href="#7-1-B-的危险在于「持续」而不是「短暂」" class="headerlink" title="7.1 B 的危险在于「持续」而不是「短暂」"></a>7.1 B 的危险在于「持续」而不是「短暂」</h3><table>
+<thead>
+<tr>
+<th>策略</th>
+<th>不一致持续时间</th>
+<th>影响</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>A</td>
+<td>等于「更库到删缓存」的间隔（本文 20ms → 实测窗口 23ms）</td>
+<td>短暂，可接受</td>
+</tr>
+<tr>
+<td>B</td>
+<td><strong>直到 TTL 到期</strong>（TTL 1 小时就是 1 小时）</td>
+<td>持续，不可接受</td>
+</tr>
+<tr>
+<td>C</td>
+<td>同 A（多一次删除兜底）</td>
+<td>短暂</td>
+</tr>
+<tr>
+<td>D</td>
+<td>直到 TTL 到期</td>
+<td>持续，但 TTL 短时可接受</td>
+</tr>
+</tbody></table>
+<p><strong>这就是「先删缓存再更库」被很多人认为「更安全」的误区</strong>：它看起来让旧数据更快失效，实际上制造了一个「读回源把旧值写回」的机会窗口，而且窗口之后无人修复。</p>
+<h2 id="8-不一致窗口有多宽"><a href="#8-不一致窗口有多宽" class="headerlink" title="8. 不一致窗口有多宽"></a>8. 不一致窗口有多宽</h2><table>
+<thead>
+<tr>
+<th>策略</th>
+<th>配置</th>
+<th>实测最长不一致窗口</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>A 先更库再删缓存</td>
+<td>更库与删缓存间隔 20ms</td>
+<td><strong>23 ms</strong></td>
+</tr>
+<tr>
+<td>C 异步删除（模拟 binlog 订阅，50ms 轮询）</td>
+<td>轮询间隔 50ms</td>
+<td><strong>58 ms</strong></td>
+</tr>
+<tr>
+<td>B 先删缓存再更库</td>
+<td>间隔 20ms</td>
+<td>持续到 TTL（本文不设上限）</td>
+</tr>
+</tbody></table>
+<pre class="mermaid">flowchart LR
+    T0["DB commit B"] --> W1["window: readers still see A"]
+    W1 --> T1["cache deleted"]
+    T1 --> OK["next read repopulates B"]
+    T0 -.->|"A 策略：窗口 = 删缓存的延迟"| W1</pre>
+
+<p><strong>结论</strong>：把「删缓存」放在「更库提交之后」，窗口就是一个 RTT 级别（几十毫秒）；放在之前，窗口就是 TTL 级别。</p>
+<h2 id="9-异步删除：binlog-订阅"><a href="#9-异步删除：binlog-订阅" class="headerlink" title="9. 异步删除：binlog 订阅"></a>9. 异步删除：binlog 订阅</h2><pre class="mermaid">flowchart LR
+    A["Application"] -->|"1. UPDATE"| DB["MySQL"]
+    DB -->|"2. binlog"| C["Canal / Debezium"]
+    C -->|"3. 删除缓存"| R["Redis"]
+    A -.->|"同步路径只写库"| DB</pre>
+
+<table>
+<thead>
+<tr>
+<th>方案</th>
+<th>窗口</th>
+<th>优点</th>
+<th>代价</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>应用内删缓存（A）</td>
+<td>一个 RTT（本文 23ms）</td>
+<td>简单</td>
+<td>删缓存失败就没兜底</td>
+</tr>
+<tr>
+<td>binlog 订阅异步删</td>
+<td>消费延迟（本文模拟 50ms → 58ms）</td>
+<td>与业务解耦、可重放</td>
+<td>需要 Canal&#x2F;Debezium、多一套组件</td>
+</tr>
+<tr>
+<td>延迟双删（C）</td>
+<td>同 A</td>
+<td>兜底成本低</td>
+<td>「延迟多久」难定，且引入 sleep</td>
+</tr>
+</tbody></table>
+<p><strong>binlog 订阅的额外好处</strong>：它能捕获「非应用路径」的变更（DBA 手工改数据、其他服务的写入），这是应用内删缓存做不到的。</p>
+<h3 id="9-1-延迟双删的「延迟」该多久"><a href="#9-1-延迟双删的「延迟」该多久" class="headerlink" title="9.1 延迟双删的「延迟」该多久"></a>9.1 延迟双删的「延迟」该多久</h3><figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">updateDb(entity);              <span class="comment">// 1. 更新数据库</span></span><br><span class="line">redis.delete(key);             <span class="comment">// 2. 立即删一次</span></span><br><span class="line"><span class="comment">// 3. 延迟再删一次：要覆盖「读请求的回源 + 写回」这段时间</span></span><br><span class="line">scheduledExecutor.schedule(() -&gt; redis.delete(key), <span class="number">500</span>, TimeUnit.MILLISECONDS);</span><br></pre></td></tr></table></figure>
+
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>取值依据</th>
+<th>风险</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>延迟时间</td>
+<td>≥ 一次「读回源 + 写回缓存」的耗时（本文 RTT 级别，几十 ms）</td>
+<td>太短：覆盖不到；太长：多一次删除、缓存短时间内频繁失效</td>
+</tr>
+<tr>
+<td>线程池</td>
+<td>独立调度线程池</td>
+<td>与业务线程池混用会互相影响</td>
+</tr>
+</tbody></table>
+<p>本文实测：延迟 300ms 的双删，60 轮 0 不一致——因为第一次删除后写入的旧值，被 300ms 后的第二次删除清掉了。</p>
+<pre class="mermaid">flowchart TD
+    Q{"一致性要求"} -->|"能接受毫秒窗口"| A["先更库再删缓存&lt;br/>+ 删除重试"]
+    Q -->|"需要更快收敛"| B["延迟双删&lt;br/>或 binlog 订阅"]
+    Q -->|"必须强一致"| C["读写都走主库&lt;br/>或加版本号校验"]
+    A --> R["加对账任务兜底"]
+    B --> R</pre>
+
+<h2 id="10-更强的方案：读主库-版本号"><a href="#10-更强的方案：读主库-版本号" class="headerlink" title="10. 更强的方案：读主库 + 版本号"></a>10. 更强的方案：读主库 + 版本号</h2><table>
+<thead>
+<tr>
+<th>方案</th>
+<th>一致性</th>
+<th>性能</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>A 先更库再删缓存</td>
+<td>最终一致（窗口 ~ms）</td>
+<td>高</td>
+<td>绝大多数场景</td>
+</tr>
+<tr>
+<td>延迟双删</td>
+<td>最终一致（窗口更小）</td>
+<td>高</td>
+<td>删缓存可能失败时兜底</td>
+</tr>
+<tr>
+<td>binlog 订阅</td>
+<td>最终一致（窗口 &#x3D; 消费延迟）</td>
+<td>高</td>
+<td>需要覆盖非应用写入</td>
+</tr>
+<tr>
+<td>读写都走主库</td>
+<td>强一致</td>
+<td>低（主库压力翻倍）</td>
+<td>金额、库存等关键字段</td>
+</tr>
+<tr>
+<td>缓存带版本号 + 校验</td>
+<td>可检测</td>
+<td>中</td>
+<td>对一致性要求高的读</td>
+</tr>
+</tbody></table>
+<p><strong>「读主库」的代价很实在</strong>：⑧ 说过主从是异步复制，读写分离时读从库可能读到旧值。所以「强一致 &#x3D; 读写都走主库」，这是容量与一致性的直接兑换。</p>
+<h3 id="10-1-一个容易被忽略的不一致来源：主从延迟"><a href="#10-1-一个容易被忽略的不一致来源：主从延迟" class="headerlink" title="10.1 一个容易被忽略的不一致来源：主从延迟"></a>10.1 一个容易被忽略的不一致来源：主从延迟</h3><p>即使你用了 A 策略，如果读请求走了从库：</p>
+<table>
+<thead>
+<tr>
+<th>时序</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>写主库（成功）</td>
+<td>主库 &#x3D; B</td>
+</tr>
+<tr>
+<td>删缓存（成功）</td>
+<td>缓存空</td>
+</tr>
+<tr>
+<td>读请求 → 从库（还没同步到 B）</td>
+<td>读到 A，写回缓存 &#x3D; A</td>
+</tr>
+<tr>
+<td>从库追平</td>
+<td>数据库 &#x3D; B，<strong>缓存还是 A</strong></td>
+</tr>
+</tbody></table>
+<p><strong>这是「A 策略 + 读写分离」组合下的隐藏 bug</strong>：删缓存的窗口虽然只有毫秒，但读从库可能读到回滚前的值。处理办法：</p>
+<table>
+<thead>
+<tr>
+<th>手段</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>写后一段时间内强制读主库</td>
+<td>比如 500ms 内该 key 走主库</td>
+</tr>
+<tr>
+<td>用 GTID&#x2F;位点等待</td>
+<td>从库等到指定位置再返回（MySQL 系列 ⑧）</td>
+</tr>
+<tr>
+<td>缓存删除加「延时双删」</td>
+<td>覆盖主从延迟窗口</td>
+</tr>
+</tbody></table>
+<h3 id="10-2-动手验证：复现-B-的-100-不一致"><a href="#10-2-动手验证：复现-B-的-100-不一致" class="headerlink" title="10.2 动手验证：复现 B 的 100% 不一致"></a>10.2 动手验证：复现 B 的 100% 不一致</h3><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 写线程：先删缓存，再更库（错误顺序）</span></span><br><span class="line">redis.delete(key)</span><br><span class="line">time.sleep(<span class="number">0.02</span>)          <span class="comment"># 模拟更库耗时</span></span><br><span class="line">db.execute(<span class="string">&#x27;UPDATE items SET name=%s WHERE id=1&#x27;</span>, (<span class="string">&#x27;B&#x27;</span>,))</span><br><span class="line"></span><br><span class="line"><span class="comment"># 读线程：读不到就回源并写回</span></span><br><span class="line">v = redis.get(key)</span><br><span class="line"><span class="keyword">if</span> v <span class="keyword">is</span> <span class="literal">None</span>:</span><br><span class="line">    v = db.query_one(<span class="string">&#x27;SELECT name FROM items WHERE id=1&#x27;</span>)</span><br><span class="line">    redis.<span class="built_in">set</span>(key, v, ex=<span class="number">3600</span>)</span><br></pre></td></tr></table></figure>
+
+<p><strong>预期观察点</strong>：并发跑 60 轮，几乎每轮结束时 <code>redis.get(key)</code> 都是旧值 <code>A</code>，而数据库是 <code>B</code>。</p>
+<p><strong>判定标准</strong>：</p>
+<ul>
+<li>不一致率接近 100% → 你用了「先删缓存再更库」，立刻改成先更库；</li>
+<li>不一致率 0% 但偶发 → 检查是不是读写分离读到了从库（5.1）；</li>
+<li>延迟双删后仍然不一致 → 延迟时间太短，或第二次删除失败没重试。</li>
+</ul>
+<h2 id="11-为什么是「删缓存」而不是「更新缓存」"><a href="#11-为什么是「删缓存」而不是「更新缓存」" class="headerlink" title="11. 为什么是「删缓存」而不是「更新缓存」"></a>11. 为什么是「删缓存」而不是「更新缓存」</h2><table>
+<thead>
+<tr>
+<th>做法</th>
+<th>并发写两次的结果</th>
+<th>问题</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>更新缓存</td>
+<td>请求 1 写 DB&#x3D;A、缓存&#x3D;A；请求 2 写 DB&#x3D;B、缓存&#x3D;B</td>
+<td>如果顺序错乱（缓存 B 先写、A 后写），缓存停在 A，DB 是 B</td>
+</tr>
+<tr>
+<td>删除缓存</td>
+<td>两次都只是 DEL</td>
+<td>幂等，谁先谁后结果一样，下一次读会回源到最新值</td>
+</tr>
+</tbody></table>
+<p><strong>本质</strong>：删除是幂等操作，更新不是。并发场景下「谁最后写缓存」无法保证，而删除没有这个问题——代价只是下一次读多一次回源（几十微秒到几毫秒）。</p>
+<p><strong>什么时候可以更新缓存</strong>：写少读多、且能保证串行（比如单线程消费 binlog），此时更新缓存可以省掉一次回源。</p>
+<h2 id="12-一把合格的锁需要四个属性"><a href="#12-一把合格的锁需要四个属性" class="headerlink" title="12. 一把合格的锁需要四个属性"></a>12. 一把合格的锁需要四个属性</h2><table>
+<thead>
+<tr>
+<th>属性</th>
+<th>含义</th>
+<th>不做会怎样</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>互斥</td>
+<td>同一时刻只有一个持有者</td>
+<td><code>SET NX</code> 保证</td>
+</tr>
+<tr>
+<td>超时</td>
+<td>持锁者崩溃后能自动释放</td>
+<td>死锁，谁也别想拿</td>
+</tr>
+<tr>
+<td>持有者标识</td>
+<td>释放时能确认「是我的锁」</td>
+<td>误删别人的锁（2.1）</td>
+</tr>
+<tr>
+<td>可重入（可选）</td>
+<td>同一线程可重复获取</td>
+<td>自己把自己锁死</td>
+</tr>
+</tbody></table>
+<pre class="mermaid">stateDiagram-v2
+    [*] --> Free: 无锁
+    Free --> Held: SET NX PX ok
+    Held --> Held: 续期（watchdog）
+    Held --> Free: Lua 校验后 DEL
+    Held --> Free: TTL 到期（持有者崩了）
+    Held --> HeldByOther: TTL 到期但业务还在跑
+    HeldByOther --> [*]: 双持有者（危险）</pre>
+
+<h2 id="13-三个必踩的坑"><a href="#13-三个必踩的坑" class="headerlink" title="13. 三个必踩的坑"></a>13. 三个必踩的坑</h2><h3 id="13-1-用-DEL-释放，会删掉别人的锁"><a href="#13-1-用-DEL-释放，会删掉别人的锁" class="headerlink" title="13.1 用 DEL 释放，会删掉别人的锁"></a>13.1 用 <code>DEL</code> 释放，会删掉别人的锁</h3><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># c1 加锁成功</span></span><br><span class="line">c1: SET lock:order &lt;uuid1&gt; NX PX <span class="number">5000</span>   -&gt; <span class="literal">True</span></span><br><span class="line"><span class="comment"># c2 尝试加锁失败</span></span><br><span class="line">c2: SET lock:order &lt;uuid2&gt; NX PX <span class="number">5000</span>   -&gt; <span class="literal">None</span></span><br><span class="line"><span class="comment"># c2 的代码「释放锁」时直接 DEL</span></span><br><span class="line">c2: DEL lock:order                       -&gt; <span class="number">1</span></span><br><span class="line"><span class="comment"># 结果</span></span><br><span class="line">c2: SET lock:order &lt;uuid2&gt; NX PX <span class="number">5000</span>   -&gt; <span class="literal">True</span>   <span class="comment"># c2 拿到了</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>问题</strong>：c1 以为自己还持有锁，实际上锁已经被 c2 删掉并抢走。</p>
+<p><strong>正确释放</strong>：用 Lua 校验 value 再删（原子）：</p>
+<figure class="highlight lua"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">if</span> redis.call(<span class="string">&#x27;GET&#x27;</span>, KEYS[<span class="number">1</span>]) == ARGV[<span class="number">1</span>] <span class="keyword">then</span></span><br><span class="line">  <span class="keyword">return</span> redis.call(<span class="string">&#x27;DEL&#x27;</span>, KEYS[<span class="number">1</span>])</span><br><span class="line"><span class="keyword">else</span></span><br><span class="line">  <span class="keyword">return</span> <span class="number">0</span></span><br><span class="line"><span class="keyword">end</span></span><br></pre></td></tr></table></figure>
+
+<p>实测：</p>
+<table>
+<thead>
+<tr>
+<th>操作</th>
+<th>返回</th>
+<th>含义</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>用别人的 value 释放</td>
+<td><strong>0</strong></td>
+<td>拒绝，锁没被删</td>
+</tr>
+<tr>
+<td>用自己的 value 释放</td>
+<td><strong>1</strong></td>
+<td>成功删除</td>
+</tr>
+</tbody></table>
+<h3 id="13-2-任务超时：锁自动过期，出现两个持有者"><a href="#13-2-任务超时：锁自动过期，出现两个持有者" class="headerlink" title="13.2 任务超时：锁自动过期，出现两个持有者"></a>13.2 任务超时：锁自动过期，出现两个持有者</h3><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">c1: SET lock:job &lt;uuid1&gt; NX PX <span class="number">300</span>    <span class="comment"># TTL 300ms</span></span><br><span class="line"><span class="comment"># c1 的任务需要 500ms</span></span><br><span class="line">time.sleep(<span class="number">0.5</span>)</span><br><span class="line">c2: SET lock:job &lt;uuid2&gt; NX PX <span class="number">5000</span>   <span class="comment"># -&gt; True，锁已过期</span></span><br></pre></td></tr></table></figure>
+
+<p>实测结果：</p>
+<table>
+<thead>
+<tr>
+<th>观察点</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>c1 任务还在跑（已 500ms）</td>
+<td>是</td>
+</tr>
+<tr>
+<td>c2 是否拿到锁</td>
+<td><strong>是</strong></td>
+</tr>
+<tr>
+<td>当前锁的持有者</td>
+<td>c2</td>
+</tr>
+<tr>
+<td>c1 尝试释放（Lua 校验）</td>
+<td><strong>0（拒绝）</strong></td>
+</tr>
+</tbody></table>
+<p><strong>这是最危险的场景</strong>：两个客户端同时在执行「只允许一个人做」的操作（扣库存、重复下单）。Lua 校验至少避免了 c1 误删 c2 的锁，但<strong>无法阻止两个业务同时在跑</strong>。</p>
+<table>
+<thead>
+<tr>
+<th>解法</th>
+<th>做法</th>
+<th>代价</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>watchdog 自动续期</td>
+<td>后台线程每 1&#x2F;3 TTL 续一次</td>
+<td>续期线程崩了照样失效（Redisson 方案）</td>
+</tr>
+<tr>
+<td>任务幂等 + 状态机</td>
+<td>业务自己防重复</td>
+<td>需要业务改造</td>
+</tr>
+<tr>
+<td>长 TTL + 业务超时</td>
+<td>TTL 远大于任务时间</td>
+<td>TTL 过长会拖慢故障恢复</td>
+</tr>
+</tbody></table>
+<h3 id="13-3-主从切换：两个节点各有一把同名锁（实测）"><a href="#13-3-主从切换：两个节点各有一把同名锁（实测）" class="headerlink" title="13.3 主从切换：两个节点各有一把同名锁（实测）"></a>13.3 主从切换：两个节点各有一把同名锁（实测）</h3><p>先说我<strong>没复现出来</strong>的那个实验：在 loopback 上，<code>SET</code> 之后立刻断链、立刻杀主，从库<strong>已经同步了</strong>这把锁（复制延迟 &lt;1ms），所以哨兵提升后 B 拿不到锁。</p>
+<p>但这不代表安全——一旦网络有延迟或从库在阻塞，这个窗口就会打开。而下面这个场景<strong>一定能复现</strong>：</p>
+<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">1. A 在旧主上加锁 lock:job = A-owner        -&gt; OK</span><br><span class="line">2. 旧主宕机，从库被提升为新主（REPLICAOF NO ONE）</span><br><span class="line">3. B 在新主上加锁 lock:job = B-owner        -&gt; OK</span><br><span class="line">4. 旧主重启（没有任何 fencing）</span><br><span class="line">5. 旧主角色仍是 master，仍可写入</span><br><span class="line">6. A 的锁仍在旧主上                        -&gt; A-owner</span><br></pre></td></tr></table></figure>
+
+<p>实测输出：</p>
+<table>
+<thead>
+<tr>
+<th>检查点</th>
+<th>结果</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>新主上的锁</td>
+<td><code>B-owner</code></td>
+</tr>
+<tr>
+<td>旧主重启后的角色</td>
+<td><strong><code>master</code></strong></td>
+</tr>
+<tr>
+<td>旧主是否还能加锁</td>
+<td><strong>OK</strong></td>
+</tr>
+<tr>
+<td>旧主上的锁</td>
+<td><code>A-owner</code></td>
+</tr>
+</tbody></table>
+<p><strong>两个节点各持一把同名锁，两个客户端同时认为自己独占</strong>。这不是 Redis 的 bug，是「没有被隔离的旧主」+「异步复制」的必然结果。</p>
+<pre class="mermaid">flowchart LR
+    A["Client A&lt;br/>lock:job = A-owner"] --> M1["Old master&lt;br/>(not fenced)"]
+    B["Client B&lt;br/>lock:job = B-owner"] --> M2["New master&lt;br/>(promoted replica)"]
+    M1 -.->|"no replication"| M2
+    M1 --> D1["Both believe exclusive"]
+    M2 --> D1</pre>
+
+<p><strong>工程上的解法只有两个方向</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>方向</th>
+<th>做法</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>隔离旧主（fencing）</td>
+<td>切换时强制旧主 <code>readonly</code>、或直接断电&#x2F;销毁；应用侧只认 VIP</td>
+</tr>
+<tr>
+<td>放弃「绝对互斥」的假设</td>
+<td>业务幂等 + 唯一约束兜底（数据库唯一索引是最后防线）</td>
+</tr>
+</tbody></table>
+<h2 id="14-从-SET-NX-到-Redisson"><a href="#14-从-SET-NX-到-Redisson" class="headerlink" title="14. 从 SET NX 到 Redisson"></a>14. 从 <code>SET NX</code> 到 Redisson</h2><table>
+<thead>
+<tr>
+<th>能力</th>
+<th>原生 <code>SET NX</code></th>
+<th>Redisson</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>互斥</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>超时</td>
+<td>手动设 PX</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>安全释放</td>
+<td>自己写 Lua</td>
+<td>✅ 内置</td>
+</tr>
+<tr>
+<td>自动续期</td>
+<td>❌ 自己写线程</td>
+<td>✅ watchdog（默认 30s TTL，每 10s 续）</td>
+</tr>
+<tr>
+<td>可重入</td>
+<td>❌</td>
+<td>✅ 用 Hash 记录重入次数</td>
+</tr>
+<tr>
+<td>等待&#x2F;公平</td>
+<td>❌ 自己轮询</td>
+<td>✅ 提供 <code>tryLock(waitTime)</code> 与公平锁</td>
+</tr>
+</tbody></table>
+<pre class="mermaid">sequenceDiagram
+    participant T as Business thread
+    participant W as watchdog
+    participant R as Redis
+    T->>R: SET lock NX PX 30000
+    W->>W: schedule at TTL/3 (10s)
+    W->>R: PEXPIRE lock 30000（续期）
+    T->>R: Lua 校验+DEL（业务结束）
+    Note over W: 业务线程结束后取消续期</pre>
+
+<p><strong>watchdog 的边界</strong>：它靠 JVM 里的定时线程续期。如果进程被 <code>kill -9</code> 或长时间 GC，续期停止，锁到期自动释放——这是设计意图（防止死锁），但也意味着<strong>业务必须幂等</strong>。</p>
+<h2 id="15-RedLock-的争议在争什么"><a href="#15-RedLock-的争议在争什么" class="headerlink" title="15. RedLock 的争议在争什么"></a>15. RedLock 的争议在争什么</h2><table>
+<thead>
+<tr>
+<th>观点</th>
+<th>主张</th>
+<th>核心论据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>antirez（RedLock）</td>
+<td>向 N 个独立 Redis 加锁，多数成功即视为持有</td>
+<td>单点故障下仍能互斥</td>
+</tr>
+<tr>
+<td>Kleppmann</td>
+<td>RedLock 不能保证「锁的持有者一定是执行者」</td>
+<td>依赖时钟假设；GC 停顿会让持有者失去锁而不自知</td>
+</tr>
+</tbody></table>
+<p><strong>争论的本质不是「RedLock 实现得好不好」，而是「你到底需不需要一把绝对安全的锁」</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>你的需求</th>
+<th>建议</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>防止重复执行（可幂等）</td>
+<td>单实例 <code>SET NX</code> + 幂等 + 唯一索引兜底</td>
+</tr>
+<tr>
+<td>互斥访问共享资源（不可幂等）</td>
+<td>需要 fencing token（每次加锁递增的版本号，下游校验）</td>
+</tr>
+<tr>
+<td>强一致（金融扣减）</td>
+<td>别用 Redis 锁，用数据库行锁&#x2F;事务（MySQL 系列 ⑤⑥）</td>
+</tr>
+</tbody></table>
+<p><strong>一句话</strong>：Redis 锁适合「防重复」，不适合「防并发写」。后者要靠数据库约束或 fencing。</p>
+<h2 id="16-限流：三种算法的实测"><a href="#16-限流：三种算法的实测" class="headerlink" title="16. 限流：三种算法的实测"></a>16. 限流：三种算法的实测</h2><h3 id="16-1-固定窗口：边界上能放行-2-倍"><a href="#16-1-固定窗口：边界上能放行-2-倍" class="headerlink" title="16.1 固定窗口：边界上能放行 2 倍"></a>16.1 固定窗口：边界上能放行 2 倍</h3><p>按秒取整计数（<code>key = prefix .. floor(now/1000)</code>），在「秒边界前后」各打 100 个请求：</p>
+<table>
+<thead>
+<tr>
+<th>算法</th>
+<th>边界前放行</th>
+<th>边界后放行</th>
+<th>合计（limit&#x3D;100&#x2F;s）</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>固定窗口（按秒取整）</td>
+<td>100</td>
+<td><strong>100</strong></td>
+<td><strong>200（2 倍超发）</strong></td>
+</tr>
+<tr>
+<td>滑动窗口（ZSET）</td>
+<td>100</td>
+<td>0</td>
+<td><strong>100</strong></td>
+</tr>
+</tbody></table>
+<p><strong>固定窗口的问题</strong>：跨边界的那一瞬间，两个窗口各自独立计数，实际速率可以是限制值的 2 倍。</p>
+<h3 id="16-2-滑动窗口：精确但占内存"><a href="#16-2-滑动窗口：精确但占内存" class="headerlink" title="16.2 滑动窗口：精确但占内存"></a>16.2 滑动窗口：精确但占内存</h3><figure class="highlight lua"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 每个请求记录一个时间戳，统计最近 window 内的数量</span></span><br><span class="line">redis.call(<span class="string">&#x27;ZREMRANGEBYSCORE&#x27;</span>, key, <span class="number">0</span>, now - window)</span><br><span class="line"><span class="keyword">if</span> redis.call(<span class="string">&#x27;ZCARD&#x27;</span>, key) &lt; limit <span class="keyword">then</span></span><br><span class="line">  redis.call(<span class="string">&#x27;ZADD&#x27;</span>, key, now, now .. <span class="string">&#x27;-&#x27;</span> .. <span class="built_in">math</span>.<span class="built_in">random</span>(<span class="number">1000000</span>))</span><br><span class="line">  <span class="keyword">return</span> <span class="number">1</span></span><br><span class="line"><span class="keyword">end</span></span><br><span class="line"><span class="keyword">return</span> <span class="number">0</span></span><br></pre></td></tr></table></figure>
+
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>表现</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>精度</td>
+<td>高（严格 ≤ limit&#x2F;window）</td>
+</tr>
+<tr>
+<td>内存</td>
+<td>每个请求一条 ZSET 成员（限流值 × 窗口内请求数）</td>
+</tr>
+<tr>
+<td>适用</td>
+<td>中小流量、要精确控制</td>
+</tr>
+</tbody></table>
+<h3 id="16-3-令牌桶：允许突发"><a href="#16-3-令牌桶：允许突发" class="headerlink" title="16.3 令牌桶：允许突发"></a>16.3 令牌桶：允许突发</h3><figure class="highlight lua"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 桶容量 capacity，每秒补 rate 个</span></span><br><span class="line">tokens = <span class="built_in">min</span>(capacity, tokens + delta * rate)</span><br><span class="line"><span class="keyword">if</span> tokens &gt;= <span class="number">1</span> <span class="keyword">then</span> tokens = tokens - <span class="number">1</span>; <span class="keyword">return</span> <span class="number">1</span> <span class="keyword">end</span></span><br><span class="line"><span class="keyword">return</span> <span class="number">0</span></span><br></pre></td></tr></table></figure>
+
+<p>实测（capacity&#x3D;100、rate&#x3D;100&#x2F;s，150ms 内两批共 200 个请求）：</p>
+<table>
+<thead>
+<tr>
+<th>算法</th>
+<th>放行</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>令牌桶</td>
+<td><strong>117</strong></td>
+<td>100 个初始令牌 + 150ms 补的 ~15 个</td>
+</tr>
+<tr>
+<td>固定窗口</td>
+<td>100（同窗口内）</td>
+<td>首批用完后同一窗口内全拒</td>
+</tr>
+</tbody></table>
+<p><strong>令牌桶的价值是「允许突发」</strong>：只要桶里有令牌，瞬时就能通过。适合「平时低流量、偶发峰值」的接口。</p>
+<pre class="mermaid">flowchart LR
+    subgraph FW["Fixed window"]
+        F1["counter per second"] --> F2["boundary: 200 allowed&lt;br/>for limit 100"]
+    end
+    subgraph SW["Sliding window"]
+        S1["ZSET of timestamps"] --> S2["strictly 100 allowed"]
+    end
+    subgraph TB["Token bucket"]
+        T1["tokens + refill rate"] --> T2["burst allowed: 117"]
+    end</pre>
+
+<h3 id="16-4-三种算法对比"><a href="#16-4-三种算法对比" class="headerlink" title="16.4 三种算法对比"></a>16.4 三种算法对比</h3><table>
+<thead>
+<tr>
+<th>算法</th>
+<th>精度</th>
+<th>内存</th>
+<th>突发能力</th>
+<th>实现复杂度</th>
+<th>适用</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>固定窗口</td>
+<td>低（边界 2 倍）</td>
+<td>一个计数器</td>
+<td>无</td>
+<td>最低</td>
+<td>粗粒度限制</td>
+</tr>
+<tr>
+<td>滑动窗口</td>
+<td>高</td>
+<td>O(limit)</td>
+<td>无</td>
+<td>中</td>
+<td>精确限流</td>
+</tr>
+<tr>
+<td>令牌桶</td>
+<td>中（允许突发）</td>
+<td>两个字段</td>
+<td><strong>有</strong></td>
+<td>中</td>
+<td>允许峰值的场景</td>
+</tr>
+<tr>
+<td>漏桶</td>
+<td>高（匀速）</td>
+<td>队列</td>
+<td>无（削峰）</td>
+<td>中</td>
+<td>需要平滑输出</td>
+</tr>
+</tbody></table>
+<h3 id="16-5-动手验证：边界突发"><a href="#16-5-动手验证：边界突发" class="headerlink" title="16.5 动手验证：边界突发"></a>16.5 动手验证：边界突发</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 固定窗口（按秒取整）</span></span><br><span class="line"><span class="comment"># 1) 等到「秒边界前 100ms」，打满 100 个请求</span></span><br><span class="line"><span class="comment"># 2) 跨过边界，再打 100 个</span></span><br><span class="line"><span class="comment"># 预期：200 个全部放行（2 倍超发）</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 滑动窗口</span></span><br><span class="line"><span class="comment"># 同样操作，预期只有 100 个放行</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>预期观察点</strong>：固定窗口的放行数是滑动窗口的 2 倍。</p>
+<p><strong>判定标准</strong>：</p>
+<ul>
+<li>固定窗口放行 ≈ 2×limit → 边界问题成立，换滑动窗口或令牌桶；</li>
+<li>两者都只放行 100 → 你的窗口是「首次请求开始计时」，不是「按秒取整」，问题被掩盖了；</li>
+<li>令牌桶放行 ≈ limit + rate×间隔 → 正常（突发能力）。</li>
+</ul>
+<h2 id="17-HotKey-与-BigKey-治理"><a href="#17-HotKey-与-BigKey-治理" class="headerlink" title="17. HotKey 与 BigKey 治理"></a>17. HotKey 与 BigKey 治理</h2><h3 id="17-1-HotKey"><a href="#17-1-HotKey" class="headerlink" title="17.1 HotKey"></a>17.1 HotKey</h3><p><strong>发现</strong>：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">$ redis-cli CONFIG SET maxmemory-policy allkeys-lfu</span><br><span class="line">$ redis-cli --hotkeys</span><br><span class="line"></span><br><span class="line">$ redis-cli monitor &gt; /tmp/monitor.log &amp;</span><br><span class="line">$ <span class="built_in">sleep</span> 5 &amp;&amp; <span class="built_in">kill</span> %1</span><br><span class="line">$ awk <span class="string">&#x27;&#123;print $5&#125;&#x27;</span> /tmp/monitor.log | <span class="built_in">sort</span> | <span class="built_in">uniq</span> -c | <span class="built_in">sort</span> -rn | <span class="built_in">head</span> -20</span><br></pre></td></tr></table></figure>
+
+<p><strong>治理方案</strong>：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 方案 1：本地缓存前置</span></span><br><span class="line">Caffeine&lt;Object, Object&gt; hotCache = Caffeine.newBuilder()</span><br><span class="line">        .maximumSize(<span class="number">10_000</span>)</span><br><span class="line">        .expireAfterWrite(Duration.ofSeconds(<span class="number">30</span>))</span><br><span class="line">        .build();</span><br><span class="line"></span><br><span class="line"><span class="keyword">public</span> Object <span class="title function_">getHot</span><span class="params">(String key)</span> &#123;</span><br><span class="line">    <span class="type">Object</span> <span class="variable">v</span> <span class="operator">=</span> hotCache.getIfPresent(key);</span><br><span class="line">    <span class="keyword">if</span> (v != <span class="literal">null</span>) <span class="keyword">return</span> v;</span><br><span class="line">    v = redis.get(key);</span><br><span class="line">    <span class="keyword">if</span> (v != <span class="literal">null</span>) hotCache.put(key, v);</span><br><span class="line">    <span class="keyword">return</span> v;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="comment">// 方案 2：key 拆分打散</span></span><br><span class="line"><span class="keyword">private</span> <span class="keyword">static</span> <span class="keyword">final</span> <span class="type">int</span> <span class="variable">SHARDS</span> <span class="operator">=</span> <span class="number">16</span>;</span><br><span class="line"></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">setHot</span><span class="params">(String hotKey, Object value)</span> &#123;</span><br><span class="line">    <span class="keyword">for</span> (<span class="type">int</span> <span class="variable">i</span> <span class="operator">=</span> <span class="number">0</span>; i &lt; SHARDS; i++) &#123;</span><br><span class="line">        redis.setex(hotKey + <span class="string">&quot;:&quot;</span> + i, <span class="number">300</span>, value);</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">public</span> Object <span class="title function_">getHot</span><span class="params">(String hotKey)</span> &#123;</span><br><span class="line">    <span class="type">int</span> <span class="variable">idx</span> <span class="operator">=</span> ThreadLocalRandom.current().nextInt(SHARDS);</span><br><span class="line">    <span class="keyword">return</span> redis.get(hotKey + <span class="string">&quot;:&quot;</span> + idx);</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<h3 id="17-2-BigKey"><a href="#17-2-BigKey" class="headerlink" title="17.2 BigKey"></a>17.2 BigKey</h3><p><strong>发现</strong>：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">$ redis-cli --bigkeys -i 0.1</span><br><span class="line">$ redis-cli MEMORY USAGE user:123</span><br><span class="line">$ rdb -c memory dump.rdb | <span class="built_in">sort</span> -k3 -rn | <span class="built_in">head</span> -20</span><br></pre></td></tr></table></figure>
+
+<p><strong>渐进式删除</strong>：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line"><span class="type">String</span> <span class="variable">cursor</span> <span class="operator">=</span> <span class="string">&quot;0&quot;</span>;</span><br><span class="line"><span class="keyword">do</span> &#123;</span><br><span class="line">    ScanResult&lt;Map.Entry&lt;String, String&gt;&gt; batch =</span><br><span class="line">            jedis.hscan(bigKey, cursor, <span class="keyword">new</span> <span class="title class_">ScanParams</span>().count(<span class="number">1000</span>));</span><br><span class="line">    Map&lt;String, String&gt; fields = batch.getResult();</span><br><span class="line">    <span class="keyword">if</span> (!fields.isEmpty()) &#123;</span><br><span class="line">        jedis.hdel(bigKey, fields.keySet().toArray(<span class="keyword">new</span> <span class="title class_">String</span>[<span class="number">0</span>]));</span><br><span class="line">    &#125;</span><br><span class="line">    cursor = batch.getCursor();</span><br><span class="line">&#125; <span class="keyword">while</span> (!<span class="string">&quot;0&quot;</span>.equals(cursor));</span><br><span class="line">jedis.unlink(bigKey);</span><br></pre></td></tr></table></figure>
+
+<h2 id="18-本地缓存与多级缓存"><a href="#18-本地缓存与多级缓存" class="headerlink" title="18. 本地缓存与多级缓存"></a>18. 本地缓存与多级缓存</h2><h3 id="18-1-Guava-Cache-三种回收维度"><a href="#18-1-Guava-Cache-三种回收维度" class="headerlink" title="18.1 Guava Cache 三种回收维度"></a>18.1 Guava Cache 三种回收维度</h3><ul>
+<li><strong>基于容量</strong>：<code>maximumSize</code> &#x2F; <code>maximumWeight</code>；</li>
+<li><strong>基于时间</strong>：<code>expireAfterWrite</code> &#x2F; <code>expireAfterAccess</code>；</li>
+<li><strong>基于引用</strong>：<code>weakValues</code> &#x2F; <code>softValues</code>。</li>
+</ul>
+<h3 id="18-2-异步刷新"><a href="#18-2-异步刷新" class="headerlink" title="18.2 异步刷新"></a>18.2 异步刷新</h3><figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br></pre></td><td class="code"><pre><span class="line">LoadingCache&lt;String, User&gt; cache = CacheBuilder.newBuilder()</span><br><span class="line">        .maximumSize(<span class="number">10_000</span>)</span><br><span class="line">        .expireAfterWrite(Duration.ofMinutes(<span class="number">30</span>))</span><br><span class="line">        .refreshAfterWrite(Duration.ofMinutes(<span class="number">5</span>))</span><br><span class="line">        .build(<span class="keyword">new</span> <span class="title class_">CacheLoader</span>&lt;String, User&gt;() &#123;</span><br><span class="line">            <span class="meta">@Override</span></span><br><span class="line">            <span class="keyword">public</span> User <span class="title function_">load</span><span class="params">(String key)</span> &#123;</span><br><span class="line">                <span class="keyword">return</span> userMapper.findById(key);</span><br><span class="line">            &#125;</span><br><span class="line"></span><br><span class="line">            <span class="meta">@Override</span></span><br><span class="line">            <span class="keyword">public</span> ListenableFuture&lt;User&gt; <span class="title function_">reload</span><span class="params">(String key, User oldValue)</span> &#123;</span><br><span class="line">                <span class="keyword">return</span> listeningExecutor.submit(() -&gt; userMapper.findById(key));</span><br><span class="line">            &#125;</span><br><span class="line">        &#125;);</span><br></pre></td></tr></table></figure>
+
+<p><strong>refreshAfterWrite 与 expireAfterWrite 的配合</strong>：刷新窗口必须小于过期时间，否则窗口永无意义。</p>
+<h3 id="18-3-与-Redis-的两级缓存"><a href="#18-3-与-Redis-的两级缓存" class="headerlink" title="18.3 与 Redis 的两级缓存"></a>18.3 与 Redis 的两级缓存</h3><figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">private</span> <span class="keyword">final</span> Cache&lt;String, User&gt; l1 = Caffeine.newBuilder()</span><br><span class="line">        .maximumSize(<span class="number">50_000</span>)</span><br><span class="line">        .expireAfterWrite(Duration.ofSeconds(<span class="number">60</span>))</span><br><span class="line">        .build();</span><br><span class="line"></span><br><span class="line"><span class="keyword">public</span> User <span class="title function_">getUser</span><span class="params">(String userId)</span> &#123;</span><br><span class="line">    <span class="type">String</span> <span class="variable">key</span> <span class="operator">=</span> <span class="string">&quot;user:&quot;</span> + userId;</span><br><span class="line">    <span class="type">User</span> <span class="variable">u</span> <span class="operator">=</span> l1.getIfPresent(userId);</span><br><span class="line">    <span class="keyword">if</span> (u != <span class="literal">null</span>) <span class="keyword">return</span> u;</span><br><span class="line">    u = redis.get(key, User.class);</span><br><span class="line">    <span class="keyword">if</span> (u != <span class="literal">null</span>) &#123;</span><br><span class="line">        l1.put(userId, u);</span><br><span class="line">        <span class="keyword">return</span> u;</span><br><span class="line">    &#125;</span><br><span class="line">    u = userMapper.findById(userId);</span><br><span class="line">    <span class="keyword">if</span> (u != <span class="literal">null</span>) &#123;</span><br><span class="line">        redis.setex(key, <span class="number">3600</span>, u);</span><br><span class="line">        l1.put(userId, u);</span><br><span class="line">    &#125;</span><br><span class="line">    <span class="keyword">return</span> u;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">updateUser</span><span class="params">(User user)</span> &#123;</span><br><span class="line">    userMapper.updateById(user);</span><br><span class="line">    redis.del(<span class="string">&quot;user:&quot;</span> + user.getId());</span><br><span class="line">    mq.publish(<span class="string">&quot;cache.invalidate&quot;</span>, user.getId());   <span class="comment">// 广播失效</span></span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<h3 id="18-4-Guava-vs-Caffeine"><a href="#18-4-Guava-vs-Caffeine" class="headerlink" title="18.4 Guava vs Caffeine"></a>18.4 Guava vs Caffeine</h3><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>Guava Cache</th>
+<th>Caffeine</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>淘汰算法</td>
+<td>近似 LRU</td>
+<td>W-TinyLFU</td>
+</tr>
+<tr>
+<td>命中率</td>
+<td>常规够用</td>
+<td>长尾&#x2F;突发数据流显著更高</td>
+</tr>
+<tr>
+<td>维护状态</td>
+<td>维护模式</td>
+<td>活跃迭代</td>
+</tr>
+</tbody></table>
+<blockquote>
+<p><strong>Redis 系列</strong>：<a href="/post/bae4ff13.html">数据结构与内存</a> · <a href="/post/6a7a58b3.html">单线程、持久化与原子性</a> · <a href="/post/63c21b5b.html">复制、哨兵与 Cluster</a> · <a href="/post/1d7a96da.html">缓存、锁与限流</a></p>
+</blockquote>
 
       
     </div>
@@ -4071,1273 +5338,6 @@
 
 
 
-    
-
-
-<div class="post-block">
-  
-  
-
-  <article itemscope itemtype="http://schema.org/Article" class="post-content" lang="">
-    <link itemprop="mainEntityOfPage" href="http://timewait7.github.io/post/1d7a96da.html">
-
-    <span hidden itemprop="author" itemscope itemtype="http://schema.org/Person">
-      <meta itemprop="image" content="/images/avatar.gif">
-      <meta itemprop="name" content="">
-    </span>
-
-    <span hidden itemprop="publisher" itemscope itemtype="http://schema.org/Organization">
-      <meta itemprop="name" content="知行栈">
-      <meta itemprop="description" content="">
-    </span>
-
-    <span hidden itemprop="post" itemscope itemtype="http://schema.org/CreativeWork">
-      <meta itemprop="name" content=" | 知行栈">
-      <meta itemprop="description" content="">
-    </span>
-      <header class="post-header">
-        <h2 class="post-title" itemprop="name headline">
-          <a href="/post/1d7a96da.html" class="post-title-link" itemprop="url">Redis 缓存、锁与限流</a>
-        </h2>
-
-        <div class="post-meta-container">
-          <div class="post-meta">
-    <span class="post-meta-item">
-      <span class="post-meta-item-icon">
-        <i class="far fa-calendar"></i>
-      </span>
-      <span class="post-meta-item-text">Posted on</span>
-
-      <time title="Created: 2026-12-06 09:00:00" itemprop="dateCreated datePublished" datetime="2026-12-06T09:00:00+08:00">2026-12-06</time>
-    </span>
-    <span class="post-meta-item">
-      <span class="post-meta-item-icon">
-        <i class="far fa-folder"></i>
-      </span>
-      <span class="post-meta-item-text">In</span>
-        <span itemprop="about" itemscope itemtype="http://schema.org/Thing">
-          <a href="/categories/%E6%95%B0%E6%8D%AE%E5%AD%98%E5%82%A8/" itemprop="url" rel="index"><span itemprop="name">数据存储</span></a>
-        </span>
-    </span>
-
-  
-    <span class="post-meta-break"></span>
-    <span class="post-meta-item" title="Word count in article">
-      <span class="post-meta-item-icon">
-        <i class="far fa-file-word"></i>
-      </span>
-      <span class="post-meta-item-text">Word count in article: </span>
-      <span>6.7k</span>
-    </span>
-    <span class="post-meta-item" title="Reading time">
-      <span class="post-meta-item-icon">
-        <i class="far fa-clock"></i>
-      </span>
-      <span class="post-meta-item-text">Reading time &asymp;</span>
-      <span>24 mins.</span>
-    </span>
-</div>
-
-        </div>
-      </header>
-
-    
-    
-    
-    <div class="post-body" itemprop="articleBody">
-          <h2 id="1-三个问题，三张位置图"><a href="#1-三个问题，三张位置图" class="headerlink" title="1. 三个问题，三张位置图"></a>1. 三个问题，三张位置图</h2><table>
-<thead>
-<tr>
-<th>问题</th>
-<th>一句话定义</th>
-<th>触发条件</th>
-<th>数据库压力</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>穿透（penetration）</td>
-<td>查<strong>不存在</strong>的数据，缓存永远不命中</td>
-<td>恶意攻击、脏 ID</td>
-<td>每个请求都打库</td>
-</tr>
-<tr>
-<td>击穿（breakdown）</td>
-<td><strong>单个热 key</strong> 失效瞬间，大量请求同时回源</td>
-<td>热点 key 过期</td>
-<td>瞬时尖刺</td>
-</tr>
-<tr>
-<td>雪崩（avalanche）</td>
-<td><strong>大量 key 同时失效</strong>，或缓存整体不可用</td>
-<td>TTL 集中、实例宕机</td>
-<td>持续高压</td>
-</tr>
-</tbody></table>
-<pre class="mermaid">flowchart LR
-    C["Client"] --> R{"Redis 命中?"}
-    R -- hit --> OK["返回"]
-    R -- miss --> D["查 MySQL"]
-    D --> W["回写缓存"]
-    P["穿透：key 根本不存在&lt;br/>永远 miss"] -.-> D
-    B["击穿：热 key 刚过期&lt;br/>并发同时 miss"] -.-> D
-    A["雪崩：大量 key 同时过期&lt;br/>或 Redis 挂了"] -.-> D</pre>
-
-<h2 id="2-穿透：查不存在的数据"><a href="#2-穿透：查不存在的数据" class="headerlink" title="2. 穿透：查不存在的数据"></a>2. 穿透：查不存在的数据</h2><h3 id="2-1-实测：全命中-vs-全穿透"><a href="#2-1-实测：全命中-vs-全穿透" class="headerlink" title="2.1 实测：全命中 vs 全穿透"></a>2.1 实测：全命中 vs 全穿透</h3><p>环境：Redis 7.4.11 + MySQL 8.0，<code>users</code> 表 10 万行，50 线程、每场景 5 秒，客户端复用连接。</p>
-<table>
-<thead>
-<tr>
-<th>场景</th>
-<th>总请求</th>
-<th>QPS</th>
-<th>未命中</th>
-<th><strong>DB 查询</strong></th>
-<th><strong>DB QPS</strong></th>
-</tr>
-</thead>
-<tbody><tr>
-<td>A 全命中（1000 个热 key）</td>
-<td>78,374</td>
-<td>15,669</td>
-<td>0</td>
-<td><strong>0</strong></td>
-<td><strong>0</strong></td>
-</tr>
-<tr>
-<td>B 穿透（1 万个不存在的 id，不缓存空值）</td>
-<td>46,446</td>
-<td>9,241</td>
-<td>46,446</td>
-<td><strong>46,446</strong></td>
-<td><strong>9,241</strong></td>
-</tr>
-</tbody></table>
-<p><strong>两条结论</strong>：</p>
-<ol>
-<li>缓存正常工作时，数据库压力是 <strong>0</strong>——这就是缓存的价值；</li>
-<li>穿透时，<strong>每一个请求都变成一次数据库查询</strong>，且 QPS 从 15,669 掉到 9,241（-41%），因为数据库比 Redis 慢一个数量级。</li>
-</ol>
-<h3 id="2-2-解法一：缓存空值"><a href="#2-2-解法一：缓存空值" class="headerlink" title="2.2 解法一：缓存空值"></a>2.2 解法一：缓存空值</h3><p>把「查不到」也缓存起来（值为空字符串，短 TTL）：</p>
-<table>
-<thead>
-<tr>
-<th>场景</th>
-<th>总请求</th>
-<th>QPS</th>
-<th>DB 查询</th>
-<th>DB QPS</th>
-<th>相对穿透</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>B 无保护</td>
-<td>46,446</td>
-<td>9,241</td>
-<td>46,446</td>
-<td>9,241</td>
-<td>—</td>
-</tr>
-<tr>
-<td>C 空值缓存（TTL 5s）</td>
-<td>63,443</td>
-<td>12,634</td>
-<td><strong>10,011</strong></td>
-<td><strong>1,994</strong></td>
-<td><strong>DB -78%</strong></td>
-</tr>
-</tbody></table>
-<p><strong>代价</strong>：如果攻击者每次用不同的随机 ID，空值缓存也挡不住（缓存会被垃圾 key 填满）。这时需要布隆过滤器或参数校验。</p>
-<h3 id="2-3-解法二：布隆过滤器"><a href="#2-3-解法二：布隆过滤器" class="headerlink" title="2.3 解法二：布隆过滤器"></a>2.3 解法二：布隆过滤器</h3><p>用 Redis 的 bitmap 实现一个 100 万位、3 个哈希函数的布隆过滤器，预先把 10 万个存在的 id 写进去：</p>
-<table>
-<thead>
-<tr>
-<th>场景</th>
-<th>总请求</th>
-<th>QPS</th>
-<th>DB 查询</th>
-<th>DB QPS</th>
-<th>误判</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>D 布隆过滤器</td>
-<td>36,446</td>
-<td>12,053</td>
-<td><strong>554</strong></td>
-<td><strong>183</strong></td>
-<td><strong>1.5%</strong></td>
-</tr>
-</tbody></table>
-<pre class="mermaid">flowchart LR
-    Q["查询 id"] --> BF{"布隆过滤器&lt;br/>说存在?"}
-    BF -- "不存在（确定）" --> N["直接返回空&lt;br/>不查库"]
-    BF -- "可能存在（概率）" --> DB["查 MySQL"]
-    DB --> W["回写缓存"]</pre>
-
-<p><strong>554 次 DB 查询来自误判</strong>（3 个 bit 都被别的 id 置位了）。误判率可以用公式估算：</p>
-<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">误判率 ≈ (1 - e^(-k*n/m))^k     k=3, n=10万, m=100万位  → 约 1.5%</span><br></pre></td></tr></table></figure>
-
-<p>实测 554&#x2F;36,446 &#x3D; 1.52%，和公式吻合。</p>
-<table>
-<thead>
-<tr>
-<th>方案</th>
-<th>DB 压力</th>
-<th>代价</th>
-<th>适用</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>空值缓存</td>
-<td>-78%</td>
-<td>缓存可能被垃圾 key 占满</td>
-<td>ID 空间有限、可枚举</td>
-</tr>
-<tr>
-<td>布隆过滤器</td>
-<td>**-98%**（554&#x2F;46,446）</td>
-<td>需要维护位图、有误判</td>
-<td>恶意随机 ID、ID 空间大</td>
-</tr>
-<tr>
-<td>参数校验</td>
-<td>视情况</td>
-<td>只能挡明显非法的</td>
-<td>第一道防线</td>
-</tr>
-</tbody></table>
-<h3 id="2-4-动手验证：在你自己的库上复现穿透"><a href="#2-4-动手验证：在你自己的库上复现穿透" class="headerlink" title="2.4 动手验证：在你自己的库上复现穿透"></a>2.4 动手验证：在你自己的库上复现穿透</h3><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 缓存旁路模式：读不到就查库，可选缓存空值</span></span><br><span class="line"><span class="keyword">def</span> <span class="title function_">get_user</span>(<span class="params">uid, null_cache=<span class="literal">False</span></span>):</span><br><span class="line">    key = <span class="string">f&#x27;user:<span class="subst">&#123;uid&#125;</span>&#x27;</span></span><br><span class="line">    v = redis.get(key)</span><br><span class="line">    <span class="keyword">if</span> v <span class="keyword">is</span> <span class="keyword">not</span> <span class="literal">None</span>:</span><br><span class="line">        <span class="keyword">return</span> v                       <span class="comment"># 命中（包括缓存的空值 &#x27;&#x27;）</span></span><br><span class="line">    row = db_query(uid)                <span class="comment"># 打数据库</span></span><br><span class="line">    <span class="keyword">if</span> row: redis.<span class="built_in">set</span>(key, row, ex=<span class="number">60</span>)</span><br><span class="line">    <span class="keyword">elif</span> null_cache: redis.<span class="built_in">set</span>(key, <span class="string">&#x27;&#x27;</span>, ex=<span class="number">5</span>)</span><br><span class="line">    <span class="keyword">return</span> row</span><br></pre></td></tr></table></figure>
-
-<p><strong>预期观察点</strong>：用一个不存在的 ID 循环压测，<code>INFO stats</code> 的 <code>keyspace_misses</code> 与 MySQL 的 <code>Questions</code> 同步增长。</p>
-<p><strong>判定标准</strong>：</p>
-<ul>
-<li>MySQL <code>Questions</code> 增速 ≈ 应用 QPS → 完全穿透，必须加保护；</li>
-<li>加了空值缓存后 MySQL 增速降到 1&#x2F;5 以下 → 生效；</li>
-<li>空值缓存也挡不住 → 请求的 ID 是随机的，上布隆过滤器。</li>
-</ul>
-<h2 id="3-击穿：热-key-失效的瞬间"><a href="#3-击穿：热-key-失效的瞬间" class="headerlink" title="3. 击穿：热 key 失效的瞬间"></a>3. 击穿：热 key 失效的瞬间</h2><h3 id="3-1-实测：50-并发同时重建"><a href="#3-1-实测：50-并发同时重建" class="headerlink" title="3.1 实测：50 并发同时重建"></a>3.1 实测：50 并发同时重建</h3><p>把数据库查询人为加 50ms 延迟（模拟慢 SQL），然后让热点 key 失效，50 个线程同时来：</p>
-<table>
-<thead>
-<tr>
-<th>方案</th>
-<th>请求</th>
-<th>未命中</th>
-<th><strong>DB 查询</strong></th>
-</tr>
-</thead>
-<tbody><tr>
-<td>无互斥（各自回源）</td>
-<td>48,264</td>
-<td>50</td>
-<td><strong>50</strong></td>
-</tr>
-<tr>
-<td>互斥重建（<code>SET NX</code>）</td>
-<td>49,097</td>
-<td>442</td>
-<td><strong>2</strong></td>
-</tr>
-</tbody></table>
-<p><strong>50 → 2</strong>，25 倍差距。关键在于：如果没有互斥，<strong>50 个线程会同时发起 50 条相同的慢查询</strong>，数据库瞬间多出 50 个 50ms 的查询；并发再高一点，连接池就被打满（MySQL 系列 ⑪ 的因果）。</p>
-<h3 id="3-2-互斥重建的实现"><a href="#3-2-互斥重建的实现" class="headerlink" title="3.2 互斥重建的实现"></a>3.2 互斥重建的实现</h3><pre class="mermaid">sequenceDiagram
-    participant A as Thread A
-    participant B as Thread B
-    participant R as Redis
-    participant D as MySQL
-    A->>R: GET hot:1 -> nil
-    B->>R: GET hot:1 -> nil
-    A->>R: SET lock:hot:1 1 NX EX 3 -> OK
-    B->>R: SET lock:hot:1 1 NX EX 3 -> nil
-    A->>D: SELECT ...（50ms）
-    B->>B: sleep 5ms，回头再读缓存
-    A->>R: SET hot:1 value EX 60
-    A->>R: DEL lock:hot:1
-    B->>R: GET hot:1 -> value</pre>
-
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> String <span class="title function_">getHot</span><span class="params">(String key)</span> &#123;</span><br><span class="line">    <span class="type">String</span> <span class="variable">v</span> <span class="operator">=</span> redis.get(key);</span><br><span class="line">    <span class="keyword">if</span> (v != <span class="literal">null</span>) <span class="keyword">return</span> v;</span><br><span class="line">    <span class="comment">// 只有抢到锁的线程去回源</span></span><br><span class="line">    <span class="keyword">if</span> (redis.set(<span class="string">&quot;lock:&quot;</span> + key, <span class="string">&quot;1&quot;</span>, SetParams.setParams().nx().ex(<span class="number">3</span>))) &#123;</span><br><span class="line">        <span class="keyword">try</span> &#123;</span><br><span class="line">            v = db.query(key);                 <span class="comment">// 慢查询</span></span><br><span class="line">            redis.set(key, v, <span class="number">60</span>, TimeUnit.SECONDS);</span><br><span class="line">            <span class="keyword">return</span> v;</span><br><span class="line">        &#125; <span class="keyword">finally</span> &#123;</span><br><span class="line">            redis.del(<span class="string">&quot;lock:&quot;</span> + key);</span><br><span class="line">        &#125;</span><br><span class="line">    &#125;</span><br><span class="line">    <span class="comment">// 没抢到：短暂自旋后重试缓存</span></span><br><span class="line">    sleep(<span class="number">5</span>);</span><br><span class="line">    <span class="keyword">return</span> redis.get(key);</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<p><strong>两个必须注意的点</strong>：</p>
-<table>
-<thead>
-<tr>
-<th>问题</th>
-<th>后果</th>
-<th>对策</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>锁没有超时</td>
-<td>回源线程崩了，锁永久占住，所有请求都拿不到</td>
-<td><code>EX</code> 必须设，且大于最长回源时间</td>
-</tr>
-<tr>
-<td>没抢到锁的线程直接返回 null</td>
-<td>用户看到「数据不存在」</td>
-<td>短暂自旋 + 重试读缓存，或返回降级数据</td>
-</tr>
-</tbody></table>
-<h3 id="3-3-另一种解法：逻辑过期"><a href="#3-3-另一种解法：逻辑过期" class="headerlink" title="3.3 另一种解法：逻辑过期"></a>3.3 另一种解法：逻辑过期</h3><p>不删 key，而是把「过期时间」放在 value 里；读到过期数据时，<strong>先返回旧值</strong>，再异步触发重建。</p>
-<table>
-<thead>
-<tr>
-<th>方案</th>
-<th>一致性</th>
-<th>延迟</th>
-<th>实现复杂度</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>互斥重建</td>
-<td>强（等新值）</td>
-<td>一个回源周期</td>
-<td>低</td>
-</tr>
-<tr>
-<td>逻辑过期</td>
-<td>弱（短暂返回旧值）</td>
-<td><strong>无等待</strong></td>
-<td>中（要异步线程池）</td>
-</tr>
-</tbody></table>
-<p><strong>选型</strong>：能接受「短暂旧数据」用逻辑过期（比如商品详情）；必须读到最新值的用互斥重建。</p>
-<h3 id="3-4-动手验证：量一次击穿"><a href="#3-4-动手验证：量一次击穿" class="headerlink" title="3.4 动手验证：量一次击穿"></a>3.4 动手验证：量一次击穿</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 1) 预热热点 key</span></span><br><span class="line">redis-cli -p 6380 SET hot:1 <span class="string">&quot;<span class="subst">$(date)</span>&quot;</span> EX 60</span><br><span class="line"><span class="comment"># 2) 删掉它，同时用并发压测打它</span></span><br><span class="line">redis-cli -p 6380 DEL hot:1</span><br><span class="line"><span class="comment"># 3) 观察 MySQL 的 Questions 增量与 Redis 的 keyspace_misses</span></span><br></pre></td></tr></table></figure>
-
-<p><strong>预期观察点</strong>：无互斥时，MySQL 的 <code>Questions</code> 会在 key 失效的瞬间跳一下（等于并发数）；有互斥时只跳 1~2。</p>
-<p><strong>判定标准</strong>：</p>
-<ul>
-<li>跳变量 ≈ 并发线程数 → 没有互斥，必须修；</li>
-<li>跳变量 ≈ 1 → 互斥生效；</li>
-<li>跳变量远大于并发数 → 有别的原因（比如缓存写回失败、内存淘汰）。</li>
-</ul>
-<h2 id="4-雪崩：大规模同时失效"><a href="#4-雪崩：大规模同时失效" class="headerlink" title="4. 雪崩：大规模同时失效"></a>4. 雪崩：大规模同时失效</h2><h3 id="4-1-实测：1-万个-key-同时失效"><a href="#4-1-实测：1-万个-key-同时失效" class="headerlink" title="4.1 实测：1 万个 key 同时失效"></a>4.1 实测：1 万个 key 同时失效</h3><table>
-<thead>
-<tr>
-<th>场景</th>
-<th>请求</th>
-<th>未命中</th>
-<th><strong>DB 查询</strong></th>
-<th><strong>DB QPS</strong></th>
-</tr>
-</thead>
-<tbody><tr>
-<td>1 万个 key 同时失效</td>
-<td>30,324</td>
-<td>9,581</td>
-<td><strong>9,581</strong></td>
-<td><strong>3,194</strong></td>
-</tr>
-<tr>
-<td>只有 20% 失效（模拟抖动）</td>
-<td>45,026</td>
-<td>2,003</td>
-<td><strong>2,003</strong></td>
-<td>668</td>
-</tr>
-</tbody></table>
-<p><strong>同时失效让数据库压力涨到 4.8 倍</strong>，而且这不是瞬时尖刺——9,581 次查询分布在 3 秒里，持续压着数据库。</p>
-<h3 id="4-2-解法一：TTL-抖动"><a href="#4-2-解法一：TTL-抖动" class="headerlink" title="4.2 解法一：TTL 抖动"></a>4.2 解法一：TTL 抖动</h3><figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 反例：所有 key 都是 1 小时过期</span></span><br><span class="line">redis.set(key, value, <span class="number">3600</span>, TimeUnit.SECONDS);</span><br><span class="line"></span><br><span class="line"><span class="comment">// 正例：基础 TTL + 随机抖动</span></span><br><span class="line"><span class="type">int</span> <span class="variable">ttl</span> <span class="operator">=</span> <span class="number">3600</span> + ThreadLocalRandom.current().nextInt(<span class="number">600</span>);   <span class="comment">// 3600~4200s</span></span><br><span class="line">redis.set(key, value, ttl, TimeUnit.SECONDS);</span><br></pre></td></tr></table></figure>
-
-<table>
-<thead>
-<tr>
-<th>做法</th>
-<th>失效分布</th>
-<th>峰值压力</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>固定 TTL</td>
-<td>同一秒集中失效</td>
-<td>高</td>
-</tr>
-<tr>
-<td>TTL ± 10% 抖动</td>
-<td>摊到 10 分钟内</td>
-<td>低</td>
-</tr>
-</tbody></table>
-<h3 id="4-3-解法二：多级缓存-限流兜底"><a href="#4-3-解法二：多级缓存-限流兜底" class="headerlink" title="4.3 解法二：多级缓存 + 限流兜底"></a>4.3 解法二：多级缓存 + 限流兜底</h3><pre class="mermaid">flowchart LR
-    C["Client"] --> L1["本地缓存&lt;br/>(Caffeine)"]
-    L1 -- miss --> L2["Redis"]
-    L2 -- miss --> DB["MySQL"]
-    L2 -.->|"Redis 整体不可用"| FUSE["熔断/限流"]
-    FUSE --> FALLBACK["返回降级数据或排队"]</pre>
-
-<table>
-<thead>
-<tr>
-<th>手段</th>
-<th>作用</th>
-<th>代价</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>本地缓存（Caffeine）</td>
-<td>Redis 挂了还有一层</td>
-<td>一致性问题（多实例）</td>
-</tr>
-<tr>
-<td>限流（Sentinel&#x2F;令牌桶）</td>
-<td>保护数据库不被打穿</td>
-<td>部分请求被拒</td>
-</tr>
-<tr>
-<td>熔断</td>
-<td>数据库撑不住时快速失败</td>
-<td>用户看到降级页</td>
-</tr>
-<tr>
-<td>预热</td>
-<td>发布&#x2F;重启后先灌热点</td>
-<td>需要知道热点是什么</td>
-</tr>
-</tbody></table>
-<h3 id="4-4-动手验证：制造一次雪崩"><a href="#4-4-动手验证：制造一次雪崩" class="headerlink" title="4.4 动手验证：制造一次雪崩"></a>4.4 动手验证：制造一次雪崩</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 1) 预热 1 万个 key</span></span><br><span class="line"><span class="keyword">for</span> i <span class="keyword">in</span> $(<span class="built_in">seq</span> 1 10000); <span class="keyword">do</span> <span class="built_in">echo</span> <span class="string">&quot;SET user:<span class="variable">$i</span> x EX 300&quot;</span>; <span class="keyword">done</span> | redis-cli -p 6380 --pipe</span><br><span class="line"><span class="comment"># 2) 同时删掉（模拟集中过期）</span></span><br><span class="line"><span class="keyword">for</span> i <span class="keyword">in</span> $(<span class="built_in">seq</span> 1 10000); <span class="keyword">do</span> <span class="built_in">echo</span> <span class="string">&quot;DEL user:<span class="variable">$i</span>&quot;</span>; <span class="keyword">done</span> | redis-cli -p 6380 --pipe</span><br><span class="line"><span class="comment"># 3) 打请求，观察 MySQL Questions 的增速</span></span><br></pre></td></tr></table></figure>
-
-<p><strong>预期观察点</strong>：删除后的一段时间内，MySQL 的 <code>Questions</code> 增速是正常时的数倍，且 <code>SHOW PROCESSLIST</code> 里出现大量相同的查询。</p>
-<p><strong>判定标准</strong>：</p>
-<ul>
-<li>MySQL QPS 涨到平时的 3 倍以上 → 雪崩成立，需要 TTL 抖动；</li>
-<li>MySQL QPS 没变 → 你的 key 没有集中失效，或者根本没缓存。</li>
-</ul>
-<h2 id="5-生产组合方案"><a href="#5-生产组合方案" class="headerlink" title="5. 生产组合方案"></a>5. 生产组合方案</h2><h3 id="5-1-一张决策表"><a href="#5-1-一张决策表" class="headerlink" title="5.1 一张决策表"></a>5.1 一张决策表</h3><table>
-<thead>
-<tr>
-<th>问题</th>
-<th>首选</th>
-<th>兜底</th>
-<th>备注</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>穿透</td>
-<td>参数校验 + 空值缓存</td>
-<td>布隆过滤器</td>
-<td>随机 ID 攻击必须上布隆</td>
-</tr>
-<tr>
-<td>击穿</td>
-<td>互斥重建（<code>SET NX</code>）</td>
-<td>逻辑过期</td>
-<td>锁必须带超时</td>
-</tr>
-<tr>
-<td>雪崩</td>
-<td>TTL 抖动</td>
-<td>多级缓存 + 限流</td>
-<td>还要考虑 Redis 整体挂掉</td>
-</tr>
-</tbody></table>
-<h3 id="5-2-与-MySQL-系列的联动"><a href="#5-2-与-MySQL-系列的联动" class="headerlink" title="5.2 与 MySQL 系列的联动"></a>5.2 与 MySQL 系列的联动</h3><table>
-<thead>
-<tr>
-<th>问题</th>
-<th>本文实测</th>
-<th>MySQL 侧的对应能力</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>穿透打到 9,241 DB QPS</td>
-<td>一个接口占单机拐点（约 5 万）的 18%</td>
-<td>索引与慢查询优化（③④）</td>
-</tr>
-<tr>
-<td>击穿瞬间 50 个慢查询</td>
-<td>连接池被占满的风险</td>
-<td>池大小与等待（⑪）</td>
-</tr>
-<tr>
-<td>雪崩 3,194 DB QPS 持续 3 秒</td>
-<td>需要限流兜底</td>
-<td>容量规划（⑫）</td>
-</tr>
-</tbody></table>
-<p><strong>核心认知</strong>：缓存的三大问题，本质都是「数据库的容量问题」。缓存只是把请求挡在数据库前面，挡不住的部分会以 QPS 的形式砸到 MySQL 上。</p>
-<h2 id="6-四种写策略"><a href="#6-四种写策略" class="headerlink" title="6. 四种写策略"></a>6. 四种写策略</h2><table>
-<thead>
-<tr>
-<th>策略</th>
-<th>顺序</th>
-<th>直觉</th>
-<th>本文实测</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>A</td>
-<td>先更库，再删缓存</td>
-<td>最常见，Cache-Aside 标准做法</td>
-<td>0&#x2F;60 不一致</td>
-</tr>
-<tr>
-<td>B</td>
-<td>先删缓存，再更库</td>
-<td>「让缓存先失效更保险」</td>
-<td><strong>60&#x2F;60 不一致</strong></td>
-</tr>
-<tr>
-<td>C</td>
-<td>先删缓存，更库，延迟再删一次</td>
-<td>延迟双删</td>
-<td>0&#x2F;60 不一致</td>
-</tr>
-<tr>
-<td>D</td>
-<td>只更库，不动缓存</td>
-<td>靠 TTL 自然过期</td>
-<td>60&#x2F;60 不一致</td>
-</tr>
-</tbody></table>
-<pre class="mermaid">sequenceDiagram
-    participant W as Writer
-    participant R as Reader
-    participant DB as MySQL
-    participant C as Redis
-    Note over W,C: B: delete-then-update (broken)
-    W->>C: DEL item:1
-    R->>C: GET item:1 -> nil
-    R->>DB: SELECT -> old value A
-    R->>C: SET item:1 = A
-    W->>DB: UPDATE -> B
-    Note over C: cache still A, DB is B</pre>
-
-<h2 id="7-实测：谁会真的不一致"><a href="#7-实测：谁会真的不一致" class="headerlink" title="7. 实测：谁会真的不一致"></a>7. 实测：谁会真的不一致</h2><p>方法：60 轮，每轮 8 个读线程持续读（读不到就回源并写回缓存），写线程执行一次更新，立刻对比缓存与数据库。</p>
-<table>
-<thead>
-<tr>
-<th>策略</th>
-<th>不一致轮数</th>
-<th>不一致率</th>
-<th>结束时 cache &#x2F; db</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>A 先更库再删缓存</td>
-<td><strong>0</strong> &#x2F; 60</td>
-<td>0%</td>
-<td>B &#x2F; B ✅</td>
-</tr>
-<tr>
-<td>B 先删缓存再更库</td>
-<td><strong>60</strong> &#x2F; 60</td>
-<td><strong>100%</strong></td>
-<td>A &#x2F; B ❌</td>
-</tr>
-<tr>
-<td>C 先删-更库-延迟再删</td>
-<td><strong>0</strong> &#x2F; 60</td>
-<td>0%</td>
-<td>B &#x2F; B ✅</td>
-</tr>
-<tr>
-<td>D 只更库不动缓存</td>
-<td><strong>60</strong> &#x2F; 60</td>
-<td>100%</td>
-<td>A &#x2F; B ❌</td>
-</tr>
-</tbody></table>
-<p><strong>为什么 B 全错</strong>：读线程在「缓存已删、数据库还没更新」的窗口里回源，读到旧值 A 并写回缓存。写线程随后把数据库改成 B，但缓存里已经是 A——而且<strong>没有任何机制会再删它</strong>，直到 TTL 到期。</p>
-<h3 id="7-1-B-的危险在于「持续」而不是「短暂」"><a href="#7-1-B-的危险在于「持续」而不是「短暂」" class="headerlink" title="7.1 B 的危险在于「持续」而不是「短暂」"></a>7.1 B 的危险在于「持续」而不是「短暂」</h3><table>
-<thead>
-<tr>
-<th>策略</th>
-<th>不一致持续时间</th>
-<th>影响</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>A</td>
-<td>等于「更库到删缓存」的间隔（本文 20ms → 实测窗口 23ms）</td>
-<td>短暂，可接受</td>
-</tr>
-<tr>
-<td>B</td>
-<td><strong>直到 TTL 到期</strong>（TTL 1 小时就是 1 小时）</td>
-<td>持续，不可接受</td>
-</tr>
-<tr>
-<td>C</td>
-<td>同 A（多一次删除兜底）</td>
-<td>短暂</td>
-</tr>
-<tr>
-<td>D</td>
-<td>直到 TTL 到期</td>
-<td>持续，但 TTL 短时可接受</td>
-</tr>
-</tbody></table>
-<p><strong>这就是「先删缓存再更库」被很多人认为「更安全」的误区</strong>：它看起来让旧数据更快失效，实际上制造了一个「读回源把旧值写回」的机会窗口，而且窗口之后无人修复。</p>
-<h2 id="8-不一致窗口有多宽"><a href="#8-不一致窗口有多宽" class="headerlink" title="8. 不一致窗口有多宽"></a>8. 不一致窗口有多宽</h2><table>
-<thead>
-<tr>
-<th>策略</th>
-<th>配置</th>
-<th>实测最长不一致窗口</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>A 先更库再删缓存</td>
-<td>更库与删缓存间隔 20ms</td>
-<td><strong>23 ms</strong></td>
-</tr>
-<tr>
-<td>C 异步删除（模拟 binlog 订阅，50ms 轮询）</td>
-<td>轮询间隔 50ms</td>
-<td><strong>58 ms</strong></td>
-</tr>
-<tr>
-<td>B 先删缓存再更库</td>
-<td>间隔 20ms</td>
-<td>持续到 TTL（本文不设上限）</td>
-</tr>
-</tbody></table>
-<pre class="mermaid">flowchart LR
-    T0["DB commit B"] --> W1["window: readers still see A"]
-    W1 --> T1["cache deleted"]
-    T1 --> OK["next read repopulates B"]
-    T0 -.->|"A 策略：窗口 = 删缓存的延迟"| W1</pre>
-
-<p><strong>结论</strong>：把「删缓存」放在「更库提交之后」，窗口就是一个 RTT 级别（几十毫秒）；放在之前，窗口就是 TTL 级别。</p>
-<h2 id="9-异步删除：binlog-订阅"><a href="#9-异步删除：binlog-订阅" class="headerlink" title="9. 异步删除：binlog 订阅"></a>9. 异步删除：binlog 订阅</h2><pre class="mermaid">flowchart LR
-    A["Application"] -->|"1. UPDATE"| DB["MySQL"]
-    DB -->|"2. binlog"| C["Canal / Debezium"]
-    C -->|"3. 删除缓存"| R["Redis"]
-    A -.->|"同步路径只写库"| DB</pre>
-
-<table>
-<thead>
-<tr>
-<th>方案</th>
-<th>窗口</th>
-<th>优点</th>
-<th>代价</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>应用内删缓存（A）</td>
-<td>一个 RTT（本文 23ms）</td>
-<td>简单</td>
-<td>删缓存失败就没兜底</td>
-</tr>
-<tr>
-<td>binlog 订阅异步删</td>
-<td>消费延迟（本文模拟 50ms → 58ms）</td>
-<td>与业务解耦、可重放</td>
-<td>需要 Canal&#x2F;Debezium、多一套组件</td>
-</tr>
-<tr>
-<td>延迟双删（C）</td>
-<td>同 A</td>
-<td>兜底成本低</td>
-<td>「延迟多久」难定，且引入 sleep</td>
-</tr>
-</tbody></table>
-<p><strong>binlog 订阅的额外好处</strong>：它能捕获「非应用路径」的变更（DBA 手工改数据、其他服务的写入），这是应用内删缓存做不到的。</p>
-<h3 id="9-1-延迟双删的「延迟」该多久"><a href="#9-1-延迟双删的「延迟」该多久" class="headerlink" title="9.1 延迟双删的「延迟」该多久"></a>9.1 延迟双删的「延迟」该多久</h3><figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">updateDb(entity);              <span class="comment">// 1. 更新数据库</span></span><br><span class="line">redis.delete(key);             <span class="comment">// 2. 立即删一次</span></span><br><span class="line"><span class="comment">// 3. 延迟再删一次：要覆盖「读请求的回源 + 写回」这段时间</span></span><br><span class="line">scheduledExecutor.schedule(() -&gt; redis.delete(key), <span class="number">500</span>, TimeUnit.MILLISECONDS);</span><br></pre></td></tr></table></figure>
-
-<table>
-<thead>
-<tr>
-<th>参数</th>
-<th>取值依据</th>
-<th>风险</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>延迟时间</td>
-<td>≥ 一次「读回源 + 写回缓存」的耗时（本文 RTT 级别，几十 ms）</td>
-<td>太短：覆盖不到；太长：多一次删除、缓存短时间内频繁失效</td>
-</tr>
-<tr>
-<td>线程池</td>
-<td>独立调度线程池</td>
-<td>与业务线程池混用会互相影响</td>
-</tr>
-</tbody></table>
-<p>本文实测：延迟 300ms 的双删，60 轮 0 不一致——因为第一次删除后写入的旧值，被 300ms 后的第二次删除清掉了。</p>
-<pre class="mermaid">flowchart TD
-    Q{"一致性要求"} -->|"能接受毫秒窗口"| A["先更库再删缓存&lt;br/>+ 删除重试"]
-    Q -->|"需要更快收敛"| B["延迟双删&lt;br/>或 binlog 订阅"]
-    Q -->|"必须强一致"| C["读写都走主库&lt;br/>或加版本号校验"]
-    A --> R["加对账任务兜底"]
-    B --> R</pre>
-
-<h2 id="10-更强的方案：读主库-版本号"><a href="#10-更强的方案：读主库-版本号" class="headerlink" title="10. 更强的方案：读主库 + 版本号"></a>10. 更强的方案：读主库 + 版本号</h2><table>
-<thead>
-<tr>
-<th>方案</th>
-<th>一致性</th>
-<th>性能</th>
-<th>适用</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>A 先更库再删缓存</td>
-<td>最终一致（窗口 ~ms）</td>
-<td>高</td>
-<td>绝大多数场景</td>
-</tr>
-<tr>
-<td>延迟双删</td>
-<td>最终一致（窗口更小）</td>
-<td>高</td>
-<td>删缓存可能失败时兜底</td>
-</tr>
-<tr>
-<td>binlog 订阅</td>
-<td>最终一致（窗口 &#x3D; 消费延迟）</td>
-<td>高</td>
-<td>需要覆盖非应用写入</td>
-</tr>
-<tr>
-<td>读写都走主库</td>
-<td>强一致</td>
-<td>低（主库压力翻倍）</td>
-<td>金额、库存等关键字段</td>
-</tr>
-<tr>
-<td>缓存带版本号 + 校验</td>
-<td>可检测</td>
-<td>中</td>
-<td>对一致性要求高的读</td>
-</tr>
-</tbody></table>
-<p><strong>「读主库」的代价很实在</strong>：⑧ 说过主从是异步复制，读写分离时读从库可能读到旧值。所以「强一致 &#x3D; 读写都走主库」，这是容量与一致性的直接兑换。</p>
-<h3 id="10-1-一个容易被忽略的不一致来源：主从延迟"><a href="#10-1-一个容易被忽略的不一致来源：主从延迟" class="headerlink" title="10.1 一个容易被忽略的不一致来源：主从延迟"></a>10.1 一个容易被忽略的不一致来源：主从延迟</h3><p>即使你用了 A 策略，如果读请求走了从库：</p>
-<table>
-<thead>
-<tr>
-<th>时序</th>
-<th>结果</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>写主库（成功）</td>
-<td>主库 &#x3D; B</td>
-</tr>
-<tr>
-<td>删缓存（成功）</td>
-<td>缓存空</td>
-</tr>
-<tr>
-<td>读请求 → 从库（还没同步到 B）</td>
-<td>读到 A，写回缓存 &#x3D; A</td>
-</tr>
-<tr>
-<td>从库追平</td>
-<td>数据库 &#x3D; B，<strong>缓存还是 A</strong></td>
-</tr>
-</tbody></table>
-<p><strong>这是「A 策略 + 读写分离」组合下的隐藏 bug</strong>：删缓存的窗口虽然只有毫秒，但读从库可能读到回滚前的值。处理办法：</p>
-<table>
-<thead>
-<tr>
-<th>手段</th>
-<th>说明</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>写后一段时间内强制读主库</td>
-<td>比如 500ms 内该 key 走主库</td>
-</tr>
-<tr>
-<td>用 GTID&#x2F;位点等待</td>
-<td>从库等到指定位置再返回（MySQL 系列 ⑧）</td>
-</tr>
-<tr>
-<td>缓存删除加「延时双删」</td>
-<td>覆盖主从延迟窗口</td>
-</tr>
-</tbody></table>
-<h3 id="10-2-动手验证：复现-B-的-100-不一致"><a href="#10-2-动手验证：复现-B-的-100-不一致" class="headerlink" title="10.2 动手验证：复现 B 的 100% 不一致"></a>10.2 动手验证：复现 B 的 100% 不一致</h3><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 写线程：先删缓存，再更库（错误顺序）</span></span><br><span class="line">redis.delete(key)</span><br><span class="line">time.sleep(<span class="number">0.02</span>)          <span class="comment"># 模拟更库耗时</span></span><br><span class="line">db.execute(<span class="string">&#x27;UPDATE items SET name=%s WHERE id=1&#x27;</span>, (<span class="string">&#x27;B&#x27;</span>,))</span><br><span class="line"></span><br><span class="line"><span class="comment"># 读线程：读不到就回源并写回</span></span><br><span class="line">v = redis.get(key)</span><br><span class="line"><span class="keyword">if</span> v <span class="keyword">is</span> <span class="literal">None</span>:</span><br><span class="line">    v = db.query_one(<span class="string">&#x27;SELECT name FROM items WHERE id=1&#x27;</span>)</span><br><span class="line">    redis.<span class="built_in">set</span>(key, v, ex=<span class="number">3600</span>)</span><br></pre></td></tr></table></figure>
-
-<p><strong>预期观察点</strong>：并发跑 60 轮，几乎每轮结束时 <code>redis.get(key)</code> 都是旧值 <code>A</code>，而数据库是 <code>B</code>。</p>
-<p><strong>判定标准</strong>：</p>
-<ul>
-<li>不一致率接近 100% → 你用了「先删缓存再更库」，立刻改成先更库；</li>
-<li>不一致率 0% 但偶发 → 检查是不是读写分离读到了从库（5.1）；</li>
-<li>延迟双删后仍然不一致 → 延迟时间太短，或第二次删除失败没重试。</li>
-</ul>
-<h2 id="11-为什么是「删缓存」而不是「更新缓存」"><a href="#11-为什么是「删缓存」而不是「更新缓存」" class="headerlink" title="11. 为什么是「删缓存」而不是「更新缓存」"></a>11. 为什么是「删缓存」而不是「更新缓存」</h2><table>
-<thead>
-<tr>
-<th>做法</th>
-<th>并发写两次的结果</th>
-<th>问题</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>更新缓存</td>
-<td>请求 1 写 DB&#x3D;A、缓存&#x3D;A；请求 2 写 DB&#x3D;B、缓存&#x3D;B</td>
-<td>如果顺序错乱（缓存 B 先写、A 后写），缓存停在 A，DB 是 B</td>
-</tr>
-<tr>
-<td>删除缓存</td>
-<td>两次都只是 DEL</td>
-<td>幂等，谁先谁后结果一样，下一次读会回源到最新值</td>
-</tr>
-</tbody></table>
-<p><strong>本质</strong>：删除是幂等操作，更新不是。并发场景下「谁最后写缓存」无法保证，而删除没有这个问题——代价只是下一次读多一次回源（几十微秒到几毫秒）。</p>
-<p><strong>什么时候可以更新缓存</strong>：写少读多、且能保证串行（比如单线程消费 binlog），此时更新缓存可以省掉一次回源。</p>
-<h2 id="12-一把合格的锁需要四个属性"><a href="#12-一把合格的锁需要四个属性" class="headerlink" title="12. 一把合格的锁需要四个属性"></a>12. 一把合格的锁需要四个属性</h2><table>
-<thead>
-<tr>
-<th>属性</th>
-<th>含义</th>
-<th>不做会怎样</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>互斥</td>
-<td>同一时刻只有一个持有者</td>
-<td><code>SET NX</code> 保证</td>
-</tr>
-<tr>
-<td>超时</td>
-<td>持锁者崩溃后能自动释放</td>
-<td>死锁，谁也别想拿</td>
-</tr>
-<tr>
-<td>持有者标识</td>
-<td>释放时能确认「是我的锁」</td>
-<td>误删别人的锁（2.1）</td>
-</tr>
-<tr>
-<td>可重入（可选）</td>
-<td>同一线程可重复获取</td>
-<td>自己把自己锁死</td>
-</tr>
-</tbody></table>
-<pre class="mermaid">stateDiagram-v2
-    [*] --> Free: 无锁
-    Free --> Held: SET NX PX ok
-    Held --> Held: 续期（watchdog）
-    Held --> Free: Lua 校验后 DEL
-    Held --> Free: TTL 到期（持有者崩了）
-    Held --> HeldByOther: TTL 到期但业务还在跑
-    HeldByOther --> [*]: 双持有者（危险）</pre>
-
-<h2 id="13-三个必踩的坑"><a href="#13-三个必踩的坑" class="headerlink" title="13. 三个必踩的坑"></a>13. 三个必踩的坑</h2><h3 id="13-1-用-DEL-释放，会删掉别人的锁"><a href="#13-1-用-DEL-释放，会删掉别人的锁" class="headerlink" title="13.1 用 DEL 释放，会删掉别人的锁"></a>13.1 用 <code>DEL</code> 释放，会删掉别人的锁</h3><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># c1 加锁成功</span></span><br><span class="line">c1: SET lock:order &lt;uuid1&gt; NX PX <span class="number">5000</span>   -&gt; <span class="literal">True</span></span><br><span class="line"><span class="comment"># c2 尝试加锁失败</span></span><br><span class="line">c2: SET lock:order &lt;uuid2&gt; NX PX <span class="number">5000</span>   -&gt; <span class="literal">None</span></span><br><span class="line"><span class="comment"># c2 的代码「释放锁」时直接 DEL</span></span><br><span class="line">c2: DEL lock:order                       -&gt; <span class="number">1</span></span><br><span class="line"><span class="comment"># 结果</span></span><br><span class="line">c2: SET lock:order &lt;uuid2&gt; NX PX <span class="number">5000</span>   -&gt; <span class="literal">True</span>   <span class="comment"># c2 拿到了</span></span><br></pre></td></tr></table></figure>
-
-<p><strong>问题</strong>：c1 以为自己还持有锁，实际上锁已经被 c2 删掉并抢走。</p>
-<p><strong>正确释放</strong>：用 Lua 校验 value 再删（原子）：</p>
-<figure class="highlight lua"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">if</span> redis.call(<span class="string">&#x27;GET&#x27;</span>, KEYS[<span class="number">1</span>]) == ARGV[<span class="number">1</span>] <span class="keyword">then</span></span><br><span class="line">  <span class="keyword">return</span> redis.call(<span class="string">&#x27;DEL&#x27;</span>, KEYS[<span class="number">1</span>])</span><br><span class="line"><span class="keyword">else</span></span><br><span class="line">  <span class="keyword">return</span> <span class="number">0</span></span><br><span class="line"><span class="keyword">end</span></span><br></pre></td></tr></table></figure>
-
-<p>实测：</p>
-<table>
-<thead>
-<tr>
-<th>操作</th>
-<th>返回</th>
-<th>含义</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>用别人的 value 释放</td>
-<td><strong>0</strong></td>
-<td>拒绝，锁没被删</td>
-</tr>
-<tr>
-<td>用自己的 value 释放</td>
-<td><strong>1</strong></td>
-<td>成功删除</td>
-</tr>
-</tbody></table>
-<h3 id="13-2-任务超时：锁自动过期，出现两个持有者"><a href="#13-2-任务超时：锁自动过期，出现两个持有者" class="headerlink" title="13.2 任务超时：锁自动过期，出现两个持有者"></a>13.2 任务超时：锁自动过期，出现两个持有者</h3><figure class="highlight python"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">c1: SET lock:job &lt;uuid1&gt; NX PX <span class="number">300</span>    <span class="comment"># TTL 300ms</span></span><br><span class="line"><span class="comment"># c1 的任务需要 500ms</span></span><br><span class="line">time.sleep(<span class="number">0.5</span>)</span><br><span class="line">c2: SET lock:job &lt;uuid2&gt; NX PX <span class="number">5000</span>   <span class="comment"># -&gt; True，锁已过期</span></span><br></pre></td></tr></table></figure>
-
-<p>实测结果：</p>
-<table>
-<thead>
-<tr>
-<th>观察点</th>
-<th>结果</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>c1 任务还在跑（已 500ms）</td>
-<td>是</td>
-</tr>
-<tr>
-<td>c2 是否拿到锁</td>
-<td><strong>是</strong></td>
-</tr>
-<tr>
-<td>当前锁的持有者</td>
-<td>c2</td>
-</tr>
-<tr>
-<td>c1 尝试释放（Lua 校验）</td>
-<td><strong>0（拒绝）</strong></td>
-</tr>
-</tbody></table>
-<p><strong>这是最危险的场景</strong>：两个客户端同时在执行「只允许一个人做」的操作（扣库存、重复下单）。Lua 校验至少避免了 c1 误删 c2 的锁，但<strong>无法阻止两个业务同时在跑</strong>。</p>
-<table>
-<thead>
-<tr>
-<th>解法</th>
-<th>做法</th>
-<th>代价</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>watchdog 自动续期</td>
-<td>后台线程每 1&#x2F;3 TTL 续一次</td>
-<td>续期线程崩了照样失效（Redisson 方案）</td>
-</tr>
-<tr>
-<td>任务幂等 + 状态机</td>
-<td>业务自己防重复</td>
-<td>需要业务改造</td>
-</tr>
-<tr>
-<td>长 TTL + 业务超时</td>
-<td>TTL 远大于任务时间</td>
-<td>TTL 过长会拖慢故障恢复</td>
-</tr>
-</tbody></table>
-<h3 id="13-3-主从切换：两个节点各有一把同名锁（实测）"><a href="#13-3-主从切换：两个节点各有一把同名锁（实测）" class="headerlink" title="13.3 主从切换：两个节点各有一把同名锁（实测）"></a>13.3 主从切换：两个节点各有一把同名锁（实测）</h3><p>先说我<strong>没复现出来</strong>的那个实验：在 loopback 上，<code>SET</code> 之后立刻断链、立刻杀主，从库<strong>已经同步了</strong>这把锁（复制延迟 &lt;1ms），所以哨兵提升后 B 拿不到锁。</p>
-<p>但这不代表安全——一旦网络有延迟或从库在阻塞，这个窗口就会打开。而下面这个场景<strong>一定能复现</strong>：</p>
-<figure class="highlight text"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">1. A 在旧主上加锁 lock:job = A-owner        -&gt; OK</span><br><span class="line">2. 旧主宕机，从库被提升为新主（REPLICAOF NO ONE）</span><br><span class="line">3. B 在新主上加锁 lock:job = B-owner        -&gt; OK</span><br><span class="line">4. 旧主重启（没有任何 fencing）</span><br><span class="line">5. 旧主角色仍是 master，仍可写入</span><br><span class="line">6. A 的锁仍在旧主上                        -&gt; A-owner</span><br></pre></td></tr></table></figure>
-
-<p>实测输出：</p>
-<table>
-<thead>
-<tr>
-<th>检查点</th>
-<th>结果</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>新主上的锁</td>
-<td><code>B-owner</code></td>
-</tr>
-<tr>
-<td>旧主重启后的角色</td>
-<td><strong><code>master</code></strong></td>
-</tr>
-<tr>
-<td>旧主是否还能加锁</td>
-<td><strong>OK</strong></td>
-</tr>
-<tr>
-<td>旧主上的锁</td>
-<td><code>A-owner</code></td>
-</tr>
-</tbody></table>
-<p><strong>两个节点各持一把同名锁，两个客户端同时认为自己独占</strong>。这不是 Redis 的 bug，是「没有被隔离的旧主」+「异步复制」的必然结果。</p>
-<pre class="mermaid">flowchart LR
-    A["Client A&lt;br/>lock:job = A-owner"] --> M1["Old master&lt;br/>(not fenced)"]
-    B["Client B&lt;br/>lock:job = B-owner"] --> M2["New master&lt;br/>(promoted replica)"]
-    M1 -.->|"no replication"| M2
-    M1 --> D1["Both believe exclusive"]
-    M2 --> D1</pre>
-
-<p><strong>工程上的解法只有两个方向</strong>：</p>
-<table>
-<thead>
-<tr>
-<th>方向</th>
-<th>做法</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>隔离旧主（fencing）</td>
-<td>切换时强制旧主 <code>readonly</code>、或直接断电&#x2F;销毁；应用侧只认 VIP</td>
-</tr>
-<tr>
-<td>放弃「绝对互斥」的假设</td>
-<td>业务幂等 + 唯一约束兜底（数据库唯一索引是最后防线）</td>
-</tr>
-</tbody></table>
-<h2 id="14-从-SET-NX-到-Redisson"><a href="#14-从-SET-NX-到-Redisson" class="headerlink" title="14. 从 SET NX 到 Redisson"></a>14. 从 <code>SET NX</code> 到 Redisson</h2><table>
-<thead>
-<tr>
-<th>能力</th>
-<th>原生 <code>SET NX</code></th>
-<th>Redisson</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>互斥</td>
-<td>✅</td>
-<td>✅</td>
-</tr>
-<tr>
-<td>超时</td>
-<td>手动设 PX</td>
-<td>✅</td>
-</tr>
-<tr>
-<td>安全释放</td>
-<td>自己写 Lua</td>
-<td>✅ 内置</td>
-</tr>
-<tr>
-<td>自动续期</td>
-<td>❌ 自己写线程</td>
-<td>✅ watchdog（默认 30s TTL，每 10s 续）</td>
-</tr>
-<tr>
-<td>可重入</td>
-<td>❌</td>
-<td>✅ 用 Hash 记录重入次数</td>
-</tr>
-<tr>
-<td>等待&#x2F;公平</td>
-<td>❌ 自己轮询</td>
-<td>✅ 提供 <code>tryLock(waitTime)</code> 与公平锁</td>
-</tr>
-</tbody></table>
-<pre class="mermaid">sequenceDiagram
-    participant T as Business thread
-    participant W as watchdog
-    participant R as Redis
-    T->>R: SET lock NX PX 30000
-    W->>W: schedule at TTL/3 (10s)
-    W->>R: PEXPIRE lock 30000（续期）
-    T->>R: Lua 校验+DEL（业务结束）
-    Note over W: 业务线程结束后取消续期</pre>
-
-<p><strong>watchdog 的边界</strong>：它靠 JVM 里的定时线程续期。如果进程被 <code>kill -9</code> 或长时间 GC，续期停止，锁到期自动释放——这是设计意图（防止死锁），但也意味着<strong>业务必须幂等</strong>。</p>
-<h2 id="15-RedLock-的争议在争什么"><a href="#15-RedLock-的争议在争什么" class="headerlink" title="15. RedLock 的争议在争什么"></a>15. RedLock 的争议在争什么</h2><table>
-<thead>
-<tr>
-<th>观点</th>
-<th>主张</th>
-<th>核心论据</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>antirez（RedLock）</td>
-<td>向 N 个独立 Redis 加锁，多数成功即视为持有</td>
-<td>单点故障下仍能互斥</td>
-</tr>
-<tr>
-<td>Kleppmann</td>
-<td>RedLock 不能保证「锁的持有者一定是执行者」</td>
-<td>依赖时钟假设；GC 停顿会让持有者失去锁而不自知</td>
-</tr>
-</tbody></table>
-<p><strong>争论的本质不是「RedLock 实现得好不好」，而是「你到底需不需要一把绝对安全的锁」</strong>：</p>
-<table>
-<thead>
-<tr>
-<th>你的需求</th>
-<th>建议</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>防止重复执行（可幂等）</td>
-<td>单实例 <code>SET NX</code> + 幂等 + 唯一索引兜底</td>
-</tr>
-<tr>
-<td>互斥访问共享资源（不可幂等）</td>
-<td>需要 fencing token（每次加锁递增的版本号，下游校验）</td>
-</tr>
-<tr>
-<td>强一致（金融扣减）</td>
-<td>别用 Redis 锁，用数据库行锁&#x2F;事务（MySQL 系列 ⑤⑥）</td>
-</tr>
-</tbody></table>
-<p><strong>一句话</strong>：Redis 锁适合「防重复」，不适合「防并发写」。后者要靠数据库约束或 fencing。</p>
-<h2 id="16-限流：三种算法的实测"><a href="#16-限流：三种算法的实测" class="headerlink" title="16. 限流：三种算法的实测"></a>16. 限流：三种算法的实测</h2><h3 id="16-1-固定窗口：边界上能放行-2-倍"><a href="#16-1-固定窗口：边界上能放行-2-倍" class="headerlink" title="16.1 固定窗口：边界上能放行 2 倍"></a>16.1 固定窗口：边界上能放行 2 倍</h3><p>按秒取整计数（<code>key = prefix .. floor(now/1000)</code>），在「秒边界前后」各打 100 个请求：</p>
-<table>
-<thead>
-<tr>
-<th>算法</th>
-<th>边界前放行</th>
-<th>边界后放行</th>
-<th>合计（limit&#x3D;100&#x2F;s）</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>固定窗口（按秒取整）</td>
-<td>100</td>
-<td><strong>100</strong></td>
-<td><strong>200（2 倍超发）</strong></td>
-</tr>
-<tr>
-<td>滑动窗口（ZSET）</td>
-<td>100</td>
-<td>0</td>
-<td><strong>100</strong></td>
-</tr>
-</tbody></table>
-<p><strong>固定窗口的问题</strong>：跨边界的那一瞬间，两个窗口各自独立计数，实际速率可以是限制值的 2 倍。</p>
-<h3 id="16-2-滑动窗口：精确但占内存"><a href="#16-2-滑动窗口：精确但占内存" class="headerlink" title="16.2 滑动窗口：精确但占内存"></a>16.2 滑动窗口：精确但占内存</h3><figure class="highlight lua"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 每个请求记录一个时间戳，统计最近 window 内的数量</span></span><br><span class="line">redis.call(<span class="string">&#x27;ZREMRANGEBYSCORE&#x27;</span>, key, <span class="number">0</span>, now - window)</span><br><span class="line"><span class="keyword">if</span> redis.call(<span class="string">&#x27;ZCARD&#x27;</span>, key) &lt; limit <span class="keyword">then</span></span><br><span class="line">  redis.call(<span class="string">&#x27;ZADD&#x27;</span>, key, now, now .. <span class="string">&#x27;-&#x27;</span> .. <span class="built_in">math</span>.<span class="built_in">random</span>(<span class="number">1000000</span>))</span><br><span class="line">  <span class="keyword">return</span> <span class="number">1</span></span><br><span class="line"><span class="keyword">end</span></span><br><span class="line"><span class="keyword">return</span> <span class="number">0</span></span><br></pre></td></tr></table></figure>
-
-<table>
-<thead>
-<tr>
-<th>维度</th>
-<th>表现</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>精度</td>
-<td>高（严格 ≤ limit&#x2F;window）</td>
-</tr>
-<tr>
-<td>内存</td>
-<td>每个请求一条 ZSET 成员（限流值 × 窗口内请求数）</td>
-</tr>
-<tr>
-<td>适用</td>
-<td>中小流量、要精确控制</td>
-</tr>
-</tbody></table>
-<h3 id="16-3-令牌桶：允许突发"><a href="#16-3-令牌桶：允许突发" class="headerlink" title="16.3 令牌桶：允许突发"></a>16.3 令牌桶：允许突发</h3><figure class="highlight lua"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- 桶容量 capacity，每秒补 rate 个</span></span><br><span class="line">tokens = <span class="built_in">min</span>(capacity, tokens + delta * rate)</span><br><span class="line"><span class="keyword">if</span> tokens &gt;= <span class="number">1</span> <span class="keyword">then</span> tokens = tokens - <span class="number">1</span>; <span class="keyword">return</span> <span class="number">1</span> <span class="keyword">end</span></span><br><span class="line"><span class="keyword">return</span> <span class="number">0</span></span><br></pre></td></tr></table></figure>
-
-<p>实测（capacity&#x3D;100、rate&#x3D;100&#x2F;s，150ms 内两批共 200 个请求）：</p>
-<table>
-<thead>
-<tr>
-<th>算法</th>
-<th>放行</th>
-<th>说明</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>令牌桶</td>
-<td><strong>117</strong></td>
-<td>100 个初始令牌 + 150ms 补的 ~15 个</td>
-</tr>
-<tr>
-<td>固定窗口</td>
-<td>100（同窗口内）</td>
-<td>首批用完后同一窗口内全拒</td>
-</tr>
-</tbody></table>
-<p><strong>令牌桶的价值是「允许突发」</strong>：只要桶里有令牌，瞬时就能通过。适合「平时低流量、偶发峰值」的接口。</p>
-<pre class="mermaid">flowchart LR
-    subgraph FW["Fixed window"]
-        F1["counter per second"] --> F2["boundary: 200 allowed&lt;br/>for limit 100"]
-    end
-    subgraph SW["Sliding window"]
-        S1["ZSET of timestamps"] --> S2["strictly 100 allowed"]
-    end
-    subgraph TB["Token bucket"]
-        T1["tokens + refill rate"] --> T2["burst allowed: 117"]
-    end</pre>
-
-<h3 id="16-4-三种算法对比"><a href="#16-4-三种算法对比" class="headerlink" title="16.4 三种算法对比"></a>16.4 三种算法对比</h3><table>
-<thead>
-<tr>
-<th>算法</th>
-<th>精度</th>
-<th>内存</th>
-<th>突发能力</th>
-<th>实现复杂度</th>
-<th>适用</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>固定窗口</td>
-<td>低（边界 2 倍）</td>
-<td>一个计数器</td>
-<td>无</td>
-<td>最低</td>
-<td>粗粒度限制</td>
-</tr>
-<tr>
-<td>滑动窗口</td>
-<td>高</td>
-<td>O(limit)</td>
-<td>无</td>
-<td>中</td>
-<td>精确限流</td>
-</tr>
-<tr>
-<td>令牌桶</td>
-<td>中（允许突发）</td>
-<td>两个字段</td>
-<td><strong>有</strong></td>
-<td>中</td>
-<td>允许峰值的场景</td>
-</tr>
-<tr>
-<td>漏桶</td>
-<td>高（匀速）</td>
-<td>队列</td>
-<td>无（削峰）</td>
-<td>中</td>
-<td>需要平滑输出</td>
-</tr>
-</tbody></table>
-<h3 id="16-5-动手验证：边界突发"><a href="#16-5-动手验证：边界突发" class="headerlink" title="16.5 动手验证：边界突发"></a>16.5 动手验证：边界突发</h3><figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 固定窗口（按秒取整）</span></span><br><span class="line"><span class="comment"># 1) 等到「秒边界前 100ms」，打满 100 个请求</span></span><br><span class="line"><span class="comment"># 2) 跨过边界，再打 100 个</span></span><br><span class="line"><span class="comment"># 预期：200 个全部放行（2 倍超发）</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 滑动窗口</span></span><br><span class="line"><span class="comment"># 同样操作，预期只有 100 个放行</span></span><br></pre></td></tr></table></figure>
-
-<p><strong>预期观察点</strong>：固定窗口的放行数是滑动窗口的 2 倍。</p>
-<p><strong>判定标准</strong>：</p>
-<ul>
-<li>固定窗口放行 ≈ 2×limit → 边界问题成立，换滑动窗口或令牌桶；</li>
-<li>两者都只放行 100 → 你的窗口是「首次请求开始计时」，不是「按秒取整」，问题被掩盖了；</li>
-<li>令牌桶放行 ≈ limit + rate×间隔 → 正常（突发能力）。</li>
-</ul>
-<h2 id="17-HotKey-与-BigKey-治理"><a href="#17-HotKey-与-BigKey-治理" class="headerlink" title="17. HotKey 与 BigKey 治理"></a>17. HotKey 与 BigKey 治理</h2><h3 id="17-1-HotKey"><a href="#17-1-HotKey" class="headerlink" title="17.1 HotKey"></a>17.1 HotKey</h3><p><strong>发现</strong>：</p>
-<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">$ redis-cli CONFIG SET maxmemory-policy allkeys-lfu</span><br><span class="line">$ redis-cli --hotkeys</span><br><span class="line"></span><br><span class="line">$ redis-cli monitor &gt; /tmp/monitor.log &amp;</span><br><span class="line">$ <span class="built_in">sleep</span> 5 &amp;&amp; <span class="built_in">kill</span> %1</span><br><span class="line">$ awk <span class="string">&#x27;&#123;print $5&#125;&#x27;</span> /tmp/monitor.log | <span class="built_in">sort</span> | <span class="built_in">uniq</span> -c | <span class="built_in">sort</span> -rn | <span class="built_in">head</span> -20</span><br></pre></td></tr></table></figure>
-
-<p><strong>治理方案</strong>：</p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 方案 1：本地缓存前置</span></span><br><span class="line">Caffeine&lt;Object, Object&gt; hotCache = Caffeine.newBuilder()</span><br><span class="line">        .maximumSize(<span class="number">10_000</span>)</span><br><span class="line">        .expireAfterWrite(Duration.ofSeconds(<span class="number">30</span>))</span><br><span class="line">        .build();</span><br><span class="line"></span><br><span class="line"><span class="keyword">public</span> Object <span class="title function_">getHot</span><span class="params">(String key)</span> &#123;</span><br><span class="line">    <span class="type">Object</span> <span class="variable">v</span> <span class="operator">=</span> hotCache.getIfPresent(key);</span><br><span class="line">    <span class="keyword">if</span> (v != <span class="literal">null</span>) <span class="keyword">return</span> v;</span><br><span class="line">    v = redis.get(key);</span><br><span class="line">    <span class="keyword">if</span> (v != <span class="literal">null</span>) hotCache.put(key, v);</span><br><span class="line">    <span class="keyword">return</span> v;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="comment">// 方案 2：key 拆分打散</span></span><br><span class="line"><span class="keyword">private</span> <span class="keyword">static</span> <span class="keyword">final</span> <span class="type">int</span> <span class="variable">SHARDS</span> <span class="operator">=</span> <span class="number">16</span>;</span><br><span class="line"></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">setHot</span><span class="params">(String hotKey, Object value)</span> &#123;</span><br><span class="line">    <span class="keyword">for</span> (<span class="type">int</span> <span class="variable">i</span> <span class="operator">=</span> <span class="number">0</span>; i &lt; SHARDS; i++) &#123;</span><br><span class="line">        redis.setex(hotKey + <span class="string">&quot;:&quot;</span> + i, <span class="number">300</span>, value);</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">public</span> Object <span class="title function_">getHot</span><span class="params">(String hotKey)</span> &#123;</span><br><span class="line">    <span class="type">int</span> <span class="variable">idx</span> <span class="operator">=</span> ThreadLocalRandom.current().nextInt(SHARDS);</span><br><span class="line">    <span class="keyword">return</span> redis.get(hotKey + <span class="string">&quot;:&quot;</span> + idx);</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<h3 id="17-2-BigKey"><a href="#17-2-BigKey" class="headerlink" title="17.2 BigKey"></a>17.2 BigKey</h3><p><strong>发现</strong>：</p>
-<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">$ redis-cli --bigkeys -i 0.1</span><br><span class="line">$ redis-cli MEMORY USAGE user:123</span><br><span class="line">$ rdb -c memory dump.rdb | <span class="built_in">sort</span> -k3 -rn | <span class="built_in">head</span> -20</span><br></pre></td></tr></table></figure>
-
-<p><strong>渐进式删除</strong>：</p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line"><span class="type">String</span> <span class="variable">cursor</span> <span class="operator">=</span> <span class="string">&quot;0&quot;</span>;</span><br><span class="line"><span class="keyword">do</span> &#123;</span><br><span class="line">    ScanResult&lt;Map.Entry&lt;String, String&gt;&gt; batch =</span><br><span class="line">            jedis.hscan(bigKey, cursor, <span class="keyword">new</span> <span class="title class_">ScanParams</span>().count(<span class="number">1000</span>));</span><br><span class="line">    Map&lt;String, String&gt; fields = batch.getResult();</span><br><span class="line">    <span class="keyword">if</span> (!fields.isEmpty()) &#123;</span><br><span class="line">        jedis.hdel(bigKey, fields.keySet().toArray(<span class="keyword">new</span> <span class="title class_">String</span>[<span class="number">0</span>]));</span><br><span class="line">    &#125;</span><br><span class="line">    cursor = batch.getCursor();</span><br><span class="line">&#125; <span class="keyword">while</span> (!<span class="string">&quot;0&quot;</span>.equals(cursor));</span><br><span class="line">jedis.unlink(bigKey);</span><br></pre></td></tr></table></figure>
-
-<h2 id="18-本地缓存与多级缓存"><a href="#18-本地缓存与多级缓存" class="headerlink" title="18. 本地缓存与多级缓存"></a>18. 本地缓存与多级缓存</h2><h3 id="18-1-Guava-Cache-三种回收维度"><a href="#18-1-Guava-Cache-三种回收维度" class="headerlink" title="18.1 Guava Cache 三种回收维度"></a>18.1 Guava Cache 三种回收维度</h3><ul>
-<li><strong>基于容量</strong>：<code>maximumSize</code> &#x2F; <code>maximumWeight</code>；</li>
-<li><strong>基于时间</strong>：<code>expireAfterWrite</code> &#x2F; <code>expireAfterAccess</code>；</li>
-<li><strong>基于引用</strong>：<code>weakValues</code> &#x2F; <code>softValues</code>。</li>
-</ul>
-<h3 id="18-2-异步刷新"><a href="#18-2-异步刷新" class="headerlink" title="18.2 异步刷新"></a>18.2 异步刷新</h3><figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br></pre></td><td class="code"><pre><span class="line">LoadingCache&lt;String, User&gt; cache = CacheBuilder.newBuilder()</span><br><span class="line">        .maximumSize(<span class="number">10_000</span>)</span><br><span class="line">        .expireAfterWrite(Duration.ofMinutes(<span class="number">30</span>))</span><br><span class="line">        .refreshAfterWrite(Duration.ofMinutes(<span class="number">5</span>))</span><br><span class="line">        .build(<span class="keyword">new</span> <span class="title class_">CacheLoader</span>&lt;String, User&gt;() &#123;</span><br><span class="line">            <span class="meta">@Override</span></span><br><span class="line">            <span class="keyword">public</span> User <span class="title function_">load</span><span class="params">(String key)</span> &#123;</span><br><span class="line">                <span class="keyword">return</span> userMapper.findById(key);</span><br><span class="line">            &#125;</span><br><span class="line"></span><br><span class="line">            <span class="meta">@Override</span></span><br><span class="line">            <span class="keyword">public</span> ListenableFuture&lt;User&gt; <span class="title function_">reload</span><span class="params">(String key, User oldValue)</span> &#123;</span><br><span class="line">                <span class="keyword">return</span> listeningExecutor.submit(() -&gt; userMapper.findById(key));</span><br><span class="line">            &#125;</span><br><span class="line">        &#125;);</span><br></pre></td></tr></table></figure>
-
-<p><strong>refreshAfterWrite 与 expireAfterWrite 的配合</strong>：刷新窗口必须小于过期时间，否则窗口永无意义。</p>
-<h3 id="18-3-与-Redis-的两级缓存"><a href="#18-3-与-Redis-的两级缓存" class="headerlink" title="18.3 与 Redis 的两级缓存"></a>18.3 与 Redis 的两级缓存</h3><figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">private</span> <span class="keyword">final</span> Cache&lt;String, User&gt; l1 = Caffeine.newBuilder()</span><br><span class="line">        .maximumSize(<span class="number">50_000</span>)</span><br><span class="line">        .expireAfterWrite(Duration.ofSeconds(<span class="number">60</span>))</span><br><span class="line">        .build();</span><br><span class="line"></span><br><span class="line"><span class="keyword">public</span> User <span class="title function_">getUser</span><span class="params">(String userId)</span> &#123;</span><br><span class="line">    <span class="type">String</span> <span class="variable">key</span> <span class="operator">=</span> <span class="string">&quot;user:&quot;</span> + userId;</span><br><span class="line">    <span class="type">User</span> <span class="variable">u</span> <span class="operator">=</span> l1.getIfPresent(userId);</span><br><span class="line">    <span class="keyword">if</span> (u != <span class="literal">null</span>) <span class="keyword">return</span> u;</span><br><span class="line">    u = redis.get(key, User.class);</span><br><span class="line">    <span class="keyword">if</span> (u != <span class="literal">null</span>) &#123;</span><br><span class="line">        l1.put(userId, u);</span><br><span class="line">        <span class="keyword">return</span> u;</span><br><span class="line">    &#125;</span><br><span class="line">    u = userMapper.findById(userId);</span><br><span class="line">    <span class="keyword">if</span> (u != <span class="literal">null</span>) &#123;</span><br><span class="line">        redis.setex(key, <span class="number">3600</span>, u);</span><br><span class="line">        l1.put(userId, u);</span><br><span class="line">    &#125;</span><br><span class="line">    <span class="keyword">return</span> u;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">updateUser</span><span class="params">(User user)</span> &#123;</span><br><span class="line">    userMapper.updateById(user);</span><br><span class="line">    redis.del(<span class="string">&quot;user:&quot;</span> + user.getId());</span><br><span class="line">    mq.publish(<span class="string">&quot;cache.invalidate&quot;</span>, user.getId());   <span class="comment">// 广播失效</span></span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<h3 id="18-4-Guava-vs-Caffeine"><a href="#18-4-Guava-vs-Caffeine" class="headerlink" title="18.4 Guava vs Caffeine"></a>18.4 Guava vs Caffeine</h3><table>
-<thead>
-<tr>
-<th>维度</th>
-<th>Guava Cache</th>
-<th>Caffeine</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>淘汰算法</td>
-<td>近似 LRU</td>
-<td>W-TinyLFU</td>
-</tr>
-<tr>
-<td>命中率</td>
-<td>常规够用</td>
-<td>长尾&#x2F;突发数据流显著更高</td>
-</tr>
-<tr>
-<td>维护状态</td>
-<td>维护模式</td>
-<td>活跃迭代</td>
-</tr>
-</tbody></table>
-<blockquote>
-<p><strong>Redis 系列</strong>：<a href="/post/bae4ff13.html">数据结构与内存</a> · <a href="/post/6a7a58b3.html">单线程、持久化与原子性</a> · <a href="/post/63c21b5b.html">复制、哨兵与 Cluster</a> · <a href="/post/1d7a96da.html">缓存、锁与限流</a></p>
-</blockquote>
-
-      
-    </div>
-
-    
-    
-    
-
-    <footer class="post-footer">
-        <div class="post-eof"></div>
-      
-    </footer>
-  </article>
-</div>
-
-
-
-
   <nav class="pagination">
     <a class="extend prev" rel="prev" title="Previous page" aria-label="Previous page" href="/home/page/8/"><i class="fa fa-angle-left"></i></a><a class="page-number" href="/home/">1</a><span class="space">&hellip;</span><a class="page-number" href="/home/page/8/">8</a><span class="page-number current">9</span><a class="page-number" href="/home/page/10/">10</a><span class="space">&hellip;</span><a class="page-number" href="/home/page/13/">13</a><a class="extend next" rel="next" title="Next page" aria-label="Next page" href="/home/page/10/"><i class="fa fa-angle-right"></i></a>
   </nav>
@@ -5362,14 +5362,14 @@
       <i class="fa fa-chart-line"></i>
     </span>
       <span>Word count total: </span>
-    <span title="Word count total">365k</span>
+    <span title="Word count total">366k</span>
   </span>
   <span class="post-meta-item">
     <span class="post-meta-item-icon">
       <i class="fa fa-coffee"></i>
     </span>
       <span>Reading time total &asymp;</span>
-    <span title="Reading time total">22:08</span>
+    <span title="Reading time total">22:09</span>
   </span>
 </div>
   <div class="powered-by">Powered by <span class="exturl" data-url="aHR0cHM6Ly9oZXhvLmlv">Hexo</span> & <span class="exturl" data-url="aHR0cHM6Ly90aGVtZS1uZXh0LmpzLm9yZw==">NexT.Gemini</span>

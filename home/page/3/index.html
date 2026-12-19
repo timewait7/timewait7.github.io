@@ -4750,7 +4750,7 @@
   
 
   <article itemscope itemtype="http://schema.org/Article" class="post-content" lang="">
-    <link itemprop="mainEntityOfPage" href="http://timewait7.github.io/post/266cb242.html">
+    <link itemprop="mainEntityOfPage" href="http://timewait7.github.io/post/microservices-2025.html">
 
     <span hidden itemprop="author" itemscope itemtype="http://schema.org/Person">
       <meta itemprop="image" content="/images/avatar.gif">
@@ -4768,7 +4768,7 @@
     </span>
       <header class="post-header">
         <h2 class="post-title" itemprop="name headline">
-          <a href="/post/266cb242.html" class="post-title-link" itemprop="url">限流算法详解</a>
+          <a href="/post/microservices-2025.html" class="post-title-link" itemprop="url">微服务治理：Spring Cloud Alibaba</a>
         </h2>
 
         <div class="post-meta-container">
@@ -4798,14 +4798,14 @@
         <i class="far fa-file-word"></i>
       </span>
       <span class="post-meta-item-text">Word count in article: </span>
-      <span>5.4k</span>
+      <span>8.9k</span>
     </span>
     <span class="post-meta-item" title="Reading time">
       <span class="post-meta-item-icon">
         <i class="far fa-clock"></i>
       </span>
       <span class="post-meta-item-text">Reading time &asymp;</span>
-      <span>20 mins.</span>
+      <span>32 mins.</span>
     </span>
 </div>
 
@@ -4816,811 +4816,736 @@
     
     
     <div class="post-body" itemprop="articleBody">
-          <h2 id="1-一、为什么需要限流"><a href="#1-一、为什么需要限流" class="headerlink" title="1. 一、为什么需要限流"></a>1. 一、为什么需要限流</h2><p>限流的本质，是<strong>在系统容量与请求流量之间划一条明确的边界</strong>。</p>
-<h3 id="1-1-不做限流的三种死法"><a href="#1-1-不做限流的三种死法" class="headerlink" title="1.1 不做限流的三种死法"></a>1.1 不做限流的三种死法</h3><pre class="mermaid">mindmap
-  root((不做限流))
-    被刷爆
-      恶意爬虫
-      刷单脚本
-      正常用户被挤出
-    被秒杀打崩
-      流量是日常 1000 倍
-      连接池耗尽
-      系统雪崩
-    被下游拖死
-      下游只有 100 QPS
-      上游重试风暴
-      级联故障</pre>
-
-<h3 id="1-2-限流-vs-其他稳定性手段"><a href="#1-2-限流-vs-其他稳定性手段" class="headerlink" title="1.2 限流 vs 其他稳定性手段"></a>1.2 限流 vs 其他稳定性手段</h3><pre class="mermaid">flowchart LR
-    A[请求到达] --> B{限流}
-    B -- 通过 --> C[业务逻辑]
-    B -- 拒绝 --> D[快速失败 429]
-    C --> E{调用下游}
-    E -- 成功 --> F[返回]
-    E -- 失败率高 --> G[熔断]
-    G --> H[降级兜底]
-    H --> F</pre>
-
-<table>
-<thead>
-<tr>
-<th>手段</th>
-<th>触发时机</th>
-<th>作用方向</th>
-</tr>
-</thead>
-<tbody><tr>
-<td><strong>限流</strong></td>
-<td>请求到达前</td>
-<td>主动拒绝，<strong>保护系统</strong></td>
-</tr>
-<tr>
-<td><strong>熔断</strong></td>
-<td>调用下游失败率高时</td>
-<td>快速失败，<strong>保护调用方</strong></td>
-</tr>
-<tr>
-<td><strong>降级</strong></td>
-<td>系统压力大 &#x2F; 依赖不可用</td>
-<td>关闭非核心，<strong>保核心</strong></td>
-</tr>
-<tr>
-<td><strong>隔离</strong></td>
-<td>一直存在</td>
-<td>资源不共享，<strong>限制爆炸半径</strong></td>
-</tr>
-</tbody></table>
-<blockquote>
-<p>一句话：<strong>限流是”预先划定的容量”，降级是”故障时的保底”，熔断是”故障后的止损”，隔离是”故障前的预案”。</strong></p>
-</blockquote>
-<hr>
-<h2 id="2-二、四种基础限流算法对比"><a href="#2-二、四种基础限流算法对比" class="headerlink" title="2. 二、四种基础限流算法对比"></a>2. 二、四种基础限流算法对比</h2><h3 id="2-1-算法总览图"><a href="#2-1-算法总览图" class="headerlink" title="2.1 算法总览图"></a>2.1 算法总览图</h3><pre class="mermaid">flowchart TB
-    subgraph FW[固定窗口]
-        FW1[时间切成固定窗口] --> FW2[窗口内计数]
-        FW2 --> FW3[超限拒绝]
-    end
-    subgraph SW[滑动窗口]
-        SW1[记录时间戳/分桶] --> SW2[统计窗口内请求数]
-        SW2 --> SW3[超限拒绝]
-    end
-    subgraph LB[漏桶]
-        LB1[请求入桶] --> LB2[固定速率流出]
-        LB2 --> LB3[桶满溢出拒绝]
-    end
-    subgraph TB[令牌桶]
-        TB1[按速率生成令牌] --> TB2[请求取令牌]
-        TB2 --> TB3[取到通过/取不到拒绝]
-    end</pre>
-
-<h3 id="2-2-对比表格"><a href="#2-2-对比表格" class="headerlink" title="2.2 对比表格"></a>2.2 对比表格</h3><table>
-<thead>
-<tr>
-<th>算法</th>
-<th>原理</th>
-<th>优点</th>
-<th>缺点</th>
-<th>适用场景</th>
-</tr>
-</thead>
-<tbody><tr>
-<td><strong>固定窗口</strong></td>
-<td>每秒计数，超限拒绝</td>
-<td>实现简单，内存 O(1)</td>
-<td>窗口边界突发（59s 和 01s 各 100 次可绕过）</td>
-<td>粗略限流、日志采样</td>
-</tr>
-<tr>
-<td><strong>滑动窗口</strong></td>
-<td>记录请求时间戳，统计窗口内请求数</td>
-<td>消除边界问题，精度高</td>
-<td>内存开销随 QPS 增，需清理过期数据</td>
-<td>网关、API 限流</td>
-</tr>
-<tr>
-<td><strong>漏桶</strong></td>
-<td>请求进桶，固定速率流出</td>
-<td>流量绝对平滑</td>
-<td>突发流量被削平，延迟增大</td>
-<td>保护下游、流量整形</td>
-</tr>
-<tr>
-<td><strong>令牌桶</strong></td>
-<td>令牌按速率生成，请求取令牌</td>
-<td>允许一定突发（桶容量）</td>
-<td>桶容量需调参</td>
-<td>秒杀、API 限流（允许突发）</td>
-</tr>
-</tbody></table>
-<h3 id="2-3-四算法流量曲线对比"><a href="#2-3-四算法流量曲线对比" class="headerlink" title="2.3 四算法流量曲线对比"></a>2.3 四算法流量曲线对比</h3><pre class="mermaid">xychart-beta
-    title "四种算法对突发流量的处理曲线"
-    x-axis ["0s", "0.2s", "0.4s", "0.6s", "0.8s", "1s", "1.2s", "1.4s"]
-    y-axis "通过请求数" 0 --> 120
-    line "原始流量" [100, 0, 0, 0, 0, 0, 0, 0]
-    line "固定窗口" [100, 0, 0, 0, 0, 0, 0, 0]
-    line "滑动窗口" [100, 0, 0, 0, 0, 0, 0, 0]
-    line "漏桶" [20, 20, 20, 20, 20, 20, 20, 20]
-    line "令牌桶(容量100)" [100, 0, 0, 0, 0, 0, 0, 0]</pre>
-
-<p><strong>关键认知</strong>：</p>
+          <h2 id="1-微服务治理"><a href="#1-微服务治理" class="headerlink" title="1. 微服务治理"></a>1. 微服务治理</h2><h3 id="1-1-从单体到微服务"><a href="#1-1-从单体到微服务" class="headerlink" title="1.1 从单体到微服务"></a>1.1 从单体到微服务</h3><h4 id="1-1-1-单体架构的痛点"><a href="#1-1-1-单体架构的痛点" class="headerlink" title="1.1.1 单体架构的痛点"></a>1.1.1 单体架构的痛点</h4><p>单体（Monolith）是一个进程内打包了全部业务模块（用户、订单、库存、支付……）的应用，部署时整体发布。它的问题在规模增长后集中爆发：</p>
 <ul>
-<li><strong>漏桶 vs 令牌桶</strong>：漏桶限制的是”流出速率”，令牌桶限制的是”平均速率 + 突发上限”。</li>
-<li><strong>固定窗口 vs 滑动窗口</strong>：前者是后者的粗糙近似，后者精度更高但内存开销大。</li>
+<li><strong>发布耦合</strong>：任何一个模块（比如改一行文案）修改，都要重新构建、测试、发布整个应用。一次发布的风险面是全站的，某个模块的回归可能拖垮整个上线节奏。</li>
+<li><strong>扩展性差</strong>：垂直扩展（加机器、升配置）终有天花板；水平扩展只能”整机复制”——流量集中在订单模块，却不得不把用户、支付模块一起扩容，成本高、浪费大。</li>
+<li><strong>技术锁定</strong>：整个应用共用一套技术栈。想给搜索模块引入一个新的中间件、换一个缓存组件，都要评估对全局的影响，风险大到不敢动。</li>
+<li><strong>可靠性相互拖累</strong>：一个模块的 OOM、死循环会拖垮整个进程；出问题时无隔离边界，故障半径&#x3D;全应用。</li>
+<li><strong>协作瓶颈</strong>：几十人同时改一个代码库，合并冲突频繁，团队规模与交付效率成反比。</li>
 </ul>
-<hr>
-<h2 id="3-三、算法深度剖析"><a href="#3-三、算法深度剖析" class="headerlink" title="3. 三、算法深度剖析"></a>3. 三、算法深度剖析</h2><h3 id="3-1-固定窗口计数器"><a href="#3-1-固定窗口计数器" class="headerlink" title="3.1 固定窗口计数器"></a>3.1 固定窗口计数器</h3><h4 id="原理图"><a href="#原理图" class="headerlink" title="原理图"></a>原理图</h4><pre class="mermaid">flowchart LR
-    subgraph T["时间轴（阈值 100/秒）"]
-        direction LR
-        W1["0~1s&lt;br/>counter=100"] --> W2["1~2s&lt;br/>counter=100"] --> W3["2~3s&lt;br/>counter=100"]
-    end</pre>
-
-<h4 id="伪代码"><a href="#伪代码" class="headerlink" title="伪代码"></a>伪代码</h4><figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">class</span> <span class="title class_">FixedWindowCounter</span> &#123;</span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> <span class="type">int</span> limit;</span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> <span class="type">long</span> windowMs;</span><br><span class="line">    <span class="keyword">private</span> <span class="type">long</span> <span class="variable">windowStart</span> <span class="operator">=</span> System.currentTimeMillis();</span><br><span class="line">    <span class="keyword">private</span> <span class="type">int</span> <span class="variable">count</span> <span class="operator">=</span> <span class="number">0</span>;</span><br><span class="line"></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">synchronized</span> <span class="type">boolean</span> <span class="title function_">tryAcquire</span><span class="params">()</span> &#123;</span><br><span class="line">        <span class="type">long</span> <span class="variable">now</span> <span class="operator">=</span> System.currentTimeMillis();</span><br><span class="line">        <span class="keyword">if</span> (now - windowStart &gt;= windowMs) &#123;</span><br><span class="line">            windowStart = now;</span><br><span class="line">            count = <span class="number">0</span>;</span><br><span class="line">        &#125;</span><br><span class="line">        <span class="keyword">if</span> (count &lt; limit) &#123;</span><br><span class="line">            count++;</span><br><span class="line">            <span class="keyword">return</span> <span class="literal">true</span>;</span><br><span class="line">        &#125;</span><br><span class="line">        <span class="keyword">return</span> <span class="literal">false</span>;</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<h4 id="致命缺陷：窗口边界问题"><a href="#致命缺陷：窗口边界问题" class="headerlink" title="致命缺陷：窗口边界问题"></a>致命缺陷：窗口边界问题</h4><pre class="mermaid">sequenceDiagram
-    participant U as 用户请求
-    participant W1 as 窗口1 (0~1s)
-    participant W2 as 窗口2 (1~2s)
-
-    Note over W1: 阈值 100
-    U->>W1: 0.9s 来了 100 个请求
-    W1-->>U: 全部通过 ✅
-    Note over W2: 阈值 100
-    U->>W2: 1.1s 又来 100 个请求
-    W2-->>U: 全部通过 ✅
-    Note over U,W2: 结果：0.9~1.1s 这 200ms 内&lt;br/>通过了 200 个请求&lt;br/>瞬时 QPS 达 1000，限流形同虚设</pre>
-
-<p><strong>改进方向</strong>：</p>
-<ul>
-<li>把窗口切小（如 100ms），代价是精度提升有限</li>
-<li>直接升级到滑动窗口</li>
-</ul>
-<hr>
-<h3 id="3-2-滑动窗口"><a href="#3-2-滑动窗口" class="headerlink" title="3.2 滑动窗口"></a>3.2 滑动窗口</h3><h4 id="原理图-1"><a href="#原理图-1" class="headerlink" title="原理图"></a>原理图</h4><pre class="mermaid">flowchart LR
-    subgraph SW["滑动窗口（动态右移）"]
-        direction LR
-        B1["桶1&lt;br/>100ms"] --> B2["桶2&lt;br/>100ms"] --> B3["桶3&lt;br/>100ms"] --> B4["桶4&lt;br/>100ms"] --> B5["桶N&lt;br/>100ms"]
-    end
-    NOW(("当前时刻")) -.右边界.-> B5
-    subgraph WIN["窗口内统计 = 所有桶 count 之和"]
-    end</pre>
-
-<h4 id="方式一：精确时间戳（内存高）"><a href="#方式一：精确时间戳（内存高）" class="headerlink" title="方式一：精确时间戳（内存高）"></a>方式一：精确时间戳（内存高）</h4><figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">class</span> <span class="title class_">SlidingWindowLog</span> &#123;</span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> <span class="type">int</span> limit;</span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> <span class="type">long</span> windowMs;</span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> Deque&lt;Long&gt; timestamps = <span class="keyword">new</span> <span class="title class_">ArrayDeque</span>&lt;&gt;();</span><br><span class="line"></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">synchronized</span> <span class="type">boolean</span> <span class="title function_">tryAcquire</span><span class="params">()</span> &#123;</span><br><span class="line">        <span class="type">long</span> <span class="variable">now</span> <span class="operator">=</span> System.currentTimeMillis();</span><br><span class="line">        <span class="comment">// 移除窗口外的记录</span></span><br><span class="line">        <span class="keyword">while</span> (!timestamps.isEmpty() &amp;&amp; now - timestamps.peekFirst() &gt;= windowMs) &#123;</span><br><span class="line">            timestamps.pollFirst();</span><br><span class="line">        &#125;</span><br><span class="line">        <span class="keyword">if</span> (timestamps.size() &lt; limit) &#123;</span><br><span class="line">            timestamps.addLast(now);</span><br><span class="line">            <span class="keyword">return</span> <span class="literal">true</span>;</span><br><span class="line">        &#125;</span><br><span class="line">        <span class="keyword">return</span> <span class="literal">false</span>;</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<p><strong>内存开销</strong>：每个请求一个 <code>Long</code>（8 字节）+ 队列开销。1000 QPS × 1 秒窗口 &#x3D; 1000 个记录。如果窗口是 60 秒，QPS 是 1 万 → 60 万个记录 → <strong>内存爆炸</strong>。</p>
-<h4 id="方式二：分桶统计（折中方案）"><a href="#方式二：分桶统计（折中方案）" class="headerlink" title="方式二：分桶统计（折中方案）"></a>方式二：分桶统计（折中方案）</h4><p>把窗口切成 N 个小格子（如 10 个 100ms 的格子），每个格子一个计数器。窗口内请求数 &#x3D; 所有桶的 count 之和。当时间前进时，新桶加入，旧桶淘汰（环形数组实现）。</p>
-<pre class="mermaid">flowchart TB
-    subgraph Ring["环形数组（固定大小 N）"]
-        direction LR
-        R1["桶0"] --> R2["桶1"] --> R3["桶2"] --> R4["..."] --> R5["桶N-1"] --> R1
-    end
-    T["时间前进"] --> Advance["淘汰旧桶&lt;br/>新桶清零"]
-    Advance --> Ring
-    Ring --> Sum["求和 → 判断是否超限"]</pre>
-
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">class</span> <span class="title class_">SlidingWindowBucket</span> &#123;</span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> <span class="type">int</span> limit;</span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> <span class="type">int</span> bucketCount;</span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> <span class="type">long</span> bucketSizeMs;</span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> <span class="type">int</span>[] buckets;</span><br><span class="line">    <span class="keyword">private</span> <span class="type">long</span> lastBucketStart;</span><br><span class="line">    <span class="keyword">private</span> <span class="type">int</span> lastBucketIndex;</span><br><span class="line"></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">synchronized</span> <span class="type">boolean</span> <span class="title function_">tryAcquire</span><span class="params">()</span> &#123;</span><br><span class="line">        <span class="type">long</span> <span class="variable">now</span> <span class="operator">=</span> System.currentTimeMillis();</span><br><span class="line">        <span class="type">long</span> <span class="variable">curBucketStart</span> <span class="operator">=</span> now - now % bucketSizeMs;</span><br><span class="line">        <span class="comment">// 推进桶</span></span><br><span class="line">        <span class="keyword">while</span> (lastBucketStart &lt; curBucketStart) &#123;</span><br><span class="line">            lastBucketIndex = (lastBucketIndex + <span class="number">1</span>) % bucketCount;</span><br><span class="line">            buckets[lastBucketIndex] = <span class="number">0</span>;</span><br><span class="line">            lastBucketStart += bucketSizeMs;</span><br><span class="line">        &#125;</span><br><span class="line">        <span class="type">int</span> <span class="variable">total</span> <span class="operator">=</span> <span class="number">0</span>;</span><br><span class="line">        <span class="keyword">for</span> (<span class="type">int</span> b : buckets) total += b;</span><br><span class="line">        <span class="keyword">if</span> (total &lt; limit) &#123;</span><br><span class="line">            buckets[lastBucketIndex]++;</span><br><span class="line">            <span class="keyword">return</span> <span class="literal">true</span>;</span><br><span class="line">        &#125;</span><br><span class="line">        <span class="keyword">return</span> <span class="literal">false</span>;</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<p><strong>精度 vs 内存的权衡</strong>：</p>
-<ul>
-<li>桶越多，精度越高，内存越大</li>
-<li>一般 10 个桶足够（误差 &lt; 10%）</li>
-</ul>
-<p><strong>Sentinel 的实现</strong>：Sentinel 用的是 <code>LeapArray</code> + 滑动窗口，精度 1 秒分 2 个格子（500ms 一格），兼顾精度和性能。</p>
-<hr>
-<h3 id="3-3-漏桶"><a href="#3-3-漏桶" class="headerlink" title="3.3 漏桶"></a>3.3 漏桶</h3><h4 id="原理图-2"><a href="#原理图-2" class="headerlink" title="原理图"></a>原理图</h4><pre class="mermaid">flowchart TB
-    Req["请求&lt;br/>↓↓↓"] --> Bucket
-    subgraph Bucket["漏桶（容量 = 缓冲区大小）"]
-        direction TB
-        W["水位"]
-        Hole["底部小孔"]
-    end
-    Bucket -- "固定速率流出" --> Down["下游服务"]
-    Bucket -. "桶满则溢出（拒绝）" .-> Overflow["拒绝"]</pre>
-
-<h4 id="核心特征"><a href="#核心特征" class="headerlink" title="核心特征"></a>核心特征</h4><p><strong>流出速率恒定</strong>，无论进来多少，下游看到的永远是稳定速率。</p>
-<h4 id="伪代码-1"><a href="#伪代码-1" class="headerlink" title="伪代码"></a>伪代码</h4><figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">class</span> <span class="title class_">LeakyBucket</span> &#123;</span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> <span class="type">int</span> capacity;         <span class="comment">// 桶容量</span></span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> <span class="type">double</span> leakRate;      <span class="comment">// 每秒漏出速率</span></span><br><span class="line">    <span class="keyword">private</span> <span class="type">double</span> <span class="variable">water</span> <span class="operator">=</span> <span class="number">0</span>;           <span class="comment">// 当前水量</span></span><br><span class="line">    <span class="keyword">private</span> <span class="type">long</span> <span class="variable">lastLeak</span> <span class="operator">=</span> System.currentTimeMillis();</span><br><span class="line"></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">synchronized</span> <span class="type">boolean</span> <span class="title function_">tryAcquire</span><span class="params">()</span> &#123;</span><br><span class="line">        <span class="type">long</span> <span class="variable">now</span> <span class="operator">=</span> System.currentTimeMillis();</span><br><span class="line">        <span class="comment">// 按时间漏水</span></span><br><span class="line">        water = Math.max(<span class="number">0</span>, water - (now - lastLeak) / <span class="number">1000.0</span> * leakRate);</span><br><span class="line">        lastLeak = now;</span><br><span class="line">        <span class="keyword">if</span> (water &lt; capacity) &#123;</span><br><span class="line">            water++;</span><br><span class="line">            <span class="keyword">return</span> <span class="literal">true</span>;</span><br><span class="line">        &#125;</span><br><span class="line">        <span class="keyword">return</span> <span class="literal">false</span>;</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<h4 id="时序图"><a href="#时序图" class="headerlink" title="时序图"></a>时序图</h4><pre class="mermaid">sequenceDiagram
-    participant U as 突发流量（100 个请求）
-    participant B as 漏桶
-    participant D as 下游（10 QPS）
-
-    U->>B: T=0s 涌入 100 个
-    B->>B: 水位上升到容量上限
-    loop 每秒
-        B->>D: 匀速漏出 10 个
-    end
-    Note over U,D: 通过曲线：恒定 10 QPS&lt;br/>突发被强制平滑</pre>
-
-<h4 id="适用场景"><a href="#适用场景" class="headerlink" title="适用场景"></a>适用场景</h4><ul>
-<li>调用第三方 API（对方有严格速率限制）</li>
-<li>保护数据库（不希望瞬间大批量写入）</li>
-<li>流量整形（把突发流量整形为平滑流量）</li>
-</ul>
-<h4 id="缺点"><a href="#缺点" class="headerlink" title="缺点"></a>缺点</h4><ul>
-<li>突发流量会被”卡”在桶里，用户感知延迟增加</li>
-<li>秒杀场景下，用户等了半天还是被拒绝 → 体验差</li>
-</ul>
-<hr>
-<h3 id="3-4-令牌桶"><a href="#3-4-令牌桶" class="headerlink" title="3.4 令牌桶"></a>3.4 令牌桶</h3><h4 id="原理图-3"><a href="#原理图-3" class="headerlink" title="原理图"></a>原理图</h4><pre class="mermaid">flowchart TB
-    Gen["令牌生成器&lt;br/>固定速率 r/s"] -- "放入令牌" --> Bucket
-    subgraph Bucket["令牌桶（容量 C）"]
-        T["🪙 🪙 🪙 🪙 🪙&lt;br/>最多 C 个"]
-    end
-    Req["请求到达"] -- "取 1 个令牌" --> Bucket
-    Bucket -- "取到" --> Pass["✅ 通过"]
-    Bucket -- "取不到" --> Reject["❌ 拒绝"]</pre>
-
-<h4 id="与漏桶的本质区别"><a href="#与漏桶的本质区别" class="headerlink" title="与漏桶的本质区别"></a>与漏桶的本质区别</h4><pre class="mermaid">flowchart LR
-    subgraph LB[漏桶]
-        direction TB
-        L1["进入"] --> L2["等待/排队"] --> L3["恒定速率流出"]
-    end
-    subgraph TB[令牌桶]
-        direction TB
-        T1["进入"] --> T2{"桶内有令牌?"}
-        T2 -- 有 --> T3["立即通过（突发）"]
-        T2 -- 无 --> T4["立即拒绝"]
-    end</pre>
-
-<table>
-<thead>
-<tr>
-<th>维度</th>
-<th>漏桶</th>
-<th>令牌桶</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>限制对象</td>
-<td>流出速率</td>
-<td>平均速率</td>
-</tr>
-<tr>
-<td>突发支持</td>
-<td>❌ 强制平滑</td>
-<td>✅ 桶容量内允许突发</td>
-</tr>
-<tr>
-<td>请求处理</td>
-<td>入桶等待（或拒绝）</td>
-<td>立即决策（取到&#x2F;取不到）</td>
-</tr>
-<tr>
-<td>用户体验</td>
-<td>延迟增大</td>
-<td>突发时响应快</td>
-</tr>
-</tbody></table>
-<h4 id="伪代码-2"><a href="#伪代码-2" class="headerlink" title="伪代码"></a>伪代码</h4><figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">TokenBucket</span> &#123;</span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> <span class="type">int</span> capacity;         <span class="comment">// 桶容量：允许的瞬时突发</span></span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> <span class="type">double</span> rate;          <span class="comment">// 令牌速率：每秒补充</span></span><br><span class="line">    <span class="keyword">private</span> <span class="type">double</span> tokens;</span><br><span class="line">    <span class="keyword">private</span> <span class="type">long</span> <span class="variable">lastRefill</span> <span class="operator">=</span> System.currentTimeMillis();</span><br><span class="line"></span><br><span class="line">    <span class="keyword">public</span> <span class="title function_">TokenBucket</span><span class="params">(<span class="type">int</span> capacity, <span class="type">double</span> rate)</span> &#123;</span><br><span class="line">        <span class="built_in">this</span>.capacity = capacity;</span><br><span class="line">        <span class="built_in">this</span>.rate = rate;</span><br><span class="line">    &#125;</span><br><span class="line"></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">synchronized</span> <span class="type">boolean</span> <span class="title function_">tryAcquire</span><span class="params">()</span> &#123;</span><br><span class="line">        <span class="type">long</span> <span class="variable">now</span> <span class="operator">=</span> System.currentTimeMillis();</span><br><span class="line">        <span class="comment">// 按时间补充令牌（关键：惰性计算，不需要定时器）</span></span><br><span class="line">        tokens = Math.min(capacity, tokens + (now - lastRefill) / <span class="number">1000.0</span> * rate);</span><br><span class="line">        lastRefill = now;</span><br><span class="line">        <span class="keyword">if</span> (tokens &gt;= <span class="number">1</span>) &#123;</span><br><span class="line">            tokens -= <span class="number">1</span>;</span><br><span class="line">            <span class="keyword">return</span> <span class="literal">true</span>;</span><br><span class="line">        &#125;</span><br><span class="line">        <span class="keyword">return</span> <span class="literal">false</span>;</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<h4 id="令牌补充过程（惰性补充）"><a href="#令牌补充过程（惰性补充）" class="headerlink" title="令牌补充过程（惰性补充）"></a>令牌补充过程（惰性补充）</h4><pre class="mermaid">sequenceDiagram
-    participant R as 请求
-    participant TB as 令牌桶
-
-    Note over TB: 初始 tokens=C
-    R->>TB: T=0s 请求 1
-    TB->>TB: 补令牌: min(C, C+0*rate) = C
-    TB->>TB: tokens = C-1 → 通过
-
-    R->>TB: T=0.1s 请求 2
-    TB->>TB: 补令牌: min(C, (C-1)+0.1*rate)
-    TB->>TB: tokens -= 1 → 通过
-
-    Note over R,TB: 空闲一段时间
-
-    R->>TB: T=10s 请求 N
-    TB->>TB: 补令牌: min(C, 0+10*rate) = C
-    Note over TB: 上限封顶，不会无限累积</pre>
-
-<h4 id="关键设计点"><a href="#关键设计点" class="headerlink" title="关键设计点"></a>关键设计点</h4><ol>
-<li><strong>惰性补充</strong>：不需要后台定时器，每次请求时按流逝时间计算应补充多少令牌。</li>
-<li><strong>上限封顶</strong>：<code>Math.min(capacity, ...)</code> 保证令牌不会无限累积。</li>
-<li>**<code>synchronized</code>**：单机版保证线程安全；分布式场景必须用 Redis + Lua。</li>
+<h4 id="1-1-2-微服务的核心原则"><a href="#1-1-2-微服务的核心原则" class="headerlink" title="1.1.2 微服务的核心原则"></a>1.1.2 微服务的核心原则</h4><p>微服务（Microservices）是把应用拆分为一组小的、自治的服务，每个服务围绕业务能力独立开发、部署、演进。四条核心原则：</p>
+<ol>
+<li><strong>独立部署</strong>：每个服务有自己的构建产物、部署单元、版本、发布节奏。改动订单服务不需要重新发布用户服务。</li>
+<li><strong>去中心化数据</strong>：每个服务独占自己的数据库（Database per Service），服务间不共享表，只能通过 API 访问对方的数据，这是数据解耦的根本。共享数据库会导致表结构变更互相踩踏，隐性耦合。</li>
+<li><strong>轻量通信</strong>：服务间用轻量级通信机制（HTTP&#x2F;REST、gRPC、消息队列），通常是语言无关的协议，避免重型的 ESB 中心化总线。</li>
+<li><strong>按业务能力组织</strong>：团队围绕业务能力而非技术分层组建，一个团队拥有服务的全部生命周期（开发、测试、运维）。</li>
 </ol>
-<h4 id="参数示例"><a href="#参数示例" class="headerlink" title="参数示例"></a>参数示例</h4><ul>
-<li>容量 10，速率 5&#x2F;s</li>
-<li>瞬间来 20 个请求：前 10 个立即通过（消耗桶内令牌），之后按每秒 5 个放行</li>
-<li>通过曲线：<strong>突发 10 + 匀速 5&#x2F;s</strong></li>
-</ul>
-<pre class="mermaid">xychart-beta
-    title "令牌桶容量 10，速率 5/s 的通过曲线"
-    x-axis "时间(s)" [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4]
-    y-axis "累计通过数" 0 --> 40
-    line "实际通过" [10, 10, 15, 15, 20, 20, 25, 25, 30]
-    line "匀速参考" [0, 2.5, 5, 7.5, 10, 12.5, 15, 17.5, 20]</pre>
-
-<hr>
-<h2 id="4-四、为什么秒杀选令牌桶"><a href="#4-四、为什么秒杀选令牌桶" class="headerlink" title="4. 四、为什么秒杀选令牌桶"></a>4. 四、为什么秒杀选令牌桶</h2><p>秒杀的特点是「<strong>开闸瞬间所有用户同时涌来</strong>」——流量曲线不是平滑的，而是<strong>脉冲式</strong>的。</p>
-<h3 id="4-1-各算法在秒杀场景的表现"><a href="#4-1-各算法在秒杀场景的表现" class="headerlink" title="4.1 各算法在秒杀场景的表现"></a>4.1 各算法在秒杀场景的表现</h3><pre class="mermaid">flowchart TB
-    Sp["秒杀开场瞬间&lt;br/>10 万请求"] --> FW
-    Sp --> SW
-    Sp --> LB
-    Sp --> TB
-
-    FW["固定窗口&lt;br/>边界问题导致不公平"]
-    SW["滑动窗口&lt;br/>精度高但无突发能力"]
-    LB["漏桶&lt;br/>强制平滑，用户等待久"]
-    TB["令牌桶&lt;br/>✅ 允许桶内突发，快速放量"]
-
-    style TB fill:#9f9,stroke:#333
-    style FW fill:#f99,stroke:#333
-    style SW fill:#fc9,stroke:#333
-    style LB fill:#fc9,stroke:#333</pre>
-
+<h4 id="1-1-3-微服务-vs-SOA-的区别"><a href="#1-1-3-微服务-vs-SOA-的区别" class="headerlink" title="1.1.3 微服务 vs SOA 的区别"></a>1.1.3 微服务 vs SOA 的区别</h4><p>微服务是 SOA 的一种演进形态，二者常被拿来对比：</p>
 <table>
 <thead>
 <tr>
-<th>算法</th>
-<th>开场瞬间表现</th>
-<th>问题</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>固定窗口</td>
-<td>第 1 秒内只放 100 个，其余拒绝</td>
-<td>边界问题导致不公平</td>
-</tr>
-<tr>
-<td>滑动窗口</td>
-<td>精度高，但依然严格限制</td>
-<td>无突发能力，用户感知差</td>
-</tr>
-<tr>
-<td>漏桶</td>
-<td>强制平滑，大量请求排队</td>
-<td>用户等半天还是失败，体验差</td>
-</tr>
-<tr>
-<td><strong>令牌桶</strong></td>
-<td><strong>桶内令牌瞬间放量</strong></td>
-<td><strong>需要预估桶容量</strong></td>
-</tr>
-</tbody></table>
-<h3 id="4-2-令牌桶的秒杀策略"><a href="#4-2-令牌桶的秒杀策略" class="headerlink" title="4.2 令牌桶的秒杀策略"></a>4.2 令牌桶的秒杀策略</h3><pre class="mermaid">sequenceDiagram
-    participant U as 10 万用户
-    participant TB as 令牌桶(容量=1万,速率=5000/s)
-    participant S as 库存系统
-
-    U->>TB: T=0s 同时涌入 10 万
-    TB-->>U: 前 1 万个（桶内令牌）立即通过
-    TB-->>U: 其余 9 万个立即拒绝（快速失败）
-    TB->>S: 平滑放量 5000/s
-
-    Note over U,S: 设计哲学：&lt;br/>1. 前 1 万快速通过，让"有能力的用户"进得来&lt;br/>2. 后续平滑放量，保护下游库存&lt;br/>3. 快速失败，不占连接</pre>
-
-<h3 id="4-3-秒杀完整链路中的限流位置"><a href="#4-3-秒杀完整链路中的限流位置" class="headerlink" title="4.3 秒杀完整链路中的限流位置"></a>4.3 秒杀完整链路中的限流位置</h3><pre class="mermaid">flowchart TB
-    A["100 万请求"] --> B["CDN / 静态资源&lt;br/>挡掉 90%"]
-    B -- "~10 万" --> C["网关层（Nginx）&lt;br/>令牌桶 10 万 QPS"]
-    C -- "拒绝 90 万&lt;br/>返回'排队失败'" --> X1["429"]
-    C -- "~1 万" --> D["应用层&lt;br/>Redis 分布式限流 5000 QPS"]
-    D -- "拒绝超额&lt;br/>返回'手慢了'" --> X2["429"]
-    D -- "~5000" --> E["扣库存链路&lt;br/>DB 乐观锁"]
-    E --> F["下单成功"]
-
-    style A fill:#fdd
-    style B fill:#ddf
-    style C fill:#dfd
-    style D fill:#ffd
-    style E fill:#9f9</pre>
-
-<hr>
-<h2 id="5-五、分布式限流：单机限流-×-N-实例-灾难"><a href="#5-五、分布式限流：单机限流-×-N-实例-灾难" class="headerlink" title="5. 五、分布式限流：单机限流 × N 实例 &#x3D; 灾难"></a>5. 五、分布式限流：单机限流 × N 实例 &#x3D; 灾难</h2><h3 id="5-1-问题本质"><a href="#5-1-问题本质" class="headerlink" title="5.1 问题本质"></a>5.1 问题本质</h3><p>单机限流（如 Guava RateLimiter、本地令牌桶）在分布式下<strong>各算各的</strong>。</p>
-<pre class="mermaid">flowchart TB
-    LB["负载均衡"] --> A["实例A&lt;br/>限流100&lt;br/>收到300 → 拒200"]
-    LB --> B["实例B&lt;br/>限流100&lt;br/>收到50 → 浪费50"]
-    LB --> C["实例C&lt;br/>限流100&lt;br/>收到100 → 满载"]
-    LB --> D["实例D&lt;br/>限流100&lt;br/>收到550 → 拒450"]
-
-    Note["目标：全集群 1000 QPS&lt;br/>实际：10 台 × 100 = 1000 QPS&lt;br/>问题：流量不均 → 明明有余量却拒绝"]
-
-    style A fill:#fdd
-    style B fill:#dfd
-    style D fill:#fdd</pre>
-
-<p><strong>根本原因</strong>：单机限流是<strong>实例级</strong>的，不是<strong>服务级</strong>的。</p>
-<h3 id="5-2-分布式限流方案对比"><a href="#5-2-分布式限流方案对比" class="headerlink" title="5.2 分布式限流方案对比"></a>5.2 分布式限流方案对比</h3><table>
-<thead>
-<tr>
-<th>方案</th>
-<th>原理</th>
-<th>优点</th>
-<th>缺点</th>
-</tr>
-</thead>
-<tbody><tr>
-<td><strong>Redis + Lua</strong></td>
-<td>集中式计数&#x2F;令牌桶</td>
-<td>精确，易实现</td>
-<td>Redis 是瓶颈，网络 RTT</td>
-</tr>
-<tr>
-<td><strong>Redis + 分段</strong></td>
-<td>每实例分配一段配额</td>
-<td>减少 Redis 压力</td>
-<td>流量不均时浪费</td>
-</tr>
-<tr>
-<td><strong>Nginx + Lua</strong></td>
-<td>网关层限流</td>
-<td>挡在最前面</td>
-<td>单点，需集群化</td>
-</tr>
-<tr>
-<td><strong>Sentinel 集群模式</strong></td>
-<td>Token Server 集中发令牌</td>
-<td>成熟方案</td>
-<td>需要额外部署</td>
-</tr>
-<tr>
-<td><strong>一致性哈希</strong></td>
-<td>按 key 路由到固定实例</td>
-<td>无中心</td>
-<td>扩缩容麻烦</td>
-</tr>
-</tbody></table>
-<h3 id="5-3-Redis-Lua-的原子性"><a href="#5-3-Redis-Lua-的原子性" class="headerlink" title="5.3 Redis + Lua 的原子性"></a>5.3 Redis + Lua 的原子性</h3><pre class="mermaid">sequenceDiagram
-    participant C as 客户端
-    participant R as Redis
-    participant L as Lua 脚本
-
-    Note over C,R: ❌ 错误：两条命令之间可能被其他请求插入
-    C->>R: INCR key
-    R-->>C: 1
-    Note over C,R: ← 此处被其他请求插入！
-    C->>R: EXPIRE key 1
-
-    Note over C,R: ✅ 正确：Lua 脚本原子执行
-    C->>R: EVALSHA script 1 key 100 1
-    R->>L: 单线程执行 INCR + EXPIRE + 判断
-    L-->>R: return 1
-    R-->>C: 1</pre>
-
-<p><strong>Lua 脚本</strong>（固定窗口版）：</p>
-<figure class="highlight lua"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">-- KEYS[1]: 限流 key</span></span><br><span class="line"><span class="comment">-- ARGV[1]: 最大请求数</span></span><br><span class="line"><span class="comment">-- ARGV[2]: 窗口大小（秒）</span></span><br><span class="line"><span class="comment">-- 返回：1 放行，0 限流</span></span><br><span class="line"><span class="keyword">local</span> key    = KEYS[<span class="number">1</span>]</span><br><span class="line"><span class="keyword">local</span> <span class="built_in">max</span>    = <span class="built_in">tonumber</span>(ARGV[<span class="number">1</span>])</span><br><span class="line"><span class="keyword">local</span> window = <span class="built_in">tonumber</span>(ARGV[<span class="number">2</span>])</span><br><span class="line"></span><br><span class="line"><span class="keyword">local</span> current = redis.call(<span class="string">&#x27;INCR&#x27;</span>, key)</span><br><span class="line"><span class="keyword">if</span> current == <span class="number">1</span> <span class="keyword">then</span></span><br><span class="line">    redis.call(<span class="string">&#x27;EXPIRE&#x27;</span>, key, window)</span><br><span class="line"><span class="keyword">end</span></span><br><span class="line"></span><br><span class="line"><span class="keyword">if</span> current &gt; <span class="built_in">max</span> <span class="keyword">then</span></span><br><span class="line">    <span class="keyword">return</span> <span class="number">0</span></span><br><span class="line"><span class="keyword">end</span></span><br><span class="line"><span class="keyword">return</span> <span class="number">1</span></span><br></pre></td></tr></table></figure>
-
-<p><strong>Lua 脚本的优势</strong>：</p>
-<ul>
-<li>Redis 单线程执行 Lua，天然原子</li>
-<li>一次网络往返，减少 RTT</li>
-<li>脚本可缓存，后续调用只传 SHA1</li>
-</ul>
-<hr>
-<h2 id="6-六、网关层-应用层双层限流"><a href="#6-六、网关层-应用层双层限流" class="headerlink" title="6. 六、网关层 + 应用层双层限流"></a>6. 六、网关层 + 应用层双层限流</h2><h3 id="6-1-分层架构图"><a href="#6-1-分层架构图" class="headerlink" title="6.1 分层架构图"></a>6.1 分层架构图</h3><pre class="mermaid">flowchart TB
-    subgraph L0["第 0 层：CDN / WAF"]
-        CDN["静态资源&lt;br/>CC 攻击防护"]
-    end
-
-    subgraph L1["第 1 层：网关（Nginx / SCG）"]
-        GW["无状态内存令牌桶&lt;br/>单机可扛百万连接&lt;br/>挡掉 90% 流量"]
-    end
-
-    subgraph L2["第 2 层：应用"]
-        APP["Redis 分布式限流（Lua 原子）&lt;br/>按用户/接口细粒度&lt;br/>与业务逻辑联动"]
-    end
-
-    subgraph L3["第 3 层：业务"]
-        BIZ["DB / 缓存 / MQ"]
-    end
-
-    CDN --> GW --> APP --> BIZ
-
-    style L0 fill:#eef
-    style L1 fill:#efe
-    style L2 fill:#ffe
-    style L3 fill:#fee</pre>
-
-<h3 id="6-2-为什么需要双层"><a href="#6-2-为什么需要双层" class="headerlink" title="6.2 为什么需要双层"></a>6.2 为什么需要双层</h3><table>
-<thead>
-<tr>
-<th>层</th>
-<th>优势</th>
-<th>局限</th>
-</tr>
-</thead>
-<tbody><tr>
-<td><strong>网关层</strong></td>
-<td>无状态、性能高、挡在最前面</td>
-<td>只能做粗粒度（IP、路径）</td>
-</tr>
-<tr>
-<td><strong>应用层</strong></td>
-<td>可访问业务上下文（用户ID、商品ID）</td>
-<td>有状态、Redis 是瓶颈</td>
-</tr>
-</tbody></table>
-<p><strong>核心原则</strong>：</p>
-<blockquote>
-<p><strong>能在网关挡住的，绝不放到应用层；能在应用层挡住的，绝不放到数据库。</strong></p>
-</blockquote>
-<h3 id="6-3-网关层实现示例（Nginx）"><a href="#6-3-网关层实现示例（Nginx）" class="headerlink" title="6.3 网关层实现示例（Nginx）"></a>6.3 网关层实现示例（Nginx）</h3><figure class="highlight nginx"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 定义限流区：10MB 内存，按 IP 限流 100 QPS</span></span><br><span class="line"><span class="attribute">limit_req_zone</span> <span class="variable">$binary_remote_addr</span> zone=api_limit:<span class="number">10m</span> rate=100r/s;</span><br><span class="line"></span><br><span class="line"><span class="section">server</span> &#123;</span><br><span class="line">    <span class="section">location</span> /api/seckill &#123;</span><br><span class="line">        <span class="attribute">limit_req</span> zone=api_limit burst=<span class="number">200</span> nodelay;</span><br><span class="line">        <span class="attribute">limit_req_status</span> <span class="number">429</span>;</span><br><span class="line">        <span class="attribute">proxy_pass</span> http://backend;</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<p><strong>参数含义</strong>：</p>
-<ul>
-<li><code>rate=100r/s</code>：漏桶速率（Nginx 用的是漏桶）</li>
-<li><code>burst=200</code>：允许的突发队列长度</li>
-<li><code>nodelay</code>：突发请求立即处理，不排队</li>
-</ul>
-<hr>
-<h2 id="7-八、限流与降级的联动"><a href="#7-八、限流与降级的联动" class="headerlink" title="7. 八、限流与降级的联动"></a>7. 八、限流与降级的联动</h2><h3 id="7-1-核心理念"><a href="#7-1-核心理念" class="headerlink" title="7.1 核心理念"></a>7.1 核心理念</h3><blockquote>
-<p><strong>限流是「预先划定的容量」，降级是「故障时的保底」——两者必须联动。</strong></p>
-</blockquote>
-<p>当限流指标（<strong>拒绝率</strong>）超过阈值，说明系统真被打到了，触发降级——<strong>关闭非核心功能</strong>（购物车、推荐位、评论），把资源全部让给<strong>下单链路</strong>。</p>
-<h3 id="7-2-因果链流程图"><a href="#7-2-因果链流程图" class="headerlink" title="7.2 因果链流程图"></a>7.2 因果链流程图</h3><pre class="mermaid">flowchart TB
-    A["秒杀开场"] --> B["流量洪峰"]
-    B --> C["限流触发，拒绝率飙升"]
-    C --> D{"拒绝率 > 30%?"}
-    D -- 是 --> E["触发降级开关"]
-    D -- 否 --> F["保持正常"]
-    E --> G["关闭非核心功能"]
-    G --> G1["商品详情推荐位 → 返回缓存"]
-    G --> G2["用户评论 → 静态兜底"]
-    G --> G3["购物车 → 只读"]
-    G1 --> H["核心链路独占资源"]
-    G2 --> H
-    G3 --> H
-    H --> I["下单 / 扣库存"]
-
-    style E fill:#f99
-    style H fill:#9f9
-    style I fill:#9f9</pre>
-
-<h3 id="7-3-实现思路"><a href="#7-3-实现思路" class="headerlink" title="7.3 实现思路"></a>7.3 实现思路</h3><figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">@Component</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">DegradeSwitch</span> &#123;</span><br><span class="line"></span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> <span class="type">AtomicBoolean</span> <span class="variable">seckillMode</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">AtomicBoolean</span>(<span class="literal">false</span>);</span><br><span class="line"></span><br><span class="line">    <span class="comment">/** 限流拒绝率超过 30% 时，进入秒杀降级模式 */</span></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">onRateLimitRejected</span><span class="params">(<span class="type">double</span> rejectRate)</span> &#123;</span><br><span class="line">        <span class="keyword">if</span> (rejectRate &gt; <span class="number">0.3</span> &amp;&amp; seckillMode.compareAndSet(<span class="literal">false</span>, <span class="literal">true</span>)) &#123;</span><br><span class="line">            log.warn(<span class="string">&quot;[Degrade] 拒绝率 &#123;&#125;，进入秒杀降级模式&quot;</span>, rejectRate);</span><br><span class="line">        &#125;</span><br><span class="line">    &#125;</span><br><span class="line"></span><br><span class="line">    <span class="comment">/** 非核心功能入口判断 */</span></span><br><span class="line">    <span class="keyword">public</span> <span class="type">boolean</span> <span class="title function_">isNonCoreEnabled</span><span class="params">()</span> &#123;</span><br><span class="line">        <span class="keyword">return</span> !seckillMode.get();</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<p><strong>业务代码里的降级</strong>：</p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">@GetMapping(&quot;/api/product/&#123;id&#125;&quot;)</span></span><br><span class="line"><span class="keyword">public</span> R&lt;ProductVO&gt; <span class="title function_">detail</span><span class="params">(<span class="meta">@PathVariable</span> Long id)</span> &#123;</span><br><span class="line">    <span class="type">ProductVO</span> <span class="variable">vo</span> <span class="operator">=</span> productService.getById(id);</span><br><span class="line">    <span class="comment">// 非核心功能：推荐位</span></span><br><span class="line">    <span class="keyword">if</span> (degradeSwitch.isNonCoreEnabled()) &#123;</span><br><span class="line">        vo.setRecommendations(recommendService.getRelated(id));</span><br><span class="line">    &#125; <span class="keyword">else</span> &#123;</span><br><span class="line">        vo.setRecommendations(Collections.emptyList()); <span class="comment">// 降级</span></span><br><span class="line">    &#125;</span><br><span class="line">    <span class="keyword">return</span> R.ok(vo);</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<h3 id="7-4-关键原则"><a href="#7-4-关键原则" class="headerlink" title="7.4 关键原则"></a>7.4 关键原则</h3><blockquote>
-<p><strong>秒杀开场瞬间，任何非核心请求都是对核心链路的伤害。</strong></p>
-<p><strong>降级是「主动选择服务哪些流量」——不是被动故障处理，而是主动的容量管理。</strong></p>
-</blockquote>
-<hr>
-<h2 id="8-九、生产实践-Checklist"><a href="#8-九、生产实践-Checklist" class="headerlink" title="8. 九、生产实践 Checklist"></a>8. 九、生产实践 Checklist</h2><h3 id="8-1-限流维度设计"><a href="#8-1-限流维度设计" class="headerlink" title="8.1 限流维度设计"></a>8.1 限流维度设计</h3><table>
-<thead>
-<tr>
 <th>维度</th>
-<th>示例</th>
-<th>适用场景</th>
+<th>SOA</th>
+<th>微服务</th>
 </tr>
 </thead>
 <tbody><tr>
-<td><strong>IP</strong></td>
-<td><code>ip:192.168.1.1</code></td>
-<td>匿名接口、防爬</td>
+<td>服务粒度</td>
+<td>粗粒度（企业级业务模块）</td>
+<td>细粒度（单一业务能力）</td>
 </tr>
 <tr>
-<td><strong>用户ID</strong></td>
-<td><code>user:10086</code></td>
-<td>登录接口、秒杀</td>
+<td>通信方式</td>
+<td>常经 ESB 企业服务总线（重量、集中）</td>
+<td>直接轻量调用（REST&#x2F;gRPC&#x2F;MQ），去中心化</td>
 </tr>
 <tr>
-<td><strong>接口</strong></td>
-<td><code>api:/order/create</code></td>
-<td>全局接口保护</td>
+<td>数据管理</td>
+<td>常共享数据库</td>
+<td>每服务独立数据库</td>
 </tr>
 <tr>
-<td><strong>组合</strong></td>
-<td><code>user:10086:api:/order</code></td>
-<td>细粒度控制</td>
+<td>治理方式</td>
+<td>集中式（ESB 做协议转换、路由、编排）</td>
+<td>去中心化（各服务自治）</td>
 </tr>
 <tr>
-<td><strong>商品</strong></td>
-<td><code>sku:888</code></td>
-<td>单商品限流</td>
+<td>部署方式</td>
+<td>通常整体部署</td>
+<td>独立部署、独立扩缩容</td>
 </tr>
 <tr>
-<td><strong>租户</strong></td>
-<td><code>tenant:abc</code></td>
-<td>SaaS 多租户隔离</td>
+<td>实施理念</td>
+<td>自上而下的企业架构规划</td>
+<td>自下而上的产品&#x2F;业务能力导向，DevOps 文化</td>
 </tr>
 </tbody></table>
-<h3 id="8-2-参数调优"><a href="#8-2-参数调优" class="headerlink" title="8.2 参数调优"></a>8.2 参数调优</h3><table>
+<p>一句话：SOA 强调”重治理的集成”，微服务强调”轻架构的自洽”。</p>
+<h4 id="1-1-4-微服务的代价"><a href="#1-1-4-微服务的代价" class="headerlink" title="1.1.4 微服务的代价"></a>1.1.4 微服务的代价</h4><p>微服务不是银弹，它把单体的问题换成了另一类问题：</p>
+<ul>
+<li><strong>分布式复杂性</strong>：网络不可靠、节点间调用延迟、部分失败（Partial Failure）成为常态。服务间调用超时、重试、熔断、幂等等问题都需要专门处理。</li>
+<li><strong>数据一致性</strong>：单体的本地事务失效，跨服务写操作必须引入分布式事务（Seata 等，见第 6 节）或最终一致性方案（本地消息表、事务消息、Saga），复杂度显著上升。</li>
+<li><strong>运维成本</strong>：一个应用变成几十个服务，日志、监控、告警、发布、回滚、链路追踪都需要平台化支撑（这正是第 7 节可观测性的由来）。</li>
+<li><strong>开发调试成本</strong>：本地起全套依赖复杂，联调、排查跨服务 Bug 的难度陡增。</li>
+<li><strong>性能损耗</strong>：服务间 RPC 网络开销、序列化开销高于进程内方法调用。</li>
+</ul>
+<p><strong>决策标准</strong>：业务复杂度不足以支撑微服务治理成本时，先保持模块化单体（Modular Monolith）；微服务化应是”组织发展需要”驱动，而非”技术时髦”驱动。</p>
+<hr>
+<h3 id="1-2-服务注册与发现：Nacos"><a href="#1-2-服务注册与发现：Nacos" class="headerlink" title="1.2 服务注册与发现：Nacos"></a>1.2 服务注册与发现：Nacos</h3><h4 id="1-2-1-Nacos-架构与部署"><a href="#1-2-1-Nacos-架构与部署" class="headerlink" title="1.2.1 Nacos 架构与部署"></a>1.2.1 Nacos 架构与部署</h4><p>Nacos（Dynamic Naming and Configuration Service）是阿里开源的注册中心 + 配置中心二合一组件，是 Spring Cloud Alibaba 体系的地基。</p>
+<h4 id="1-2-2-核心概念"><a href="#1-2-2-核心概念" class="headerlink" title="1.2.2 核心概念"></a>1.2.2 核心概念</h4><table>
 <thead>
 <tr>
-<th>参数</th>
-<th>建议</th>
+<th>概念</th>
 <th>说明</th>
 </tr>
 </thead>
 <tbody><tr>
-<td>桶容量</td>
-<td>平均 QPS × 2~5 秒</td>
-<td>允许 2~5 秒的突发</td>
+<td>Namespace（命名空间）</td>
+<td>环境隔离：dev&#x2F;test&#x2F;prod 各自独立，互相不可见</td>
 </tr>
 <tr>
-<td>令牌速率</td>
-<td>下游承载能力 × 0.8</td>
-<td>留 20% buffer</td>
+<td>Group（分组）</td>
+<td>同一命名空间下的业务分组（如 DEFAULT_GROUP、PAY_GROUP）</td>
 </tr>
 <tr>
-<td>窗口大小</td>
-<td>1 秒为主</td>
-<td>再小精度收益低</td>
+<td>Service（服务名）</td>
+<td>逻辑服务标识，<code>spring.application.name</code></td>
 </tr>
 <tr>
-<td>key TTL</td>
-<td>窗口 × 2</td>
-<td>防止内存泄漏</td>
+<td>Cluster（集群）</td>
+<td>服务实例按机房&#x2F;可用区划分的物理分组，用于就近调用</td>
+</tr>
+<tr>
+<td>Instance（实例）</td>
+<td>具体注册节点：IP + Port + Metadata + 健康状态</td>
+</tr>
+<tr>
+<td>Ephemeral（临时实例）</td>
+<td>默认 true。客户端心跳保活，服务端不持久化，实例挂掉即被摘除</td>
 </tr>
 </tbody></table>
-<h3 id="8-3-常见坑"><a href="#8-3-常见坑" class="headerlink" title="8.3 常见坑"></a>8.3 常见坑</h3><table>
-<thead>
-<tr>
-<th>坑</th>
-<th>现象</th>
-<th>解决</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>Redis key 无 TTL</td>
-<td>内存爆炸</td>
-<td>Lua 里必须 <code>EXPIRE</code></td>
-</tr>
-<tr>
-<td>限流 key 太粗</td>
-<td>一个用户拖垮全站</td>
-<td>按 user + api 组合</td>
-</tr>
-<tr>
-<td>限流 key 太细</td>
-<td>Redis key 数量爆炸</td>
-<td>加前缀 + 定期清理</td>
-</tr>
-<tr>
-<td>单机限流误用于分布式</td>
-<td>总量是配置的 N 倍</td>
-<td>改用 Redis 集中式</td>
-</tr>
-<tr>
-<td>429 响应无 Retry-After</td>
-<td>客户端疯狂重试</td>
-<td>响应头加 <code>Retry-After</code></td>
-</tr>
-<tr>
-<td>限流写在业务代码里</td>
-<td>侵入性强</td>
-<td>AOP &#x2F; 拦截器统一处理</td>
-</tr>
-<tr>
-<td>不监控拒绝率</td>
-<td>出问题不知道</td>
-<td>Prometheus + Grafana</td>
-</tr>
-<tr>
-<td>限流阈值写死</td>
-<td>大促改不了</td>
-<td>Nacos 动态配置</td>
-</tr>
-</tbody></table>
-<h3 id="8-4-监控指标"><a href="#8-4-监控指标" class="headerlink" title="8.4 监控指标"></a>8.4 监控指标</h3><pre class="mermaid">flowchart LR
-    App["应用限流点"] -- "Micrometer" --> Prom["Prometheus"]
-    Prom --> Graf["Grafana 大盘"]
-    Graf --> Alert["告警规则"]
-    Alert --> WX["企业微信 / 钉钉"]
-
-    style Alert fill:#f99</pre>
-
-<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"># 核心指标</span><br><span class="line">rate_limit_rejected_total&#123;key, api&#125;        # 拒绝总数</span><br><span class="line">rate_limit_allowed_total&#123;key, api&#125;         # 通过总数</span><br><span class="line">rate_limit_reject_rate&#123;api&#125;                # 拒绝率</span><br><span class="line">rate_limit_redis_rt_seconds&#123;api&#125;           # Redis 调用耗时</span><br><span class="line">rate_limit_script_error_total              # Lua 脚本错误数</span><br></pre></td></tr></table></figure>
-
-<h3 id="8-5-降级预案"><a href="#8-5-降级预案" class="headerlink" title="8.5 降级预案"></a>8.5 降级预案</h3><table>
-<thead>
-<tr>
-<th>场景</th>
-<th>降级动作</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>Redis 不可用</td>
-<td>切本地限流（Guava）+ 告警</td>
-</tr>
-<tr>
-<td>限流脚本报错</td>
-<td>放行（fail-open），记录日志</td>
-</tr>
-<tr>
-<td>拒绝率 &gt; 30%</td>
-<td>触发降级，关闭非核心</td>
-</tr>
-<tr>
-<td>拒绝率 &gt; 50%</td>
-<td>启动排队机制，返回”预计等待时间”</td>
-</tr>
-</tbody></table>
-<hr>
-<h2 id="9-十、常见面试问题"><a href="#9-十、常见面试问题" class="headerlink" title="9. 十、常见面试问题"></a>9. 十、常见面试问题</h2><h3 id="9-1-Q1：固定窗口的边界问题怎么解决？"><a href="#9-1-Q1：固定窗口的边界问题怎么解决？" class="headerlink" title="9.1 Q1：固定窗口的边界问题怎么解决？"></a>9.1 Q1：固定窗口的边界问题怎么解决？</h3><p><strong>答</strong>：升级到滑动窗口。滑动窗口有两种实现：</p>
+<h4 id="1-2-3-AP-CP-模式"><a href="#1-2-3-AP-CP-模式" class="headerlink" title="1.2.3 AP &#x2F; CP 模式"></a>1.2.3 AP &#x2F; CP 模式</h4><p>Nacos 一个显著特性是<strong>同时支持 AP 和 CP</strong>，按实例类型分流：</p>
 <ul>
-<li>精确时间戳（内存高，O(QPS × 窗口)）</li>
-<li>分桶统计（内存低，精度略低，Sentinel 用这种）</li>
+<li><strong>临时实例（默认）</strong>：走 <strong>Distro 协议（AP）</strong>，实例数据保存在各节点内存，节点间异步同步。可用性优先，网络分区时依然可以注册（最终一致）。</li>
+<li><strong>持久实例</strong>：走 <strong>JRaft（CP）</strong>，基于 Raft 多数派提交，强一致。注册时若集群多数派不可用则注册失败。</li>
+<li><strong>配置中心</strong>：本身走 CP（JRaft），保证配置读写强一致，避免配置”读到一半”。</li>
 </ul>
-<p>固定窗口切小粒度只能缓解，无法根治。</p>
-<hr>
-<h3 id="9-2-Q2：漏桶和令牌桶的本质区别？"><a href="#9-2-Q2：漏桶和令牌桶的本质区别？" class="headerlink" title="9.2 Q2：漏桶和令牌桶的本质区别？"></a>9.2 Q2：漏桶和令牌桶的本质区别？</h3><p><strong>答</strong>：</p>
-<ul>
-<li><strong>漏桶限制流出速率</strong>，请求必须排队等待，强制平滑，<strong>不允许突发</strong>。</li>
-<li><strong>令牌桶限制平均速率</strong>，桶容量内的突发可以立即通过，<strong>允许突发</strong>。</li>
-</ul>
-<p>一句话：<strong>漏桶是”你按我的节奏走”，令牌桶是”你可以在额度内自由发挥”。</strong></p>
-<pre class="mermaid">flowchart LR
-    subgraph LB[漏桶]
-        L1["请求"] --> L2["排队"] --> L3["匀速流出"]
-    end
-    subgraph TB[令牌桶]
-        T1["请求"] --> T2["查令牌"] --> T3{"有?"} --> |有| T4["立即通过"]
-        T3 --> |无| T5["立即拒绝"]
-    end</pre>
+<p>这也是面试常问的”Nacos 的 CAP 定位”的答案：<strong>它不是非 A 即 C，而是按数据模型选择——注册的临时实例走 AP，持久实例与配置走 CP</strong>。对比 Eureka 纯 AP、Zookeeper&#x2F;Consul 纯 CP。</p>
+<h4 id="1-2-4-集群部署"><a href="#1-2-4-集群部署" class="headerlink" title="1.2.4 集群部署"></a>1.2.4 集群部署</h4><p>生产至少 3 节点（Raft 需要多数派），推荐用 MySQL 作为持久化存储（内置 Derby 仅用于单机测试），并给控制台挂 Nginx 做入口。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 下载 nacos-server-2.3.x，修改 conf/application.properties</span></span><br><span class="line">spring.datasource.platform=mysql</span><br><span class="line">db.num=1</span><br><span class="line">db.url.0=jdbc:mysql://10.0.0.1:3306/nacos?characterEncoding=utf8&amp;serverTimezone=Asia/Shanghai</span><br><span class="line">db.user.0=nacos</span><br><span class="line">db.password.0=nacos123</span><br></pre></td></tr></table></figure>
 
-<hr>
-<h3 id="9-3-Q3：分布式限流怎么保证总量？"><a href="#9-3-Q3：分布式限流怎么保证总量？" class="headerlink" title="9.3 Q3：分布式限流怎么保证总量？"></a>9.3 Q3：分布式限流怎么保证总量？</h3><p><strong>答</strong>：核心是<strong>集中式计数器</strong>。方案：</p>
-<ol>
-<li><strong>Redis + Lua</strong>（推荐）：原子性强，一次 RTT。</li>
-<li><strong>分段配额</strong>：每实例预分配一段，减少 Redis 压力，但流量不均时浪费。</li>
-<li><strong>Sentinel 集群模式</strong>：Token Server 集中发令牌。</li>
-</ol>
-<p><strong>面试重点</strong>：单机限流 × N 实例 ≠ 总量限流。</p>
-<hr>
-<h3 id="9-4-Q4：令牌桶的令牌为什么要惰性补充？"><a href="#9-4-Q4：令牌桶的令牌为什么要惰性补充？" class="headerlink" title="9.4 Q4：令牌桶的令牌为什么要惰性补充？"></a>9.4 Q4：令牌桶的令牌为什么要惰性补充？</h3><p><strong>答</strong>：如果每 100ms 定时补一次令牌，需要后台定时器，N 个限流 key 就需要 N 个定时任务，资源浪费。惰性补充是<strong>每次请求时按流逝时间计算应补多少</strong>，把 O(N) 的定时成本变成 O(1) 的请求成本。</p>
-<hr>
-<h3 id="9-5-Q5：限流和熔断的区别？"><a href="#9-5-Q5：限流和熔断的区别？" class="headerlink" title="9.5 Q5：限流和熔断的区别？"></a>9.5 Q5：限流和熔断的区别？</h3><p><strong>答</strong>：</p>
+<p>三节点启动后互相注册集群：</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">bin/startup.sh -p 8848</span><br><span class="line"><span class="comment"># 配置文件 cluster.conf 中声明 3 个节点地址：</span></span><br><span class="line"><span class="comment"># 10.0.0.1:8848</span></span><br><span class="line"><span class="comment"># 10.0.0.2:8848</span></span><br><span class="line"><span class="comment"># 10.0.0.3:8848</span></span><br></pre></td></tr></table></figure>
+
+<p>客户端只需指向 Nginx 或任一节点，Nacos 2.x 会自动完成节点寻址。<strong>注意：Nacos 2.x 的客户端与服务端使用 gRPC 通信，需要额外开放 9848（主端口+1000）和 9849（+1001）端口</strong>，防火墙&#x2F;安全组务必放行，否则注册会失败。</p>
+<h4 id="1-2-5-集成示例"><a href="#1-2-5-集成示例" class="headerlink" title="1.2.5 集成示例"></a>1.2.5 集成示例</h4><p>工程基线（下文中所有服务共用）：</p>
+<figure class="highlight xml"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br></pre></td><td class="code"><pre><span class="line"><span class="tag">&lt;<span class="name">parent</span>&gt;</span></span><br><span class="line">    <span class="tag">&lt;<span class="name">groupId</span>&gt;</span>org.springframework.boot<span class="tag">&lt;/<span class="name">groupId</span>&gt;</span></span><br><span class="line">    <span class="tag">&lt;<span class="name">artifactId</span>&gt;</span>spring-boot-starter-parent<span class="tag">&lt;/<span class="name">artifactId</span>&gt;</span></span><br><span class="line">    <span class="tag">&lt;<span class="name">version</span>&gt;</span>3.2.4<span class="tag">&lt;/<span class="name">version</span>&gt;</span></span><br><span class="line">    <span class="tag">&lt;<span class="name">relativePath</span>/&gt;</span></span><br><span class="line"><span class="tag">&lt;/<span class="name">parent</span>&gt;</span></span><br><span class="line"></span><br><span class="line"><span class="tag">&lt;<span class="name">properties</span>&gt;</span></span><br><span class="line">    <span class="tag">&lt;<span class="name">java.version</span>&gt;</span>17<span class="tag">&lt;/<span class="name">java.version</span>&gt;</span></span><br><span class="line">    <span class="tag">&lt;<span class="name">spring-cloud.version</span>&gt;</span>2023.0.1<span class="tag">&lt;/<span class="name">spring-cloud.version</span>&gt;</span></span><br><span class="line">    <span class="tag">&lt;<span class="name">spring-cloud-alibaba.version</span>&gt;</span>2023.0.1.0<span class="tag">&lt;/<span class="name">spring-cloud-alibaba.version</span>&gt;</span></span><br><span class="line"><span class="tag">&lt;/<span class="name">properties</span>&gt;</span></span><br><span class="line"></span><br><span class="line"><span class="tag">&lt;<span class="name">dependencyManagement</span>&gt;</span></span><br><span class="line">    <span class="tag">&lt;<span class="name">dependencies</span>&gt;</span></span><br><span class="line">        <span class="tag">&lt;<span class="name">dependency</span>&gt;</span></span><br><span class="line">            <span class="tag">&lt;<span class="name">groupId</span>&gt;</span>org.springframework.cloud<span class="tag">&lt;/<span class="name">groupId</span>&gt;</span></span><br><span class="line">            <span class="tag">&lt;<span class="name">artifactId</span>&gt;</span>spring-cloud-dependencies<span class="tag">&lt;/<span class="name">artifactId</span>&gt;</span></span><br><span class="line">            <span class="tag">&lt;<span class="name">version</span>&gt;</span>$&#123;spring-cloud.version&#125;<span class="tag">&lt;/<span class="name">version</span>&gt;</span></span><br><span class="line">            <span class="tag">&lt;<span class="name">type</span>&gt;</span>pom<span class="tag">&lt;/<span class="name">type</span>&gt;</span></span><br><span class="line">            <span class="tag">&lt;<span class="name">scope</span>&gt;</span>import<span class="tag">&lt;/<span class="name">scope</span>&gt;</span></span><br><span class="line">        <span class="tag">&lt;/<span class="name">dependency</span>&gt;</span></span><br><span class="line">        <span class="tag">&lt;<span class="name">dependency</span>&gt;</span></span><br><span class="line">            <span class="tag">&lt;<span class="name">groupId</span>&gt;</span>com.alibaba.cloud<span class="tag">&lt;/<span class="name">groupId</span>&gt;</span></span><br><span class="line">            <span class="tag">&lt;<span class="name">artifactId</span>&gt;</span>spring-cloud-alibaba-dependencies<span class="tag">&lt;/<span class="name">artifactId</span>&gt;</span></span><br><span class="line">            <span class="tag">&lt;<span class="name">version</span>&gt;</span>$&#123;spring-cloud-alibaba.version&#125;<span class="tag">&lt;/<span class="name">version</span>&gt;</span></span><br><span class="line">            <span class="tag">&lt;<span class="name">type</span>&gt;</span>pom<span class="tag">&lt;/<span class="name">type</span>&gt;</span></span><br><span class="line">            <span class="tag">&lt;<span class="name">scope</span>&gt;</span>import<span class="tag">&lt;/<span class="name">scope</span>&gt;</span></span><br><span class="line">        <span class="tag">&lt;/<span class="name">dependency</span>&gt;</span></span><br><span class="line">    <span class="tag">&lt;/<span class="name">dependencies</span>&gt;</span></span><br><span class="line"><span class="tag">&lt;/<span class="name">dependencyManagement</span>&gt;</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>user-service 注册到 Nacos</strong>：</p>
+<figure class="highlight xml"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line"><span class="tag">&lt;<span class="name">dependencies</span>&gt;</span></span><br><span class="line">    <span class="tag">&lt;<span class="name">dependency</span>&gt;</span></span><br><span class="line">        <span class="tag">&lt;<span class="name">groupId</span>&gt;</span>com.alibaba.cloud<span class="tag">&lt;/<span class="name">groupId</span>&gt;</span></span><br><span class="line">        <span class="tag">&lt;<span class="name">artifactId</span>&gt;</span>spring-cloud-starter-alibaba-nacos-discovery<span class="tag">&lt;/<span class="name">artifactId</span>&gt;</span></span><br><span class="line">    <span class="tag">&lt;/<span class="name">dependency</span>&gt;</span></span><br><span class="line">    <span class="tag">&lt;<span class="name">dependency</span>&gt;</span></span><br><span class="line">        <span class="tag">&lt;<span class="name">groupId</span>&gt;</span>org.springframework.boot<span class="tag">&lt;/<span class="name">groupId</span>&gt;</span></span><br><span class="line">        <span class="tag">&lt;<span class="name">artifactId</span>&gt;</span>spring-boot-starter-web<span class="tag">&lt;/<span class="name">artifactId</span>&gt;</span></span><br><span class="line">    <span class="tag">&lt;/<span class="name">dependency</span>&gt;</span></span><br><span class="line"><span class="tag">&lt;/<span class="name">dependencies</span>&gt;</span></span><br></pre></td></tr></table></figure>
+
+<figure class="highlight yaml"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br></pre></td><td class="code"><pre><span class="line"><span class="attr">spring:</span></span><br><span class="line">  <span class="attr">application:</span></span><br><span class="line">    <span class="attr">name:</span> <span class="string">user-service</span></span><br><span class="line">  <span class="attr">cloud:</span></span><br><span class="line">    <span class="attr">nacos:</span></span><br><span class="line">      <span class="attr">server-addr:</span> <span class="number">127.0</span><span class="number">.0</span><span class="number">.1</span><span class="string">:8848</span></span><br><span class="line">      <span class="attr">discovery:</span></span><br><span class="line">        <span class="attr">namespace:</span> <span class="string">public</span></span><br><span class="line">        <span class="attr">group:</span> <span class="string">DEFAULT_GROUP</span></span><br><span class="line">        <span class="attr">ephemeral:</span> <span class="literal">true</span>          <span class="comment"># 临时实例（默认）</span></span><br><span class="line">        <span class="attr">metadata:</span></span><br><span class="line">          <span class="attr">version:</span> <span class="string">v1</span>           <span class="comment"># 自定义元数据，可用于灰度/路由</span></span><br><span class="line">    <span class="attr">loadbalancer:</span></span><br><span class="line">      <span class="attr">nacos:</span></span><br><span class="line">        <span class="attr">enabled:</span> <span class="literal">true</span>            <span class="comment"># 开启 Nacos 权重负载均衡</span></span><br><span class="line"><span class="attr">server:</span></span><br><span class="line">  <span class="attr">port:</span> <span class="number">8081</span></span><br></pre></td></tr></table></figure>
+
+<p>启动类与接口：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">@SpringBootApplication</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">UserServiceApplication</span> &#123;</span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">static</span> <span class="keyword">void</span> <span class="title function_">main</span><span class="params">(String[] args)</span> &#123;</span><br><span class="line">        SpringApplication.run(UserServiceApplication.class, args);</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="meta">@RestController</span></span><br><span class="line"><span class="meta">@RequestMapping(&quot;/api/user&quot;)</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">UserController</span> &#123;</span><br><span class="line"></span><br><span class="line">    <span class="meta">@Value(&quot;$&#123;server.port&#125;&quot;)</span></span><br><span class="line">    <span class="keyword">private</span> String port;</span><br><span class="line"></span><br><span class="line">    <span class="meta">@GetMapping(&quot;/&#123;id&#125;&quot;)</span></span><br><span class="line">    <span class="keyword">public</span> Result&lt;User&gt; <span class="title function_">getById</span><span class="params">(<span class="meta">@PathVariable</span> Long id)</span> &#123;</span><br><span class="line">        <span class="keyword">return</span> Result.ok(<span class="keyword">new</span> <span class="title class_">User</span>(id, <span class="string">&quot;user-&quot;</span> + id + <span class="string">&quot;-port-&quot;</span> + port));</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>启动后访问 Nacos 控制台（<code>http://127.0.0.1:8848/nacos</code>，默认账号 nacos&#x2F;nacos），在”服务管理”中即可看到 <code>user-service</code> 实例及健康状态。Spring Cloud Alibaba 2023.x 中 <code>@EnableDiscoveryClient</code> 已非必需（自动装配）。</p>
+<h4 id="1-2-6-服务注册流程源码分析"><a href="#1-2-6-服务注册流程源码分析" class="headerlink" title="1.2.6 服务注册流程源码分析"></a>1.2.6 服务注册流程源码分析</h4><p>以临时实例为例，一条注册请求的完整链路：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">NacosNamingService.registerInstance()</span><br><span class="line">  └─ NamingProxy.registerService()                    // 客户端 HTTP/gRPC 调用</span><br><span class="line">       └─ Nacos 服务端 InstanceOperatorClientProxy</span><br><span class="line">            ├─ 写本节点内存注册表 ServiceManager（Distro 协议）</span><br><span class="line">            └─ 异步通知其他节点同步数据（DistroDataProcessor）</span><br></pre></td></tr></table></figure>
+
+<p><strong>心跳机制</strong>：注册成功后，客户端 <code>BeatReactor</code> 启动定时任务，<strong>每 5 秒</strong>发送一次心跳（BeatTask → <code>sendBeat</code>），服务端收到后更新实例的 <code>lastHeartBeatTime</code>。服务端定时扫描：</p>
+<ul>
+<li>超过 <strong>15 秒</strong>（约 3 个心跳周期）未收到心跳 → 实例标记为 <strong>unhealthy</strong>；</li>
+<li>超过 <strong>30 秒</strong> → 从注册表摘除，并向订阅者推送变更事件。</li>
+</ul>
+<p>心跳丢失时客户端还会触发<strong>自动重新注册</strong>（<code>if (beatNotExist) registerAgain</code>），保证短暂网络抖动后能自愈。</p>
+<p><strong>临时 vs 持久实例的关键差异</strong>：</p>
 <table>
 <thead>
 <tr>
 <th>维度</th>
-<th>限流</th>
-<th>熔断</th>
+<th>临时实例（ephemeral&#x3D;true）</th>
+<th>持久实例（ephemeral&#x3D;false）</th>
 </tr>
 </thead>
 <tbody><tr>
-<td>触发时机</td>
-<td>请求到达前</td>
-<td>调用下游失败率高时</td>
+<td>一致性协议</td>
+<td>Distro（AP）</td>
+<td>JRaft（CP）</td>
 </tr>
 <tr>
-<td>保护对象</td>
-<td><strong>自己</strong></td>
-<td><strong>调用方</strong></td>
+<td>存储</td>
+<td>各节点内存，无持久化</td>
+<td>持久化到 DB（Raft 日志）</td>
 </tr>
 <tr>
-<td>状态</td>
-<td>无状态&#x2F;简单状态</td>
-<td>三态（关闭&#x2F;半开&#x2F;打开）</td>
+<td>健康检查</td>
+<td>客户端主动心跳（5s）</td>
+<td>服务端主动探测（TCP&#x2F;HTTP 端口探活）</td>
 </tr>
 <tr>
-<td>恢复方式</td>
-<td>自动（时间窗口）</td>
-<td>需探测（半开状态试调用）</td>
+<td>掉线处理</td>
+<td>心跳超时自动摘除</td>
+<td>服务端探活失败标记不健康（但保留）</td>
+</tr>
+<tr>
+<td>适用场景</td>
+<td>常规微服务（默认）</td>
+<td>需要强注册语义的实例（如某些网关&#x2F;特殊节点）</td>
 </tr>
 </tbody></table>
-<pre class="mermaid">stateDiagram-v2
-    [*] --> Closed: 初始
-    Closed --> Open: 失败率超阈值
-    Open --> HalfOpen: 等待时间到
-    HalfOpen --> Closed: 探测成功
-    HalfOpen --> Open: 探测失败</pre>
-
-<hr>
-<h3 id="9-6-Q6：限流阈值怎么定？"><a href="#9-6-Q6：限流阈值怎么定？" class="headerlink" title="9.6 Q6：限流阈值怎么定？"></a>9.6 Q6：限流阈值怎么定？</h3><p><strong>答</strong>：三步法：</p>
+<p>另外注意 <strong>Nacos 保护阈值（ProtectThreshold）</strong>：服务端把”健康实例数&#x2F;总实例数”与保护阈值（0~1，默认 0）比较，<strong>当健康比例低于阈值时触发保护，即使不健康实例也继续返回流量</strong>，防止全部摘除后流量无处可去（避免雪崩时的空查询）。这是 AP 设计思想在注册中心的体现。</p>
+<h4 id="1-2-7-服务发现流程：拉取-推送结合"><a href="#1-2-7-服务发现流程：拉取-推送结合" class="headerlink" title="1.2.7 服务发现流程：拉取 + 推送结合"></a>1.2.7 服务发现流程：拉取 + 推送结合</h4><p>Nacos 2.x 的服务发现是 <strong>gRPC 双向流推送 + 定时拉取兜底</strong> 的组合：</p>
 <ol>
-<li><strong>压测确定单机容量</strong>：P99 RT &lt; 200ms 时的最大 QPS。</li>
-<li><strong>留 20% buffer</strong>：阈值 &#x3D; 压测值 × 0.8。</li>
-<li><strong>动态调整</strong>：通过 Nacos 配置，大促前手动调整。</li>
+<li><strong>订阅（subscribe）</strong>：客户端通过 gRPC 与服务端建立<strong>双向流连接</strong>（<code>grpc://</code> 9848 端口），发送订阅请求，本地维护一份服务实例缓存。</li>
+<li><strong>服务端推送</strong>：实例注册、下线、健康状态变化都会触发 <code>ServiceChangedEvent</code>，服务端沿 gRPC 流<strong>立即推送</strong>变更给订阅者；客户端更新本地缓存并回调用户注册的 <code>EventListener</code>。</li>
+<li><strong>定时拉取兜底</strong>：客户端每 <strong>10 秒</strong> 主动重新查询一次，防止推送丢失导致的数据不一致。</li>
 </ol>
-<p><strong>不要拍脑袋</strong>：<code>max=1000</code> 这种数字必须有压测数据支撑。</p>
-<hr>
-<h3 id="9-7-Q7：限流拦截器为什么用-ThreadLocal-记录开始时间？"><a href="#9-7-Q7：限流拦截器为什么用-ThreadLocal-记录开始时间？" class="headerlink" title="9.7 Q7：限流拦截器为什么用 ThreadLocal 记录开始时间？"></a>9.7 Q7：限流拦截器为什么用 ThreadLocal 记录开始时间？</h3><p><strong>答</strong>：<code>preHandle</code> 和 <code>postHandle</code> &#x2F; <code>afterCompletion</code> 是同一个线程执行的（同步请求），用 ThreadLocal 传递状态最简单。**必须 <code>remove()</code>**，因为 Tomcat 线程池会复用线程，不 remove 会导致内存泄漏 + 脏数据。</p>
-<p><strong>注意</strong>：异步请求（<code>Callable</code>、<code>DeferredResult</code>）会切换线程，ThreadLocal 会失效，需要改用 <code>RequestContextHolder</code> 或 <code>AsyncListener</code>。</p>
-<hr>
-<h3 id="9-8-Q8：为什么-429-响应要带-Retry-After？"><a href="#9-8-Q8：为什么-429-响应要带-Retry-After？" class="headerlink" title="9.8 Q8：为什么 429 响应要带 Retry-After？"></a>9.8 Q8：为什么 429 响应要带 Retry-After？</h3><p><strong>答</strong>：HTTP 标准里，429 表示 “Too Many Requests”，配合 <code>Retry-After</code> 头告诉客户端<strong>多久后重试</strong>：</p>
-<figure class="highlight http"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">HTTP/1.1</span> <span class="number">429</span> Too Many Requests</span><br><span class="line"><span class="attribute">Retry-After</span><span class="punctuation">: </span>1</span><br><span class="line"><span class="attribute">Content-Type</span><span class="punctuation">: </span>application/json</span><br><span class="line"></span><br><span class="line"><span class="language-css">&#123;&quot;<span class="selector-tag">code</span>&quot;: <span class="number">429</span>, <span class="string">&quot;msg&quot;</span>: <span class="string">&quot;请求过于频繁，请 1 秒后重试&quot;</span>&#125;</span></span><br></pre></td></tr></table></figure>
+<p>1.x 时代的机制（UDP 推送 + 每 10s 轮询 + 长轮询降级）已退役，但”<strong>推送为主、拉取兜底</strong>“的框架思想面试常问：纯推送会丢消息（UDP 不可靠）、纯拉取有延迟，二者结合是注册&#x2F;配置系统的通用答案。</p>
+<p>客户端侧代码（拿全部实例 &#x2F; 订阅变更）：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">@Resource</span></span><br><span class="line"><span class="keyword">private</span> NacosNamingService namingService;</span><br><span class="line"></span><br><span class="line"><span class="comment">// 主动查询（走本地缓存 + 后台刷新）</span></span><br><span class="line">List&lt;Instance&gt; instances = namingService.selectInstances(<span class="string">&quot;user-service&quot;</span>, <span class="literal">true</span>);</span><br><span class="line"></span><br><span class="line"><span class="comment">// 订阅变更</span></span><br><span class="line">namingService.subscribe(<span class="string">&quot;user-service&quot;</span>, event -&gt;</span><br><span class="line">    System.out.println(<span class="string">&quot;实例列表变更: &quot;</span> +</span><br><span class="line">        ((NamingEvent) event).getInstances()));</span><br></pre></td></tr></table></figure>
 
-<p>好处：</p>
+<h4 id="1-2-8-Nacos-配置中心"><a href="#1-2-8-Nacos-配置中心" class="headerlink" title="1.2.8 Nacos 配置中心"></a>1.2.8 Nacos 配置中心</h4><h4 id="1-2-9-引入与加载"><a href="#1-2-9-引入与加载" class="headerlink" title="1.2.9 引入与加载"></a>1.2.9 引入与加载</h4><figure class="highlight xml"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line"><span class="tag">&lt;<span class="name">dependency</span>&gt;</span></span><br><span class="line">    <span class="tag">&lt;<span class="name">groupId</span>&gt;</span>com.alibaba.cloud<span class="tag">&lt;/<span class="name">groupId</span>&gt;</span></span><br><span class="line">    <span class="tag">&lt;<span class="name">artifactId</span>&gt;</span>spring-cloud-starter-alibaba-nacos-config<span class="tag">&lt;/<span class="name">artifactId</span>&gt;</span></span><br><span class="line"><span class="tag">&lt;/<span class="name">dependency</span>&gt;</span></span><br></pre></td></tr></table></figure>
+
+<p>Spring Cloud Alibaba 2023.x 使用 <code>spring.config.import</code> 方式引入配置（旧版 bootstrap 方式已废弃，如仍想用需引入 <code>spring-cloud-starter-bootstrap</code>）：</p>
+<figure class="highlight yaml"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br></pre></td><td class="code"><pre><span class="line"><span class="attr">spring:</span></span><br><span class="line">  <span class="attr">application:</span></span><br><span class="line">    <span class="attr">name:</span> <span class="string">user-service</span></span><br><span class="line">  <span class="attr">config:</span></span><br><span class="line">    <span class="attr">import:</span></span><br><span class="line">      <span class="bullet">-</span> <span class="string">nacos:user-service.yaml?group=DEFAULT_GROUP</span>          <span class="comment"># 服务专属配置</span></span><br><span class="line">      <span class="bullet">-</span> <span class="string">nacos:common.yaml?group=COMMON_GROUP</span>                 <span class="comment"># 公共配置</span></span><br><span class="line">  <span class="attr">cloud:</span></span><br><span class="line">    <span class="attr">nacos:</span></span><br><span class="line">      <span class="attr">server-addr:</span> <span class="number">127.0</span><span class="number">.0</span><span class="number">.1</span><span class="string">:8848</span></span><br><span class="line">      <span class="attr">config:</span></span><br><span class="line">        <span class="attr">namespace:</span> <span class="string">public</span></span><br><span class="line">        <span class="attr">file-extension:</span> <span class="string">yaml</span></span><br><span class="line">        <span class="attr">refresh-enabled:</span> <span class="literal">true</span></span><br></pre></td></tr></table></figure>
+
+<p><code>dataId</code> 默认匹配规则：<code>$&#123;spring.application.name&#125;.$&#123;file-extension&#125;</code>，即 <code>user-service.yaml</code>。</p>
+<h4 id="1-2-10-动态刷新原理"><a href="#1-2-10-动态刷新原理" class="headerlink" title="1.2.10 动态刷新原理"></a>1.2.10 动态刷新原理</h4><p>客户端 <code>NacosConfigService</code> 对每个 dataId 注册长轮询：</p>
 <ul>
-<li>规范客户端行为，避免盲目重试</li>
-<li>配合指数退避，保护服务端</li>
+<li>客户端发起 HTTP 长轮询请求，<strong>默认 30 秒</strong>超时（<code>configLongPollTimeout</code>），期间服务端若发现配置变更（比对内容 <strong>MD5</strong>），立即返回；</li>
+<li>客户端收到变更后，比较本地 MD5 → 拉取新内容 → 触发 <code>Listener</code> 回调；</li>
+<li><code>@NacosValue(autoRefreshed = true)</code> 的字段直接更新；Spring 管理的 Bean 需要 <code>@RefreshScope</code> 才会重建实例（因为 <code>@Value</code> 的注入发生在 Bean 初始化时）。</li>
 </ul>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">@Component</span></span><br><span class="line"><span class="meta">@RefreshScope</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">OrderConfig</span> &#123;</span><br><span class="line"></span><br><span class="line">    <span class="meta">@Value(&quot;$&#123;order.timeout:3000&#125;&quot;)</span></span><br><span class="line">    <span class="keyword">private</span> <span class="type">long</span> timeout;</span><br><span class="line"></span><br><span class="line">    <span class="meta">@NacosValue(value = &quot;$&#123;order.discount:0.9&#125;&quot;, autoRefreshed = true)</span></span><br><span class="line">    <span class="keyword">private</span> <span class="type">double</span> discount;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<h4 id="1-2-11-多环境与灰度发布"><a href="#1-2-11-多环境与灰度发布" class="headerlink" title="1.2.11 多环境与灰度发布"></a>1.2.11 多环境与灰度发布</h4><ul>
+<li><strong>多环境</strong>：用 namespace 隔离（dev &#x2F; test &#x2F; prod 各建一个 namespace），dataId 建议带 profile：<code>user-service-dev.yaml</code>、<code>user-service-prod.yaml</code>。</li>
+<li><strong>灰度发布</strong>：Nacos 控制台支持 <strong>beta 发布</strong>——针对指定 IP（灰度机器列表）下发一份”灰度配置”，灰度机器立即生效，验证通过后再<strong>正式发布</strong>（灰度内容自动失效）。这是配置中心的 A&#x2F;B 能力。</li>
+</ul>
+<h4 id="1-2-12-配置安全建议"><a href="#1-2-12-配置安全建议" class="headerlink" title="1.2.12 配置安全建议"></a>1.2.12 配置安全建议</h4><ul>
+<li>敏感配置（数据库密码、密钥）建议加密存储，配合加解密插件（如 Jasypt）使用；</li>
+<li>配置变更属于高危操作，生产环境开启变更审计与操作权限管控（Nacos 控制台自带用户&#x2F;权限体系）。</li>
+</ul>
+<h4 id="1-2-13-Nacos-vs-Eureka-vs-Consul-vs-ZK-对比"><a href="#1-2-13-Nacos-vs-Eureka-vs-Consul-vs-ZK-对比" class="headerlink" title="1.2.13 Nacos vs Eureka vs Consul vs ZK 对比"></a>1.2.13 Nacos vs Eureka vs Consul vs ZK 对比</h4><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>Nacos</th>
+<th>Eureka</th>
+<th>Consul</th>
+<th>Zookeeper</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>一致性</td>
+<td><strong>AP（临时实例）&#x2F; CP（持久实例、配置）可切换</strong></td>
+<td>AP</td>
+<td>CP（Raft）</td>
+<td>CP（ZAB）</td>
+</tr>
+<tr>
+<td>健康检查</td>
+<td>客户端心跳 5s + 服务端主动探测</td>
+<td>客户端心跳 30s，3 次续约失败剔除</td>
+<td>服务端主动探测（HTTP&#x2F;gRPC）</td>
+<td>客户端 Session 心跳</td>
+</tr>
+<tr>
+<td>功能</td>
+<td>注册中心 + 配置中心</td>
+<td>仅注册中心</td>
+<td>注册 + KV 存储 + DNS</td>
+<td>注册 + 分布式协调</td>
+</tr>
+<tr>
+<td>服务发现模式</td>
+<td>推送 + 拉取</td>
+<td>客户端缓存 + 定时拉取（30s）</td>
+<td>客户端阻塞长轮询</td>
+<td>客户端 Watch 回调</td>
+</tr>
+<tr>
+<td>自我保护</td>
+<td>保护阈值机制</td>
+<td>自我保护模式（AP 设计）</td>
+<td>无</td>
+<td>无</td>
+</tr>
+<tr>
+<td>存储</td>
+<td>内存（临时）&#x2F; MySQL（持久、配置）</td>
+<td>纯内存</td>
+<td>内存 + Raft 日志</td>
+<td>内存 + 快照&#x2F;日志</td>
+</tr>
+<tr>
+<td>生态与维护</td>
+<td>阿里，活跃，中文文档全</td>
+<td>Netflix 已停止新功能开发（Eureka 2.x 未落地）</td>
+<td>HashiCorp，活跃</td>
+<td>Apache，活跃（但 Java 客户端维护一般）</td>
+</tr>
+<tr>
+<td>语言</td>
+<td>Java</td>
+<td>Java</td>
+<td>Go</td>
+<td>Java</td>
+</tr>
+<tr>
+<td>适用场景</td>
+<td><strong>国内 Spring Cloud 首选</strong></td>
+<td>历史项目迁移中</td>
+<td>云原生、跨语言、需要 KV</td>
+<td>分布式协调（配置、分布式锁）</td>
+</tr>
+</tbody></table>
+<p><strong>选型结论</strong>：国内 Spring Cloud 微服务体系无脑选 Nacos（注册 + 配置二合一，社区活跃）；海外团队偏好 HashiCorp 生态选 Consul；Eureka 已处于维护期；Zookeeper 更适合作为 Dubbo 时代的协调组件而非配置中心。</p>
 <hr>
+<h3 id="1-3-服务调用：OpenFeign"><a href="#1-3-服务调用：OpenFeign" class="headerlink" title="1.3 服务调用：OpenFeign"></a>1.3 服务调用：OpenFeign</h3><h4 id="1-3-1-Feign-的声明式调用原理"><a href="#1-3-1-Feign-的声明式调用原理" class="headerlink" title="1.3.1 Feign 的声明式调用原理"></a>1.3.1 Feign 的声明式调用原理</h4><p>Feign 把 HTTP 调用抽象成<strong>声明式接口</strong>：只定义接口方法 + 注解，调用时像调用本地方法。原理分三层：</p>
+<ol>
+<li><strong>注册</strong>：<code>@EnableFeignClients</code> 扫描 <code>@FeignClient</code> 接口，Spring 容器为每个接口创建 <code>FeignClientFactoryBean</code>（FactoryBean，注入时生成代理）。</li>
+<li><strong>动态代理</strong>：Feign 为接口生成 <strong>JDK 动态代理</strong>（<code>FeignInvocationHandler</code>），代理内部把方法调用解析为 <code>MethodHandler</code>（<code>SynchronousMethodHandler</code>）。</li>
+<li><strong>契约与执行</strong>：<code>SpringMvcContract</code> 把 Spring MVC 注解（<code>@GetMapping</code>、<code>@PathVariable</code>、<code>@RequestBody</code>）翻译为 Feign 自己的 <code>RequestTemplate</code>；<code>Client</code> 真正发起 HTTP 请求（默认基于 JDK HttpURLConnection，可用 OkHttp&#x2F;Apache HttpClient 替换）。</li>
+</ol>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line">@FeignClient(&quot;user-service&quot;) UserClient</span><br><span class="line">        │</span><br><span class="line">FeignClientFactoryBean.getObject()</span><br><span class="line">        │</span><br><span class="line">JDK Proxy (FeignInvocationHandler)</span><br><span class="line">        ├─ Contract(SpringMvcContract): 注解 → RequestTemplate</span><br><span class="line">        ├─ Encoder/Decoder: 请求体序列化 / 响应反序列化</span><br><span class="line">        ├─ RequestInterceptor: 请求拦截器链（加 Header、透传 TraceId）</span><br><span class="line">        ├─ Retryer: 重试策略</span><br><span class="line">        ├─ Client: 底层 HTTP 客户端（LoadBalancerFeignClient 集成负载均衡）</span><br><span class="line">        └─ InvocationHandlerFactory → SynchronousMethodHandler.execute()</span><br></pre></td></tr></table></figure>
+
+<h4 id="1-3-2-拦截器链与编解码"><a href="#1-3-2-拦截器链与编解码" class="headerlink" title="1.3.2 拦截器链与编解码"></a>1.3.2 拦截器链与编解码</h4><p><strong>RequestInterceptor</strong>：在请求发出前统一加工 Header&#x2F;参数，适合做认证透传、链路 ID 注入。</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">@Configuration</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">FeignConfig</span> &#123;</span><br><span class="line"></span><br><span class="line">    <span class="meta">@Bean</span></span><br><span class="line">    <span class="keyword">public</span> RequestInterceptor <span class="title function_">traceIdInterceptor</span><span class="params">()</span> &#123;</span><br><span class="line">        <span class="keyword">return</span> template -&gt; &#123;</span><br><span class="line">            <span class="type">String</span> <span class="variable">traceId</span> <span class="operator">=</span> MDC.get(<span class="string">&quot;traceId&quot;</span>);</span><br><span class="line">            <span class="keyword">if</span> (traceId != <span class="literal">null</span>) &#123;</span><br><span class="line">                template.header(<span class="string">&quot;X-Trace-Id&quot;</span>, traceId);</span><br><span class="line">            &#125;</span><br><span class="line">        &#125;;</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><strong>编解码</strong>：默认使用 Spring 的 <code>HttpMessageConverter</code>（JSON 用 Jackson）。返回类型上尽量用统一 <code>Result&lt;T&gt;</code> 包装（见 8.2），用 Feign 的 <code>Decoder</code> 把 HTTP 状态码与业务码区分开——HTTP 200 但业务失败的业务码（如 500001 用户不存在）不会被 Feign 当成异常，这点要在调用方显式判断 <code>Result.code</code>。</p>
+<h4 id="1-3-3-超时配置与重试机制"><a href="#1-3-3-超时配置与重试机制" class="headerlink" title="1.3.3 超时配置与重试机制"></a>1.3.3 超时配置与重试机制</h4><figure class="highlight yaml"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line"><span class="attr">spring:</span></span><br><span class="line">  <span class="attr">cloud:</span></span><br><span class="line">    <span class="attr">openfeign:</span></span><br><span class="line">      <span class="attr">client:</span></span><br><span class="line">        <span class="attr">config:</span></span><br><span class="line">          <span class="attr">default:</span>                      <span class="comment"># 全局默认；也可按服务名覆盖（如 user-service:）</span></span><br><span class="line">            <span class="attr">connect-timeout:</span> <span class="number">2000</span></span><br><span class="line">            <span class="attr">read-timeout:</span> <span class="number">3000</span></span><br><span class="line">            <span class="attr">logger-level:</span> <span class="string">BASIC</span></span><br><span class="line">      <span class="attr">httpclient:</span></span><br><span class="line">        <span class="attr">enabled:</span> <span class="literal">true</span>                   <span class="comment"># 使用 Apache HttpClient 连接池</span></span><br></pre></td></tr></table></figure>
+
+<p>重试策略：默认 <code>Retryer.NEVER_RETRY</code>（不重试，避免幂等风险）。如需重试，自定义 <code>Retryer</code>：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">@Bean</span></span><br><span class="line"><span class="keyword">public</span> Retryer <span class="title function_">feignRetryer</span><span class="params">()</span> &#123;</span><br><span class="line">    <span class="comment">// period: 重试间隔起点 100ms; maxPeriod: 最大间隔 1s; maxAttempts: 最多 3 次</span></span><br><span class="line">    <span class="keyword">return</span> <span class="keyword">new</span> <span class="title class_">Retryer</span>.Default(<span class="number">100</span>, <span class="number">1000</span>, <span class="number">3</span>);</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><strong>注意</strong>：重试只对 <code>IOException</code>（连接失败、超时）生效，HTTP 400&#x2F;500 不触发重试（Feign 默认 <code>ErrorDecoder</code> 把非 2xx 包成 <code>FeignException</code>，不重试）。<strong>重试必须配合幂等设计</strong>，否则扣款类接口重试会造成重复扣减。</p>
+<p>超时链路总结（面试点）：<code>connect-timeout</code> 是 TCP 建连超时，<code>read-timeout</code> 是从发起请求到响应完成的整体超时（含排队）；若配合 Sentinel（见 3.4），还有 Sentinel 侧的超时统计，三者的关系要理清：Feign 超时决定”请求还能等多久”，Sentinel 决定”这个资源允不允许发出去”。</p>
+<h4 id="1-3-4-Feign-与-Sentinel-整合"><a href="#1-3-4-Feign-与-Sentinel-整合" class="headerlink" title="1.3.4 Feign 与 Sentinel 整合"></a>1.3.4 Feign 与 Sentinel 整合</h4><p>引入 Sentinel 后开启 Feign 熔断支持，<code>@FeignClient</code> 即可配置 fallback：</p>
+<figure class="highlight xml"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br></pre></td><td class="code"><pre><span class="line"><span class="tag">&lt;<span class="name">dependency</span>&gt;</span></span><br><span class="line">    <span class="tag">&lt;<span class="name">groupId</span>&gt;</span>com.alibaba.cloud<span class="tag">&lt;/<span class="name">groupId</span>&gt;</span></span><br><span class="line">    <span class="tag">&lt;<span class="name">artifactId</span>&gt;</span>spring-cloud-starter-alibaba-sentinel<span class="tag">&lt;/<span class="name">artifactId</span>&gt;</span></span><br><span class="line"><span class="tag">&lt;/<span class="name">dependency</span>&gt;</span></span><br><span class="line"><span class="tag">&lt;<span class="name">dependency</span>&gt;</span></span><br><span class="line">    <span class="tag">&lt;<span class="name">groupId</span>&gt;</span>org.springframework.cloud<span class="tag">&lt;/<span class="name">groupId</span>&gt;</span></span><br><span class="line">    <span class="tag">&lt;<span class="name">artifactId</span>&gt;</span>spring-cloud-starter-openfeign<span class="tag">&lt;/<span class="name">artifactId</span>&gt;</span></span><br><span class="line"><span class="tag">&lt;/<span class="name">dependency</span>&gt;</span></span><br><span class="line"><span class="tag">&lt;<span class="name">dependency</span>&gt;</span></span><br><span class="line">    <span class="tag">&lt;<span class="name">groupId</span>&gt;</span>org.springframework.cloud<span class="tag">&lt;/<span class="name">groupId</span>&gt;</span></span><br><span class="line">    <span class="tag">&lt;<span class="name">artifactId</span>&gt;</span>spring-cloud-starter-loadbalancer<span class="tag">&lt;/<span class="name">artifactId</span>&gt;</span></span><br><span class="line"><span class="tag">&lt;/<span class="name">dependency</span>&gt;</span></span><br></pre></td></tr></table></figure>
+
+<figure class="highlight yaml"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="attr">spring:</span></span><br><span class="line">  <span class="attr">cloud:</span></span><br><span class="line">    <span class="attr">openfeign:</span></span><br><span class="line">      <span class="attr">sentinel:</span></span><br><span class="line">        <span class="attr">enabled:</span> <span class="literal">true</span>        <span class="comment"># Feign 接口自动接入 Sentinel 熔断</span></span><br></pre></td></tr></table></figure>
+
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">@FeignClient(name = &quot;user-service&quot;, path = &quot;/api/user&quot;,</span></span><br><span class="line"><span class="meta">        fallbackFactory = UserClientFallbackFactory.class)</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">interface</span> <span class="title class_">UserClient</span> &#123;</span><br><span class="line">    <span class="meta">@GetMapping(&quot;/&#123;id&#125;&quot;)</span></span><br><span class="line">    Result&lt;User&gt; <span class="title function_">getById</span><span class="params">(<span class="meta">@PathVariable(&quot;id&quot;)</span> Long id)</span>;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="meta">@Component</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">UserClientFallbackFactory</span> <span class="keyword">implements</span> <span class="title class_">FallbackFactory</span>&lt;UserClient&gt; &#123;</span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">public</span> UserClient <span class="title function_">create</span><span class="params">(Throwable cause)</span> &#123;</span><br><span class="line">        <span class="comment">// cause 能拿到具体异常（超时/被限流/熔断），可区分降级原因</span></span><br><span class="line">        <span class="keyword">return</span> id -&gt; Result.error(<span class="number">503</span>, <span class="string">&quot;用户服务不可用: &quot;</span> + cause.getClass().getSimpleName());</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>**建议用 <code>fallbackFactory</code> 而非 <code>fallback</code>**：Factory 能捕获异常原因，便于在降级时记录日志、埋点统计（fallback 只能拿到”降级了”这个事实）。</p>
+<h4 id="1-3-5-Feign-vs-Dubbo-选型分析"><a href="#1-3-5-Feign-vs-Dubbo-选型分析" class="headerlink" title="1.3.5 Feign vs Dubbo 选型分析"></a>1.3.5 Feign vs Dubbo 选型分析</h4><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>Feign</th>
+<th>Dubbo</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>通信协议</td>
+<td>HTTP&#x2F;1.1（可升级 HTTP&#x2F;2）</td>
+<td>自定义 TCP 二进制协议（Dubbo 协议）</td>
+</tr>
+<tr>
+<td>序列化</td>
+<td>JSON（Jackson）为主，payload 体积大</td>
+<td>Hessian2 为主，体积小、性能高</td>
+</tr>
+<tr>
+<td>性能</td>
+<td>一次调用约 1~3ms 级开销</td>
+<td>约 0.1~0.5ms 级开销，高出数倍</td>
+</tr>
+<tr>
+<td>负载均衡</td>
+<td>Spring Cloud LoadBalancer（服务端返回实例列表，客户端选择）</td>
+<td>内置 Cluster&#x2F;负载均衡（Random&#x2F;RoundRobin&#x2F;一致性哈希）</td>
+</tr>
+<tr>
+<td>服务治理</td>
+<td>弱：依赖 Sentinel&#x2F;Hystrix 等外部组件</td>
+<td>强：内置集群容错（failover&#x2F;failsafe&#x2F;forking）、隐式传参、分组隔离</td>
+</tr>
+<tr>
+<td>多语言</td>
+<td>天然（HTTP + JSON）</td>
+<td>Java 为主（triple 协议支持多语言）</td>
+</tr>
+<tr>
+<td>生态</td>
+<td>与 Spring MVC 注解无缝、调试直观（curl 即可复现）</td>
+<td>与 Spring 整合良好，但生态封闭些</td>
+</tr>
+<tr>
+<td>适用场景</td>
+<td>互联网风格 REST API、跨语言、调试友好</td>
+<td>内部高性能 RPC、高 QPS 大规模集群</td>
+</tr>
+</tbody></table>
+<p><strong>选型建议</strong>：对外暴露的 API、跨语言调用、追求开发效率和调试便利选 Feign；服务间内部高频调用、追求极致性能与治理能力选 Dubbo。国内大厂常见组合是”网关对外走 HTTP，内部 Dubbo”或”全链路 Feign + Sentinel 兜底”。两者并非互斥——通过协议转换可以共存。</p>
 <hr>
-<blockquote>
-<p><strong>分布式与中间件系列</strong>：<a href="/post/9787b587.html">理论与事务</a> · <a href="/post/688e2513.html">消息队列</a> · <a href="/post/f6253398.html">RPC 与协调</a> · <a href="/post/microservices-2025.html">微服务治理</a> · <a href="/post/266cb242.html">限流</a></p>
+<h3 id="1-4-服务熔断与限流：Sentinel"><a href="#1-4-服务熔断与限流：Sentinel" class="headerlink" title="1.4 服务熔断与限流：Sentinel"></a>1.4 服务熔断与限流：Sentinel</h3><blockquote>
+<p><strong>本节为面试核心考点</strong>。Sentinel 的滑动窗口实现、Slot Chain 架构、流控效果、熔断状态机、热点参数限流，以及它与 Nacos 的规则动态推送，都是分布式面试高频题。请结合源码理解而不是背结论。</p>
 </blockquote>
+<h4 id="1-4-1-Sentinel-架构：规则定义-→-Slot-Chain-→-指标统计"><a href="#1-4-1-Sentinel-架构：规则定义-→-Slot-Chain-→-指标统计" class="headerlink" title="1.4.1 Sentinel 架构：规则定义 → Slot Chain → 指标统计"></a>1.4.1 Sentinel 架构：规则定义 → Slot Chain → 指标统计</h4><p>Sentinel 的定位是<strong>流量防护组件</strong>：以”资源”（方法、接口、URL）为单位，提供流量控制、熔断降级、系统保护。核心架构三条主线：</p>
+<ol>
+<li><strong>资源与规则</strong>：<code>@SentinelResource</code> 定义资源；规则（流控&#x2F;熔断&#x2F;热点&#x2F;系统&#x2F;授权）由 <code>RuleManager</code> 们持有（<code>FlowRuleManager</code>、<code>DegradeRuleManager</code> 等）。</li>
+<li><strong>Slot Chain（责任链）</strong>：每次资源访问（<code>entry</code>）都会走一条<strong>责任链</strong>，各 Slot 依次校验、统计：</li>
+</ol>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line">NodeSelectorSlot     → 创建/复用 DefaultNode（资源调用树）</span><br><span class="line">ClusterBuilderSlot   → 维护 ClusterNode（资源级聚合统计）</span><br><span class="line">LogSlot              → 记录阻塞日志（可选）</span><br><span class="line">StatisticSlot        → ★ 统计 pass/block/success/exception/RT 到滑动窗口</span><br><span class="line">AuthoritySlot        → 授权规则（黑白名单）</span><br><span class="line">SystemSlot           → 系统自适应保护（全局 QPS/RT/负载/CPU）</span><br><span class="line">FlowSlot             → ★ 流量控制规则校验（QPS/并发线程）</span><br><span class="line">DegradeSlot          → ★ 熔断降级规则校验（状态机）</span><br><span class="line">ParamFlowSlot        → 热点参数限流（按参数值维度）</span><br></pre></td></tr></table></figure>
+
+<ol start="3">
+<li><strong>指标统计</strong>：所有实时数据（请求数、阻塞数、成功数、异常数、平均 RT）都通过<strong>滑动窗口</strong>（LeapArray）累积，供流控&#x2F;熔断决策使用。</li>
+</ol>
+<p><strong>核心概念辨析（必考）</strong>：</p>
+<ul>
+<li><code>DefaultNode</code>：维护<strong>资源调用树</strong>（谁调了谁），服务于链路限流（<code>strategy=2</code> 链路模式）。</li>
+<li><code>ClusterNode</code>：资源级别的全局聚合节点，QPS 限流、熔断统计都基于它。</li>
+<li><code>StatisticSlot</code> 是数据入口：<code>entry</code> 成功则 <code>pass++</code>，被规则拦截则 <code>block++</code>，<code>exit</code> 时 <code>success++/exception++</code> 并累加 RT。</li>
+</ul>
+<h4 id="1-4-2-滑动窗口算法在-Sentinel-中的实现"><a href="#1-4-2-滑动窗口算法在-Sentinel-中的实现" class="headerlink" title="1.4.2 滑动窗口算法在 Sentinel 中的实现"></a>1.4.2 滑动窗口算法在 Sentinel 中的实现</h4><p><strong>为什么不用固定窗口</strong>：固定窗口（如每秒一个桶）在窗口边界会出现”双倍流量”穿透——前一个窗口末尾 0.9s 打了 20 个请求，后一个窗口开头 0.1s 又打 20 个，连续 1 秒内实际流量是 40，但每个窗口都判定未超限。<strong>滑动窗口</strong>通过把窗口切成多个小格子（sampleCount），随当前时间推进滚动统计，消除了边界毛刺。</p>
+<p><strong>LeapArray 源码结构</strong>（<code>com.alibaba.csp.sentinel.slots.statistic.base</code>）：</p>
+<ul>
+<li><code>LeapArray&lt;MetricBucket&gt;</code>：环形数组，长度 &#x3D; <code>intervalInMs / windowLengthInMs</code>。每个元素是 <code>WindowWrap&lt;MetricBucket&gt;</code>，内含 <code>windowStart</code>（窗口起始时间戳）和 <code>MetricBucket</code>（计数器：pass&#x2F;block&#x2F;success&#x2F;exception&#x2F;rt）。</li>
+<li>默认指标窗口：1 秒内 2 个格子（500ms&#x2F;格），另有一分钟窗口（60 格 × 1s）用于长周期统计。</li>
+<li>统计 QPS 时把数组内所有<strong>未过期</strong>格子的 pass 累加。</li>
+</ul>
+<p>核心方法逻辑（伪代码）：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// LeapArray.getCurrentWindow()</span></span><br><span class="line"><span class="keyword">public</span> WindowWrap&lt;T&gt; <span class="title function_">getCurrentWindow</span><span class="params">(<span class="type">long</span> timeMillis)</span> &#123;</span><br><span class="line">    <span class="type">int</span> <span class="variable">idx</span> <span class="operator">=</span> calculateTimeIdx(timeMillis);            <span class="comment">// (timeMillis / windowLength) % array.length</span></span><br><span class="line">    <span class="type">long</span> <span class="variable">windowStart</span> <span class="operator">=</span> calculateWindowStart(timeMillis); <span class="comment">// timeMillis - timeMillis % windowLength</span></span><br><span class="line">    WindowWrap&lt;T&gt; old = array[idx];</span><br><span class="line">    <span class="keyword">if</span> (old == <span class="literal">null</span>) &#123;</span><br><span class="line">        <span class="comment">// 格子从未使用：创建新窗口</span></span><br><span class="line">    &#125; <span class="keyword">else</span> <span class="keyword">if</span> (windowStart == old.windowStart()) &#123;</span><br><span class="line">        <span class="comment">// 窗口未过期，直接复用（命中率高，这是滑动窗口的性能关键）</span></span><br><span class="line">        <span class="keyword">return</span> old;</span><br><span class="line">    &#125; <span class="keyword">else</span> <span class="keyword">if</span> (windowStart &gt; old.windowStart()) &#123;</span><br><span class="line">        <span class="comment">// 窗口过期：resetTo(windowStart) 重置格子（相当于窗口向前&quot;滑动&quot;）</span></span><br><span class="line">        old.resetTo(windowStart);</span><br><span class="line">        <span class="keyword">return</span> old;</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="comment">// 判断过期：windowStart + windowLength &lt;= currentTime 即过期</span></span><br><span class="line"><span class="keyword">public</span> <span class="type">boolean</span> <span class="title function_">isWindowDeprecated</span><span class="params">(<span class="type">long</span> timeMillis)</span> &#123;</span><br><span class="line">    <span class="keyword">return</span> windowStart + windowLength &lt;= timeMillis;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>窗口滑动时格子<strong>不是新建而是重置复用</strong>（<code>resetTo</code> 清空计数器、更新 windowStart），避免频繁 GC——这也是 Sentinel 高吞吐的关键优化。</p>
+<p>自己手写一个滑动窗口（面试手撕版）：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">SlideWindowLimiter</span> &#123;</span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> <span class="type">int</span> <span class="variable">windowSizeMs</span> <span class="operator">=</span> <span class="number">500</span>;   <span class="comment">// 格长 500ms</span></span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> <span class="type">int</span> <span class="variable">sampleCount</span> <span class="operator">=</span> <span class="number">2</span>;      <span class="comment">// 2 格 = 1s</span></span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> <span class="type">int</span> <span class="variable">limit</span> <span class="operator">=</span> <span class="number">20</span>;           <span class="comment">// QPS 上限</span></span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> <span class="type">long</span>[] windowStart = <span class="keyword">new</span> <span class="title class_">long</span>[sampleCount];</span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">final</span> <span class="type">long</span>[] count = <span class="keyword">new</span> <span class="title class_">long</span>[sampleCount];</span><br><span class="line"></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">synchronized</span> <span class="type">boolean</span> <span class="title function_">allow</span><span class="params">()</span> &#123;</span><br><span class="line">        <span class="type">long</span> <span class="variable">now</span> <span class="operator">=</span> System.currentTimeMillis();</span><br><span class="line">        <span class="type">long</span> <span class="variable">total</span> <span class="operator">=</span> <span class="number">0</span>;</span><br><span class="line">        <span class="keyword">for</span> (<span class="type">int</span> <span class="variable">i</span> <span class="operator">=</span> <span class="number">0</span>; i &lt; sampleCount; i++) &#123;</span><br><span class="line">            <span class="keyword">if</span> (now - windowStart[i] &gt;= windowSizeMs * sampleCount) &#123;</span><br><span class="line">                windowStart[i] = <span class="number">0</span>; <span class="comment">// 整窗过期，剔除</span></span><br><span class="line">            &#125; <span class="keyword">else</span> &#123;</span><br><span class="line">                total += count[i];</span><br><span class="line">            &#125;</span><br><span class="line">        &#125;</span><br><span class="line">        <span class="keyword">if</span> (total &gt;= limit) <span class="keyword">return</span> <span class="literal">false</span>;</span><br><span class="line">        <span class="type">int</span> <span class="variable">idx</span> <span class="operator">=</span> (<span class="type">int</span>) ((now / windowSizeMs) % sampleCount);</span><br><span class="line">        <span class="keyword">if</span> (now - windowStart[idx] &gt;= windowSizeMs) &#123; <span class="comment">// 当前格过期则重置</span></span><br><span class="line">            windowStart[idx] = now;</span><br><span class="line">            count[idx] = <span class="number">0</span>;</span><br><span class="line">        &#125;</span><br><span class="line">        count[idx]++;</span><br><span class="line">        <span class="keyword">return</span> <span class="literal">true</span>;</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><strong>与令牌桶&#x2F;漏桶对比（必考）</strong>：滑动窗口本质是<strong>固定窗口的滑动精化</strong>，QPS 限流精准但对突发流量宽容度低；令牌桶允许一定突发（桶容量），Sentinel 的 WarmUp 效果就是令牌桶实现；漏桶强制匀速，对应 Sentinel 的排队等待效果。生产上”预热 + 排队”组合常用于秒杀、大促场景。</p>
+<h4 id="1-4-3-流量控制规则"><a href="#1-4-3-流量控制规则" class="headerlink" title="1.4.3 流量控制规则"></a>1.4.3 流量控制规则</h4><p>流控维度有两个：<strong>QPS</strong>（grade&#x3D;1，默认）和<strong>并发线程数</strong>（grade&#x3D;0，信号量隔离思路，限制该资源同时执行的线程数，排队即阻塞）。</p>
+<p>策略（strategy）：0 直接、1 关联（关联资源达到阈值时，本资源被限流，如”支付”限流保护”下单”）、2 链路（按调用链入口限流，需配合 <code>@SentinelResource</code> 的 entryType 和 origin）。</p>
+<p>流控效果（controlBehavior）：</p>
+<table>
+<thead>
+<tr>
+<th>controlBehavior</th>
+<th>名称</th>
+<th>原理</th>
+<th>场景</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>0</td>
+<td>直接拒绝（默认）</td>
+<td>超阈值立即 <code>BlockException</code></td>
+<td>普通接口保护</td>
+</tr>
+<tr>
+<td>1</td>
+<td>预热 WarmUp</td>
+<td><strong>令牌桶 + 冷启动因子</strong>：初始容量&#x3D;阈值&#x2F;3，随时间逐渐爬升到满容量</td>
+<td>秒杀系统冷启动、缓存刚重建</td>
+</tr>
+<tr>
+<td>2</td>
+<td>匀速排队</td>
+<td><strong>漏桶</strong>：请求按固定速率（count&#x2F;秒）通过，多出的在队列里等待（最长 <code>maxQueueingTimeMs</code>，默认 500ms）</td>
+<td>消息推送、批量任务、削峰填谷</td>
+</tr>
+</tbody></table>
+<p>限流入口：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">@RestController</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">OrderController</span> &#123;</span><br><span class="line"></span><br><span class="line">    <span class="meta">@GetMapping(&quot;/order/create&quot;)</span></span><br><span class="line">    <span class="meta">@SentinelResource(value = &quot;createOrder&quot;,</span></span><br><span class="line"><span class="meta">            blockHandler = &quot;createOrderBlock&quot;,          // 触发流控/熔断时回调</span></span><br><span class="line"><span class="meta">            fallback = &quot;createOrderFallback&quot;)</span>           <span class="comment">// 业务异常时回调</span></span><br><span class="line">    <span class="keyword">public</span> Result&lt;String&gt; <span class="title function_">createOrder</span><span class="params">(<span class="meta">@RequestParam(required = false)</span> Long userId)</span> &#123;</span><br><span class="line">        <span class="keyword">if</span> (userId == <span class="literal">null</span>) &#123;</span><br><span class="line">            <span class="keyword">throw</span> <span class="keyword">new</span> <span class="title class_">IllegalArgumentException</span>(<span class="string">&quot;userId 不能为空&quot;</span>);</span><br><span class="line">        &#125;</span><br><span class="line">        <span class="keyword">return</span> Result.ok(<span class="string">&quot;订单创建成功&quot;</span>);</span><br><span class="line">    &#125;</span><br><span class="line"></span><br><span class="line">    <span class="comment">// blockHandler 与 fallback 的签名要求：返回类型一致、多一个 Throwable 参数</span></span><br><span class="line">    <span class="keyword">public</span> Result&lt;String&gt; <span class="title function_">createOrderBlock</span><span class="params">(Throwable ex)</span> &#123;</span><br><span class="line">        <span class="keyword">return</span> Result.error(<span class="number">429</span>, <span class="string">&quot;系统繁忙，请稍后再试: &quot;</span> + ex.getClass().getSimpleName());</span><br><span class="line">    &#125;</span><br><span class="line"></span><br><span class="line">    <span class="keyword">public</span> Result&lt;String&gt; <span class="title function_">createOrderFallback</span><span class="params">(Throwable ex)</span> &#123;</span><br><span class="line">        <span class="keyword">return</span> Result.error(<span class="number">500</span>, <span class="string">&quot;业务处理异常: &quot;</span> + ex.getMessage());</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>规则可以通过 API 代码定义（开发&#x2F;测试用）：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="type">FlowRule</span> <span class="variable">rule</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">FlowRule</span>();</span><br><span class="line">rule.setResource(<span class="string">&quot;createOrder&quot;</span>);</span><br><span class="line">rule.setGrade(RuleConstant.FLOW_GRADE_QPS);</span><br><span class="line">rule.setCount(<span class="number">20</span>);</span><br><span class="line">rule.setControlBehavior(RuleConstant.CONTROL_BEHAVIOR_DEFAULT);</span><br><span class="line">FlowRuleManager.loadRules(List.of(rule));</span><br></pre></td></tr></table></figure>
+
+<h4 id="1-4-4-熔断降级规则"><a href="#1-4-4-熔断降级规则" class="headerlink" title="1.4.4 熔断降级规则"></a>1.4.4 熔断降级规则</h4><p>熔断器状态机：<strong>CLOSED（关闭&#x2F;正常）→ OPEN（打开&#x2F;拒绝所有请求）→ HALF_OPEN（半开&#x2F;试探）→ CLOSED</strong>。</p>
+<p>Sentinel 的 <code>DegradeSlot</code> 内部维护每个资源的 <code>CircuitBreaker</code> 实现：</p>
+<ul>
+<li><code>ResponseTimeCircuitBreaker</code>：老版平均 RT 熔断（已废弃）。</li>
+<li><code>ExceptionCircuitBreaker</code>：支持三种降级策略（grade）：<ul>
+<li><strong>慢调用比例</strong>（grade&#x3D;0）：<code>count</code>&#x3D;RT 阈值（如 1000ms），<code>slowRatioThreshold</code>&#x3D;比例阈值（如 0.6）。在统计周期内，慢调用数&#x2F;总调用数 ≥ 阈值且总调用数 ≥ <code>minRequestAmount</code>（默认 5）→ 熔断。</li>
+<li><strong>异常比例</strong>（grade&#x3D;1）：<code>count</code>&#x3D;异常比例阈值（如 0.5）。</li>
+<li><strong>异常数</strong>（grade&#x3D;2）：<code>count</code>&#x3D;异常个数阈值（统计周期内异常数 ≥ N）。</li>
+</ul>
+</li>
+</ul>
+<p><strong>半开探测（HALF_OPEN）细节</strong>：熔断后进入 OPEN 状态，所有请求直接拒绝；等待 <code>retryTimeoutMs</code>（等价于旧版 <code>timeWindow</code> 秒数）后进入 <strong>HALF_OPEN</strong>，<strong>只允许 1 个</strong>（<code>maxAllowedRequests</code>，默认 1）探测请求通过；探测成功（未触发异常&#x2F;未慢）→ 关闭熔断恢复流量；探测失败 → 重新 OPEN 并重置计时。</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line"><span class="type">DegradeRule</span> <span class="variable">rule</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">DegradeRule</span>(<span class="string">&quot;createOrder&quot;</span>)</span><br><span class="line">        .setGrade(RuleConstant.DEGRADE_GRADE_SLOW_RATIO) <span class="comment">// 慢调用比例</span></span><br><span class="line">        .setCount(<span class="number">1000</span>)                                  <span class="comment">// RT 阈值 1000ms</span></span><br><span class="line">        .setSlowRatioThreshold(<span class="number">0.6</span>)                      <span class="comment">// 慢调用比例 60%</span></span><br><span class="line">        .setMinRequestAmount(<span class="number">5</span>)                          <span class="comment">// 最少请求数</span></span><br><span class="line">        .setStatIntervalMs(<span class="number">10000</span>)                        <span class="comment">// 统计周期 10s</span></span><br><span class="line">        .setRetryTimeoutMs(<span class="number">5000</span>);                        <span class="comment">// 半开探测等待 5s</span></span><br><span class="line">DegradeRuleManager.loadRules(List.of(rule));</span><br></pre></td></tr></table></figure>
+
+<p><strong>Sentinel 熔断 vs Hystrix 熔断的面试差异</strong>：</p>
+<table>
+<thead>
+<tr>
+<th>维度</th>
+<th>Sentinel</th>
+<th>Hystrix</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>统计</td>
+<td>滑动窗口（LeapArray）</td>
+<td>固定滚动窗口 + 桶聚合</td>
+</tr>
+<tr>
+<td>熔断触发</td>
+<td>慢调用比例&#x2F;异常比例&#x2F;异常数</td>
+<td>错误比例（默认 50%）、请求数、并发</td>
+</tr>
+<tr>
+<td>半开</td>
+<td>默认 1 个探测请求</td>
+<td>窗口期后可放行，无明确探测数控制</td>
+</tr>
+<tr>
+<td>隔离方式</td>
+<td>线程数限流（信号量思想）+ 可配合线程池</td>
+<td>线程池隔离 &#x2F; 信号量隔离</td>
+</tr>
+<tr>
+<td>主动降级</td>
+<td>支持（降级规则）</td>
+<td>支持（fallback）</td>
+</tr>
+<tr>
+<td>控制台</td>
+<td>秒级实时曲线、规则热更新</td>
+<td>已停更</td>
+</tr>
+</tbody></table>
+<h4 id="1-4-5-热点参数限流与系统自适应限流"><a href="#1-4-5-热点参数限流与系统自适应限流" class="headerlink" title="1.4.5 热点参数限流与系统自适应限流"></a>1.4.5 热点参数限流与系统自适应限流</h4><p><strong>热点参数限流（ParamFlowSlot）</strong>：对<strong>同一个资源的不同参数值</strong>分别限流。典型场景：商品详情接口整体 QPS 不高，但某爆款商品 ID 的请求占 90%——按参数值维度精准限流。实现上为每个参数值维护独立的令牌桶&#x2F;计数窗口（<code>ParamFlowThrottle</code>），支持 QPS 与线程数两种模式，可用 <code>paramFlowItem</code> 给特定参数值设置单独阈值。</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="type">ParamFlowRule</span> <span class="variable">rule</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">ParamFlowRule</span>(<span class="string">&quot;getGoods&quot;</span>)</span><br><span class="line">        .setGrade(RuleConstant.FLOW_GRADE_QPS)</span><br><span class="line">        .setCount(<span class="number">100</span>);                <span class="comment">// 每个参数值 QPS 上限 100</span></span><br><span class="line"><span class="type">ParamFlowItem</span> <span class="variable">item</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">ParamFlowItem</span>().setObject(<span class="string">&quot;10001&quot;</span>).setCount(<span class="number">20</span>); <span class="comment">// 爆款 ID 单独限 20</span></span><br><span class="line">rule.setParamFlowItemList(List.of(item));</span><br><span class="line">ParamFlowRuleManager.loadRules(List.of(rule));</span><br></pre></td></tr></table></figure>
+
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">@SentinelResource(value = &quot;getGoods&quot;,</span></span><br><span class="line"><span class="meta">        blockHandler = &quot;getGoodsBlock&quot;,</span></span><br><span class="line"><span class="meta">        fallback = &quot;getGoodsFallback&quot;)</span></span><br><span class="line"><span class="keyword">public</span> Result&lt;Goods&gt; <span class="title function_">getGoods</span><span class="params">(<span class="meta">@RequestParam</span> Long goodsId)</span> &#123; ... &#125;</span><br></pre></td></tr></table></figure>
+
+<p>注意：热点参数限流的 blockHandler 必须带 <code>@SentinelResource</code> 的第一个参数（<code>goodsId</code>）才能按参数限流，且参数个数要与接口一致。</p>
+<p><strong>系统自适应限流（SystemSlot）</strong>：保护<strong>整个应用进程</strong>而非单个资源，防止单接口打爆导致全应用雪崩。指标（<code>SystemRule</code>）：</p>
+<ul>
+<li><code>highestCpuUsage</code>：CPU 使用率阈值（如 0.8）；</li>
+<li><code>avgRt</code>：全局平均 RT 阈值；</li>
+<li><code>maxThread</code>：全局并发线程数；</li>
+<li><code>qps</code>：全局 QPS 阈值；</li>
+<li><code>highestSystemLoad</code>：系统 load1 阈值（Linux 下 <code>1m loadavg / 核数</code>）。</li>
+</ul>
+<p>当任一指标超限，后续请求被拦截。<code>SystemStatusListener</code> 定时采集 OS 指标。注意这是<strong>兜底机制</strong>，阈值需要压测标定，过小会误伤正常流量。</p>
+<h4 id="1-4-6-Sentinel-控制台与动态规则推送"><a href="#1-4-6-Sentinel-控制台与动态规则推送" class="headerlink" title="1.4.6 Sentinel 控制台与动态规则推送"></a>1.4.6 Sentinel 控制台与动态规则推送</h4><p><strong>控制台</strong>：<code>sentinel-dashboard</code> 独立 JAR，默认端口 8080（建议改 8858 避免冲突）。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">java -Dserver.port=8858 -Dcsp.sentinel.dashboard.server=localhost:8858 \</span><br><span class="line">     -jar sentinel-dashboard-1.8.8.jar</span><br></pre></td></tr></table></figure>
+
+<p>客户端接入：</p>
+<figure class="highlight yaml"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line"><span class="attr">spring:</span></span><br><span class="line">  <span class="attr">cloud:</span></span><br><span class="line">    <span class="attr">sentinel:</span></span><br><span class="line">      <span class="attr">transport:</span></span><br><span class="line">        <span class="attr">dashboard:</span> <span class="number">127.0</span><span class="number">.0</span><span class="number">.1</span><span class="string">:8858</span>   <span class="comment"># 控制台地址</span></span><br><span class="line">        <span class="attr">port:</span> <span class="number">8719</span>                  <span class="comment"># 客户端本地接收规则推送的端口</span></span><br><span class="line">      <span class="attr">eager:</span> <span class="literal">true</span>                   <span class="comment"># 启动即注册到控制台（否则要等第一次访问）</span></span><br><span class="line">      <span class="comment"># 记录所有被 Sentinel 保护的接口（默认只记录 @SentinelResource）</span></span><br><span class="line">      <span class="attr">filter:</span></span><br><span class="line">        <span class="attr">enabled:</span> <span class="literal">true</span></span><br></pre></td></tr></table></figure>
+
+<p>控制台可以看到每个资源的实时 QPS&#x2F;RT&#x2F;阻塞曲线，并可在线编辑流控&#x2F;熔断规则——但<strong>控制台编辑的规则只保存在客户端内存，重启即丢失</strong>，生产环境必须用<strong>动态规则推送</strong>。</p>
+<p><strong>动态规则（推模式）</strong>：规则 JSON 放 Nacos，客户端通过 DataSource 监听变更并 <code>loadRules</code>：</p>
+<figure class="highlight yaml"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br></pre></td><td class="code"><pre><span class="line"><span class="attr">spring:</span></span><br><span class="line">  <span class="attr">cloud:</span></span><br><span class="line">    <span class="attr">sentinel:</span></span><br><span class="line">      <span class="attr">datasource:</span></span><br><span class="line">        <span class="attr">flow:</span></span><br><span class="line">          <span class="attr">nacos:</span></span><br><span class="line">            <span class="attr">server-addr:</span> <span class="number">127.0</span><span class="number">.0</span><span class="number">.1</span><span class="string">:8848</span></span><br><span class="line">            <span class="attr">data-id:</span> <span class="string">$&#123;spring.application.name&#125;-flow-rules</span></span><br><span class="line">            <span class="attr">group-id:</span> <span class="string">SENTINEL_GROUP</span></span><br><span class="line">            <span class="attr">rule-type:</span> <span class="string">flow</span>          <span class="comment"># 可选: flow / degrade / param-flow / system / authority</span></span><br><span class="line">        <span class="attr">degrade:</span></span><br><span class="line">          <span class="attr">nacos:</span></span><br><span class="line">            <span class="attr">server-addr:</span> <span class="number">127.0</span><span class="number">.0</span><span class="number">.1</span><span class="string">:8848</span></span><br><span class="line">            <span class="attr">data-id:</span> <span class="string">$&#123;spring.application.name&#125;-degrade-rules</span></span><br><span class="line">            <span class="attr">group-id:</span> <span class="string">SENTINEL_GROUP</span></span><br><span class="line">            <span class="attr">rule-type:</span> <span class="string">degrade</span></span><br></pre></td></tr></table></figure>
+
+<p>Nacos 中的规则内容（flow）：</p>
+<figure class="highlight json"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line"><span class="punctuation">[</span></span><br><span class="line">  <span class="punctuation">&#123;</span></span><br><span class="line">    <span class="attr">&quot;resource&quot;</span><span class="punctuation">:</span> <span class="string">&quot;createOrder&quot;</span><span class="punctuation">,</span></span><br><span class="line">    <span class="attr">&quot;limitApp&quot;</span><span class="punctuation">:</span> <span class="string">&quot;default&quot;</span><span class="punctuation">,</span></span><br><span class="line">    <span class="attr">&quot;grade&quot;</span><span class="punctuation">:</span> <span class="number">1</span><span class="punctuation">,</span></span><br><span class="line">    <span class="attr">&quot;count&quot;</span><span class="punctuation">:</span> <span class="number">20</span><span class="punctuation">,</span></span><br><span class="line">    <span class="attr">&quot;strategy&quot;</span><span class="punctuation">:</span> <span class="number">0</span><span class="punctuation">,</span></span><br><span class="line">    <span class="attr">&quot;controlBehavior&quot;</span><span class="punctuation">:</span> <span class="number">0</span><span class="punctuation">,</span></span><br><span class="line">    <span class="attr">&quot;clusterMode&quot;</span><span class="punctuation">:</span> <span class="literal"><span class="keyword">false</span></span></span><br><span class="line">  <span class="punctuation">&#125;</span></span><br><span class="line"><span class="punctuation">]</span></span><br></pre></td></tr></table></figure>
+
+<p>degrade 示例：</p>
+<figure class="highlight json"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line"><span class="punctuation">[</span></span><br><span class="line">  <span class="punctuation">&#123;</span></span><br><span class="line">    <span class="attr">&quot;resource&quot;</span><span class="punctuation">:</span> <span class="string">&quot;createOrder&quot;</span><span class="punctuation">,</span></span><br><span class="line">    <span class="attr">&quot;grade&quot;</span><span class="punctuation">:</span> <span class="number">0</span><span class="punctuation">,</span></span><br><span class="line">    <span class="attr">&quot;count&quot;</span><span class="punctuation">:</span> <span class="number">1000</span><span class="punctuation">,</span></span><br><span class="line">    <span class="attr">&quot;slowRatioThreshold&quot;</span><span class="punctuation">:</span> <span class="number">0.6</span><span class="punctuation">,</span></span><br><span class="line">    <span class="attr">&quot;minRequestAmount&quot;</span><span class="punctuation">:</span> <span class="number">5</span><span class="punctuation">,</span></span><br><span class="line">    <span class="attr">&quot;statIntervalMs&quot;</span><span class="punctuation">:</span> <span class="number">10000</span><span class="punctuation">,</span></span><br><span class="line">    <span class="attr">&quot;retryTimeoutMs&quot;</span><span class="punctuation">:</span> <span class="number">5000</span></span><br><span class="line">  <span class="punctuation">&#125;</span></span><br><span class="line"><span class="punctuation">]</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>拉模式 vs 推模式（必考）</strong>：拉模式（客户端定时从 Nacos 拉规则）实现简单但变更有秒级延迟；推模式（控制台&#x2F;管理端写 Nacos → Nacos 推送 → 客户端监听 <code>Listener</code> 加载）实时生效，是生产标准做法。管理端还可以做规则发布审批、灰度（按服务实例分组下发）。</p>
+<h4 id="1-4-7-Sentinel-vs-Hystrix-vs-Resilience4j-对比"><a href="#1-4-7-Sentinel-vs-Hystrix-vs-Resilience4j-对比" class="headerlink" title="1.4.7 Sentinel vs Hystrix vs Resilience4j 对比"></a>1.4.7 Sentinel vs Hystrix vs Resilience4j 对比</h4><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>Sentinel</th>
+<th>Hystrix（已停更）</th>
+<th>Resilience4j</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>限流能力</td>
+<td><strong>最强</strong>：QPS&#x2F;线程、预热、匀速排队、热点、系统自适应</td>
+<td>无独立限流（仅并发限制）</td>
+<td>RateLimiter（令牌桶&#x2F;平滑突发），基于时间窗口</td>
+</tr>
+<tr>
+<td>熔断</td>
+<td>慢调用比例&#x2F;异常比例&#x2F;异常数 + 半开探测</td>
+<td>错误比例 + 线程池隔离</td>
+<td>状态机（closed&#x2F;open&#x2F;half-open）+ 5 种策略（慢调用、错误率、错误数、并发、RT）</td>
+</tr>
+<tr>
+<td>隔离</td>
+<td>线程数信号量式限流</td>
+<td>线程池隔离（默认）&#x2F;信号量</td>
+<td>信号量&#x2F;线程池&#x2F;并发限制</td>
+</tr>
+<tr>
+<td>实时监控</td>
+<td>控制台秒级曲线</td>
+<td>依赖 Dashboard（随项目停更）</td>
+<td>Micrometer 指标（需自建 Grafana）</td>
+</tr>
+<tr>
+<td>动态规则</td>
+<td><strong>控制台 + 多数据源（Nacos&#x2F;Apollo&#x2F;ZK）热更新</strong></td>
+<td>无</td>
+<td>需自行接入外部存储</td>
+</tr>
+<tr>
+<td>降级</td>
+<td>注解 + fallback&#x2F;blockHandler</td>
+<td>HystrixCommand fallback</td>
+<td>@CircuitBreaker fallback</td>
+</tr>
+<tr>
+<td>生态</td>
+<td>与 SCA&#x2F;Feign&#x2F;Gateway 深度整合，国内主流</td>
+<td>已被社区淘汰</td>
+<td>轻量、库式设计，非 Spring Cloud 全家桶绑定</td>
+</tr>
+<tr>
+<td>维护状态</td>
+<td>阿里活跃维护</td>
+<td>Netflix 停更（2020 后）</td>
+<td>活跃（Baeldung 团队）</td>
+</tr>
+</tbody></table>
+<p><strong>选型结论</strong>：Spring Cloud Alibaba 体系无脑 Sentinel（功能最全、控制台最好用、与 Nacos&#x2F;Feign&#x2F;Gateway 原生整合）；纯 Spring Cloud 生态、不想引入阿里系选 Resilience4j；<strong>Hystrix 只在老项目维护中出现，新项目不要选</strong>。</p>
+<hr>
+<h3 id="1-5-API-网关：Spring-Cloud-Gateway"><a href="#1-5-API-网关：Spring-Cloud-Gateway" class="headerlink" title="1.5 API 网关：Spring Cloud Gateway"></a>1.5 API 网关：Spring Cloud Gateway</h3><h4 id="1-5-1-Gateway-架构"><a href="#1-5-1-Gateway-架构" class="headerlink" title="1.5.1 Gateway 架构"></a>1.5.1 Gateway 架构</h4><p>Gateway 基于 <strong>WebFlux（Netty 响应式模型）</strong>，与 Spring MVC（Servlet 阻塞模型）<strong>不能共存</strong>于同一应用——网关模块不要引入 <code>spring-boot-starter-web</code>。请求处理模型：Netty 线程池非阻塞处理，单个线程可同时承载成千上万连接，高并发下优于 Zuul 1.x 的 Servlet 模型。</p>
+<p>三要素：</p>
+<table>
+<thead>
+<tr>
+<th>要素</th>
+<th>说明</th>
+<th>示例</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>Route（路由）</td>
+<td>网关的基本单元：id + uri（目标）+ predicates + filters</td>
+<td><code>user-route → lb://user-service</code></td>
+</tr>
+<tr>
+<td>Predicate（断言）</td>
+<td>匹配条件，满足才走该路由，<strong>满足多个路由时按优先级取第一个</strong></td>
+<td><code>Path=/api/user/**</code></td>
+</tr>
+<tr>
+<td>Filter（过滤器）</td>
+<td>请求&#x2F;响应加工：鉴权、改写、限流、日志</td>
+<td><code>AddRequestHeader</code>、自定义 GlobalFilter</td>
+</tr>
+</tbody></table>
+<p>执行链：<code>GatewayHandlerMapping</code> 按 predicates 找到 Route → 组装 <code>GatewayFilterChain</code>（路由级 filters + GlobalFilter 合并排序，<strong>Order 小的先执行</strong>）→ <code>NettyRoutingFilter</code> 转发到下游（<code>lb://</code> 走 LoadBalancer 选实例）。</p>
+<h4 id="1-5-2-Predicate-工厂"><a href="#1-5-2-Predicate-工厂" class="headerlink" title="1.5.2 Predicate 工厂"></a>1.5.2 Predicate 工厂</h4><figure class="highlight yaml"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br></pre></td><td class="code"><pre><span class="line"><span class="attr">spring:</span></span><br><span class="line">  <span class="attr">cloud:</span></span><br><span class="line">    <span class="attr">gateway:</span></span><br><span class="line">      <span class="attr">routes:</span></span><br><span class="line">        <span class="bullet">-</span> <span class="attr">id:</span> <span class="string">user-route</span></span><br><span class="line">          <span class="attr">uri:</span> <span class="string">lb://user-service</span></span><br><span class="line">          <span class="attr">predicates:</span></span><br><span class="line">            <span class="bullet">-</span> <span class="string">Path=/api/user/**</span>          <span class="comment"># 路径匹配</span></span><br><span class="line">            <span class="bullet">-</span> <span class="string">Method=GET,POST</span>             <span class="comment"># 方法匹配</span></span><br><span class="line">            <span class="bullet">-</span> <span class="string">Header=X-Version,</span> <span class="string">v1</span>        <span class="comment"># Header 存在且值匹配（支持正则）</span></span><br><span class="line">            <span class="bullet">-</span> <span class="string">Cookie=sessionId,</span> <span class="string">abc.*</span>     <span class="comment"># Cookie 匹配</span></span><br><span class="line">            <span class="bullet">-</span> <span class="string">Query=userId,</span> <span class="string">\d+</span>           <span class="comment"># 查询参数匹配</span></span><br><span class="line">            <span class="bullet">-</span> <span class="string">RemoteAddr=10.0.0.0/24</span>      <span class="comment"># 来源 IP（用于内网段放行）</span></span><br><span class="line">            <span class="bullet">-</span> <span class="string">Host=**.example.com</span>         <span class="comment"># 域名匹配</span></span><br><span class="line">            <span class="bullet">-</span> <span class="string">Between=2025-01-01T00:00:00+08:00,2026-01-01T00:00:00+08:00</span>  <span class="comment"># 时间窗</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>权重路由（Weight）</strong>：同一目标配多条路由、不同权重，实现<strong>灰度发布&#x2F;流量比例分发</strong>——把 10% 流量打到新版本服务：</p>
+<figure class="highlight yaml"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line"><span class="bullet">-</span> <span class="attr">id:</span> <span class="string">order-route-v1</span></span><br><span class="line">  <span class="attr">uri:</span> <span class="string">lb://order-service</span></span><br><span class="line">  <span class="attr">predicates:</span></span><br><span class="line">    <span class="bullet">-</span> <span class="string">Path=/api/order/**</span></span><br><span class="line">    <span class="bullet">-</span> <span class="string">Weight=orderGroup,</span> <span class="number">90</span>        <span class="comment"># 90% 流量</span></span><br><span class="line"><span class="bullet">-</span> <span class="attr">id:</span> <span class="string">order-route-v2</span></span><br><span class="line">  <span class="attr">uri:</span> <span class="string">lb://order-service-v2</span>       <span class="comment"># 新版本服务注册名（同一 Nacos 服务，不同元数据）</span></span><br><span class="line">  <span class="attr">predicates:</span></span><br><span class="line">    <span class="bullet">-</span> <span class="string">Path=/api/order/**</span></span><br><span class="line">    <span class="bullet">-</span> <span class="string">Weight=orderGroup,</span> <span class="number">10</span>        <span class="comment"># 10% 流量</span></span><br></pre></td></tr></table></figure>
+
+<h4 id="1-5-3-Filter-工厂"><a href="#1-5-3-Filter-工厂" class="headerlink" title="1.5.3 Filter 工厂"></a>1.5.3 Filter 工厂</h4><p>常用内置过滤器：</p>
+<table>
+<thead>
+<tr>
+<th>Filter 工厂</th>
+<th>作用</th>
+<th>示例</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>AddRequestHeader</code> &#x2F; <code>AddRequestParameter</code></td>
+<td>给下游追加 Header&#x2F;参数</td>
+<td><code>AddRequestHeader=X-From, gateway</code></td>
+</tr>
+<tr>
+<td><code>RemoveRequestHeader</code> &#x2F; <code>RemoveResponseHeader</code></td>
+<td>剥离敏感 Header</td>
+<td><code>RemoveResponseHeader=Set-Cookie</code></td>
+</tr>
+<tr>
+<td><code>RewritePath</code></td>
+<td>路径改写</td>
+<td><code>RewritePath=/api/(?&lt;seg&gt;.*), /$\&#123;seg&#125;</code>（去掉 &#x2F;api 前缀）</td>
+</tr>
+<tr>
+<td><code>StripPrefix</code></td>
+<td>去掉路径前 N 段</td>
+<td><code>StripPrefix=1</code></td>
+</tr>
+<tr>
+<td><code>Retry</code></td>
+<td>转发重试（幂等接口才用）</td>
+<td><code>Retry=retries: 2, statuses: 503</code></td>
+</tr>
+<tr>
+<td><code>RequestRateLimiter</code></td>
+<td><strong>Redis 令牌桶限流</strong>（见下）</td>
+<td><code>redis-rate-limiter.replenishRate=10</code></td>
+</tr>
+<tr>
+<td><code>CircuitBreaker</code></td>
+<td>整合 Resilience4j 熔断，fallback 跳转到降级接口</td>
+<td><code>fallbackUri: forward:/fallback/order</code></td>
+</tr>
+</tbody></table>
+<p><strong>RequestRateLimiter 完整示例</strong>（依赖 <code>spring-boot-starter-data-redis-reactive</code>）：</p>
+<figure class="highlight yaml"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br></pre></td><td class="code"><pre><span class="line"><span class="attr">spring:</span></span><br><span class="line">  <span class="attr">data:</span></span><br><span class="line">    <span class="attr">redis:</span></span><br><span class="line">      <span class="attr">host:</span> <span class="number">127.0</span><span class="number">.0</span><span class="number">.1</span></span><br><span class="line">      <span class="attr">port:</span> <span class="number">6379</span></span><br><span class="line">  <span class="attr">cloud:</span></span><br><span class="line">    <span class="attr">gateway:</span></span><br><span class="line">      <span class="attr">routes:</span></span><br><span class="line">        <span class="bullet">-</span> <span class="attr">id:</span> <span class="string">order-route</span></span><br><span class="line">          <span class="attr">uri:</span> <span class="string">lb://order-service</span></span><br><span class="line">          <span class="attr">predicates:</span></span><br><span class="line">            <span class="bullet">-</span> <span class="string">Path=/api/order/**</span></span><br><span class="line">          <span class="attr">filters:</span></span><br><span class="line">            <span class="bullet">-</span> <span class="attr">name:</span> <span class="string">RequestRateLimiter</span></span><br><span class="line">              <span class="attr">args:</span></span><br><span class="line">                <span class="attr">redis-rate-limiter.replenishRate:</span> <span class="number">10</span>    <span class="comment"># 每秒填充 10 个令牌（平均速率）</span></span><br><span class="line">                <span class="attr">redis-rate-limiter.burstCapacity:</span> <span class="number">20</span>    <span class="comment"># 桶容量（允许突发 20）</span></span><br><span class="line">                <span class="attr">redis-rate-limiter.requestedTokens:</span> <span class="number">1</span>   <span class="comment"># 每次请求消耗 1 个令牌</span></span><br><span class="line">                <span class="attr">key-resolver:</span> <span class="string">&quot;#&#123;@ipKeyResolver&#125;&quot;</span>       <span class="comment"># 限流维度：IP/用户/接口</span></span><br></pre></td></tr></table></figure>
+
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">@Configuration</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">RateLimitConfig</span> &#123;</span><br><span class="line"></span><br><span class="line">    <span class="meta">@Bean</span></span><br><span class="line">    <span class="keyword">public</span> KeyResolver <span class="title function_">ipKeyResolver</span><span class="params">()</span> &#123;</span><br><span class="line">        <span class="keyword">return</span> exchange -&gt; &#123;</span><br><span class="line">            <span class="type">String</span> <span class="variable">ip</span> <span class="operator">=</span> exchange.getRequest().getRemoteAddress().getAddress().getHostAddress();</span><br><span class="line">            <span class="keyword">return</span> Mono.just(ip);</span><br><span class="line">        &#125;;</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>原理：基于 <strong>Redis + Lua 令牌桶</strong>（原子脚本，<code>org.springframework.cloud.gateway.filter.ratelimit.RedisRateLimiter</code>），令牌按 <code>replenishRate</code> 速率补充，桶容量 <code>burstCapacity</code> 决定突发上限，Lua 脚本在 Redis 侧原子执行，多实例网关共享限流状态（区别于单机内存限流）。</p>
+<h4 id="1-5-4-自定义-GatewayFilter-与-GlobalFilter"><a href="#1-5-4-自定义-GatewayFilter-与-GlobalFilter" class="headerlink" title="1.5.4 自定义 GatewayFilter 与 GlobalFilter"></a>1.5.4 自定义 GatewayFilter 与 GlobalFilter</h4><p><strong>GlobalFilter</strong>：对所有路由生效，最适合做统一鉴权、灰度透传、日志。实现 <code>GlobalFilter</code> + <code>Ordered</code>（<code>getOrder()</code> 越小越先执行，负数优先于内置过滤器）：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br></pre></td><td class="code"><pre><span class="line"><span class="meta">@Component</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">AuthGlobalFilter</span> <span class="keyword">implements</span> <span class="title class_">GlobalFilter</span>, Ordered &#123;</span><br><span class="line"></span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">static</span> <span class="keyword">final</span> String[] WHITE_LIST = &#123;<span class="string">&quot;/api/auth/login&quot;</span>, <span class="string">&quot;/api/auth/captcha&quot;</span>&#125;;</span><br><span class="line"></span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">public</span> Mono&lt;Void&gt; <span class="title function_">filter</span><span class="params">(ServerWebExchange exchange, GatewayFilterChain chain)</span> &#123;</span><br><span class="line">        <span class="type">String</span> <span class="variable">path</span> <span class="operator">=</span> exchange.getRequest().getURI().getPath();</span><br><span class="line">        <span class="keyword">if</span> (Arrays.asList(WHITE_LIST).contains(path)) &#123;</span><br><span class="line">            <span class="keyword">return</span> chain.filter(exchange);          <span class="comment">// 白名单直接放行</span></span><br><span class="line">        &#125;</span><br><span class="line">        <span class="type">String</span> <span class="variable">token</span> <span class="operator">=</span> exchange.getRequest().getHeaders().getFirst(<span class="string">&quot;Authorization&quot;</span>);</span><br><span class="line">        <span class="keyword">if</span> (token == <span class="literal">null</span> || !token.startsWith(<span class="string">&quot;Bearer &quot;</span>)) &#123;</span><br><span class="line">            exchange.getResponse().setStatusCode(HttpStatus.UNAUTHORIZED);</span><br><span class="line">            <span class="keyword">return</span> exchange.getResponse().setComplete();   <span class="comment">// 返回 401</span></span><br><span class="line">        &#125;</span><br><span class="line">        <span class="type">String</span> <span class="variable">userId</span> <span class="operator">=</span> parseUserId(token);                 <span class="comment">// JWT 解析出用户信息</span></span><br><span class="line">        <span class="type">ServerHttpRequest</span> <span class="variable">mutated</span> <span class="operator">=</span> exchange.getRequest().mutate()</span><br><span class="line">                .header(<span class="string">&quot;X-User-Id&quot;</span>, userId)                <span class="comment">// 透传给下游服务</span></span><br><span class="line">                .build();</span><br><span class="line">        <span class="keyword">return</span> chain.filter(exchange.mutate().request(mutated).build());</span><br><span class="line">    &#125;</span><br><span class="line"></span><br><span class="line">    <span class="keyword">private</span> String <span class="title function_">parseUserId</span><span class="params">(String token)</span> &#123;</span><br><span class="line">        <span class="comment">// JWT 验签 + 解析（jjwt 等库）</span></span><br><span class="line">        <span class="keyword">return</span> JwtUtil.parseUserId(token);</span><br><span class="line">    &#125;</span><br><span class="line"></span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">public</span> <span class="type">int</span> <span class="title function_">getOrder</span><span class="params">()</span> &#123;</span><br><span class="line">        <span class="keyword">return</span> -<span class="number">100</span>;    <span class="comment">// 最先执行</span></span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><strong>注意</strong>：网关鉴权时下游服务<strong>不要重复校验</strong>（要么信任网关注入的 <code>X-User-Id</code>，要么内部网关间加签名），避免重复开销和验签密钥四处扩散。</p>
+<p><strong>GatewayFilter（路由级）</strong>：实现 <code>GatewayFilterFactory</code> 或继承 <code>AbstractGatewayFilterFactory</code>，可携带配置，只对绑定的路由生效（常用于某条路由的签名校验、限流自定义）。</p>
+<h4 id="1-5-5-Gateway-高可用部署"><a href="#1-5-5-Gateway-高可用部署" class="headerlink" title="1.5.5 Gateway 高可用部署"></a>1.5.5 Gateway 高可用部署</h4><p>网关是无状态应用，高可用 &#x3D; <strong>多实例 + 前置负载</strong>：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br></pre></td><td class="code"><pre><span class="line">                      ┌──────────────────────────┐</span><br><span class="line">用户 ──DNS──► Nginx/keepalived (VIP: 10.0.0.10)</span><br><span class="line">                      │      upstream gateway &#123;</span><br><span class="line">                      │        server 10.0.1.1:8080;</span><br><span class="line">                      │        server 10.0.1.2:8080;</span><br><span class="line">                      │        server 10.0.1.3:8080;</span><br><span class="line">                      │      &#125;</span><br><span class="line">                      └──────────────────────────┘</span><br><span class="line">                                 │</span><br><span class="line">                ┌────────────────┼────────────────┐</span><br><span class="line">             gateway-1        gateway-2        gateway-3</span><br><span class="line">                │                │                │</span><br><span class="line">                └──────lb://─────┼────────────────┘</span><br><span class="line">                                 │</span><br><span class="line">                        Nacos(注册中心) / 下游服务</span><br></pre></td></tr></table></figure>
+
+<ul>
+<li><strong>keepalived</strong> 提供 VIP 漂移：主 Nginx 挂了 VIP 自动切到备机；</li>
+<li>Nginx <code>upstream</code> 配置 <code>keepalive 32</code> 开启长连接，<code>proxy_http_version 1.1</code>；</li>
+<li>网关实例注册到 Nacos 但通常<strong>只被 Nginx 访问</strong>，Nginx 按权重分发；网关内部再通过 <code>lb://</code> 服务发现下游；</li>
+<li>多机房部署：每个机房一组网关 + 本机房 Nginx，配合 DNS 就近解析。</li>
+</ul>
+<h4 id="1-5-6-Gateway-vs-Zuul-vs-Kong-对比"><a href="#1-5-6-Gateway-vs-Zuul-vs-Kong-对比" class="headerlink" title="1.5.6 Gateway vs Zuul vs Kong 对比"></a>1.5.6 Gateway vs Zuul vs Kong 对比</h4><table>
+<thead>
+<tr>
+<th>维度</th>
+<th>Spring Cloud Gateway</th>
+<th>Zuul 1.x &#x2F; 2.x</th>
+<th>Kong</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>底层模型</td>
+<td>WebFlux + Netty 响应式非阻塞</td>
+<td>Zuul1：Servlet 阻塞；Zuul2：Netty 异步</td>
+<td>OpenResty（Nginx + Lua）</td>
+</tr>
+<tr>
+<td>性能</td>
+<td>高（非阻塞，远超 Zuul1）</td>
+<td>Zuul1 低（线程模型）；Zuul2 高但落地少</td>
+<td>最高（Nginx 内核，C 语言）</td>
+</tr>
+<tr>
+<td>扩展方式</td>
+<td>Java（Filter&#x2F;GlobalFilter）</td>
+<td>Java（Filter）</td>
+<td>Lua 插件（官方插件市场丰富）</td>
+</tr>
+<tr>
+<td>限流</td>
+<td>RequestRateLimiter（Redis 令牌桶）</td>
+<td>无原生</td>
+<td>内置限流插件</td>
+</tr>
+<tr>
+<td>服务发现</td>
+<td>与 Nacos&#x2F;Eureka 原生整合</td>
+<td>依赖 Ribbon（已停）</td>
+<td>需通过 consul&#x2F;服务发现插件</td>
+</tr>
+<tr>
+<td>配置管理</td>
+<td>Nacos 配置中心热更新</td>
+<td>配置中心</td>
+<td>Admin API + 控制台（Kong Manager）</td>
+</tr>
+<tr>
+<td>生态绑定</td>
+<td>Spring 全家桶强绑定</td>
+<td>已停更</td>
+<td>语言无关、云原生（K8s Ingress 兼容）</td>
+</tr>
+<tr>
+<td>适用场景</td>
+<td><strong>Java 微服务体系默认选择</strong></td>
+<td>老项目</td>
+<td>高性能网关、多语言团队、K8s 场景</td>
+</tr>
+</tbody></table>
+<p><strong>选型结论</strong>：Spring Cloud 技术栈选 Gateway（版本 4.x 已全面成熟）；非 Java 生态或需要极致性能与丰富插件选 Kong（K8s 里常配 Kong Ingress）。</p>
+<hr>
 
       
     </div>
@@ -5663,14 +5588,14 @@
       <i class="fa fa-chart-line"></i>
     </span>
       <span>Word count total: </span>
-    <span title="Word count total">365k</span>
+    <span title="Word count total">366k</span>
   </span>
   <span class="post-meta-item">
     <span class="post-meta-item-icon">
       <i class="fa fa-coffee"></i>
     </span>
       <span>Reading time total &asymp;</span>
-    <span title="Reading time total">22:08</span>
+    <span title="Reading time total">22:09</span>
   </span>
 </div>
   <div class="powered-by">Powered by <span class="exturl" data-url="aHR0cHM6Ly9oZXhvLmlv">Hexo</span> & <span class="exturl" data-url="aHR0cHM6Ly90aGVtZS1uZXh0LmpzLm9yZw==">NexT.Gemini</span>

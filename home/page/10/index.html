@@ -807,14 +807,14 @@
         <i class="far fa-file-word"></i>
       </span>
       <span class="post-meta-item-text">Word count in article: </span>
-      <span>8.5k</span>
+      <span>8.9k</span>
     </span>
     <span class="post-meta-item" title="Reading time">
       <span class="post-meta-item-icon">
         <i class="far fa-clock"></i>
       </span>
       <span class="post-meta-item-text">Reading time &asymp;</span>
-      <span>31 mins.</span>
+      <span>32 mins.</span>
     </span>
 </div>
 
@@ -2413,7 +2413,42 @@
 <td align="left">定位“几点开始崩”</td>
 </tr>
 </tbody></table>
-<h3 id="6-2-生产实践案例：接口大量-5xx，定位问题接口"><a href="#6-2-生产实践案例：接口大量-5xx，定位问题接口" class="headerlink" title="6.2 生产实践案例：接口大量 5xx，定位问题接口"></a>6.2 生产实践案例：接口大量 5xx，定位问题接口</h3><p><strong>场景</strong>：API 接口出现大量 5xx 错误，需要快速定位问题接口。</p>
+<h3 id="6-2-查「非指定用户名」的日志（两级过滤-定位文件）"><a href="#6-2-查「非指定用户名」的日志（两级过滤-定位文件）" class="headerlink" title="6.2 查「非指定用户名」的日志（两级过滤 + 定位文件）"></a>6.2 查「非指定用户名」的日志（两级过滤 + 定位文件）</h3><p>日志里常同时存在 <code>user_name=</code> 与 <code>username=</code> 两种写法，只想看前者、并把 <code>username=bob</code> 这类行排除时，用两级过滤。</p>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 1) 全量扫（含轮转的 .gz，一次看完）</span></span><br><span class="line"><span class="built_in">cd</span> /opt/cloud/logs/服务名/ &amp;&amp; zcat -f business*.<span class="built_in">log</span>* 2&gt;/dev/null \</span><br><span class="line">  | grep <span class="string">&quot;user_name&quot;</span> | grep -v <span class="string">&quot;username&quot;</span></span><br></pre></td></tr></table></figure>
+
+<ul>
+<li><code>zcat -f</code>：明文和 <code>.gz</code> 一起读；<code>-f</code> 让 zcat 遇到非压缩文件时直接原样输出，不用分两次；</li>
+<li>两个 grep 是「先命中、再排除」：留下含 <code>user_name</code> 但不含 <code>username</code> 的行。</li>
+</ul>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 2) 定位到具体是哪个文件命中（输出加文件名前缀）</span></span><br><span class="line"><span class="built_in">cd</span> /opt/cloud/logs/服务名/ &amp;&amp; <span class="keyword">for</span> f <span class="keyword">in</span> business*.<span class="built_in">log</span> business*.log.gz; <span class="keyword">do</span></span><br><span class="line">  zcat -f <span class="string">&quot;<span class="variable">$f</span>&quot;</span> 2&gt;/dev/null | grep -v <span class="string">&quot;username&quot;</span> | grep <span class="string">&quot;user_name&quot;</span> | sed <span class="string">&quot;s|^|<span class="variable">$f</span>: |&quot;</span></span><br><span class="line"><span class="keyword">done</span></span><br></pre></td></tr></table></figure>
+
+<blockquote>
+<p>**别在这里用 <code>grep -H</code>**：输入来自管道时，<code>-H</code> 只会打出 <code>(standard input):</code>，再拼上文件名就变成 <code>文件: (standard input):行</code> 的双前缀。要文件名就用上面的 <code>sed</code> 前缀，或者用下面的 <code>zgrep -H</code>。</p>
+</blockquote>
+<figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 3) 更短的等效写法：zgrep 自己会解压 .gz</span></span><br><span class="line"><span class="keyword">for</span> f <span class="keyword">in</span> business*.<span class="built_in">log</span> business*.log.gz; <span class="keyword">do</span></span><br><span class="line">  zgrep -H <span class="string">&quot;user_name&quot;</span> <span class="string">&quot;<span class="variable">$f</span>&quot;</span> 2&gt;/dev/null | grep -v username</span><br><span class="line"><span class="keyword">done</span></span><br></pre></td></tr></table></figure>
+
+<p><strong>三个坑</strong></p>
+<table>
+<thead>
+<tr>
+<th>坑</th>
+<th>说明</th>
+</tr>
+</thead>
+<tbody><tr>
+<td><code>business*.log*</code> 重复命中</td>
+<td>轮转时常同时存在 <code>business.log</code> 与 <code>business.log.gz</code>，同一行会出现两次；先 <code>ls business*.log*</code> 确认</td>
+</tr>
+<tr>
+<td>JSON 日志</td>
+<td><code>grep &#39;&quot;user_name&quot;:&quot;alice&quot;&#39;</code> 比 <code>grep user_name</code> 准；<code>-w</code> 只解决词边界，不解决字段边界</td>
+</tr>
+<tr>
+<td>行号</td>
+<td>想看行号在 <code>zcat</code> 后加 <code>grep -n</code>；gz 文件的行号是<strong>解压后</strong>的行号，别拿它去 <code>sed -n &#39;Np&#39;</code> 原文</td>
+</tr>
+</tbody></table>
+<h3 id="6-3-生产实践案例：接口大量-5xx，定位问题接口"><a href="#6-3-生产实践案例：接口大量-5xx，定位问题接口" class="headerlink" title="6.3 生产实践案例：接口大量 5xx，定位问题接口"></a>6.3 生产实践案例：接口大量 5xx，定位问题接口</h3><p><strong>场景</strong>：API 接口出现大量 5xx 错误，需要快速定位问题接口。</p>
 <figure class="highlight bash"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment"># 1. 统计 500 错误最多的接口（黄金管道）</span></span><br><span class="line">grep <span class="string">&quot; 500 &quot;</span> /var/log/nginx/access.log | awk <span class="string">&#x27;&#123;print $7&#125;&#x27;</span> | <span class="built_in">sort</span> | <span class="built_in">uniq</span> -c | <span class="built_in">sort</span> -rn | <span class="built_in">head</span> -10</span><br><span class="line"><span class="comment"># 输出：</span></span><br><span class="line"><span class="comment">#   1523 /api/v1/orders</span></span><br><span class="line"><span class="comment">#    456 /api/v1/users</span></span><br><span class="line"><span class="comment">#    123 /api/v1/products</span></span><br><span class="line"></span><br><span class="line"><span class="comment"># 2. 按状态码统计总体分布</span></span><br><span class="line">awk <span class="string">&#x27;&#123;print $9&#125;&#x27;</span> /var/log/nginx/access.log | <span class="built_in">sort</span> | <span class="built_in">uniq</span> -c | <span class="built_in">sort</span> -rn</span><br><span class="line"></span><br><span class="line"><span class="comment"># 3. 分析慢请求（假设 $NF 为响应时间）</span></span><br><span class="line">awk <span class="string">&#x27;$NF &gt; 3 &#123;print $0&#125;&#x27;</span> /var/log/nginx/access.log | <span class="built_in">head</span> -20</span><br><span class="line"></span><br><span class="line"><span class="comment"># 4. 按小时统计 500 的时间分布</span></span><br><span class="line">grep <span class="string">&quot; 500 &quot;</span> /var/log/nginx/access.log | awk <span class="string">&#x27;&#123;print $4&#125;&#x27;</span> | <span class="built_in">cut</span> -d: -f2 | <span class="built_in">sort</span> | <span class="built_in">uniq</span> -c</span><br><span class="line"></span><br><span class="line"><span class="comment"># 5. 结合应用日志看异常栈</span></span><br><span class="line">grep -n -A 20 <span class="string">&quot;ERROR&quot;</span> /var/log/app/order-service.log | <span class="built_in">head</span> -100</span><br></pre></td></tr></table></figure>
 
 <p><strong>处理结果</strong>：定位到 <code>/api/v1/orders</code> 接口因数据库慢查询导致超时，优化索引后 5xx 下降为 0。</p>
@@ -3151,14 +3186,14 @@
       <i class="fa fa-chart-line"></i>
     </span>
       <span>Word count total: </span>
-    <span title="Word count total">365k</span>
+    <span title="Word count total">366k</span>
   </span>
   <span class="post-meta-item">
     <span class="post-meta-item-icon">
       <i class="fa fa-coffee"></i>
     </span>
       <span>Reading time total &asymp;</span>
-    <span title="Reading time total">22:08</span>
+    <span title="Reading time total">22:09</span>
   </span>
 </div>
   <div class="powered-by">Powered by <span class="exturl" data-url="aHR0cHM6Ly9oZXhvLmlv">Hexo</span> & <span class="exturl" data-url="aHR0cHM6Ly90aGVtZS1uZXh0LmpzLm9yZw==">NexT.Gemini</span>
