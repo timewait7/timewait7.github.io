@@ -262,535 +262,6 @@
   
 
   <article itemscope itemtype="http://schema.org/Article" class="post-content" lang="">
-    <link itemprop="mainEntityOfPage" href="http://timewait7.github.io/post/netty-2025.html">
-
-    <span hidden itemprop="author" itemscope itemtype="http://schema.org/Person">
-      <meta itemprop="image" content="/images/avatar.gif">
-      <meta itemprop="name" content="">
-    </span>
-
-    <span hidden itemprop="publisher" itemscope itemtype="http://schema.org/Organization">
-      <meta itemprop="name" content="知行栈">
-      <meta itemprop="description" content="">
-    </span>
-
-    <span hidden itemprop="post" itemscope itemtype="http://schema.org/CreativeWork">
-      <meta itemprop="name" content=" | 知行栈">
-      <meta itemprop="description" content="">
-    </span>
-      <header class="post-header">
-        <h2 class="post-title" itemprop="name headline">
-          <a href="/post/netty-2025.html" class="post-title-link" itemprop="url">Netty 内核与实战</a>
-        </h2>
-
-        <div class="post-meta-container">
-          <div class="post-meta">
-    <span class="post-meta-item">
-      <span class="post-meta-item-icon">
-        <i class="far fa-calendar"></i>
-      </span>
-      <span class="post-meta-item-text">Posted on</span>
-
-      <time title="Created: 2026-12-06 13:00:00" itemprop="dateCreated datePublished" datetime="2026-12-06T13:00:00+08:00">2026-12-06</time>
-    </span>
-    <span class="post-meta-item">
-      <span class="post-meta-item-icon">
-        <i class="far fa-folder"></i>
-      </span>
-      <span class="post-meta-item-text">In</span>
-        <span itemprop="about" itemscope itemtype="http://schema.org/Thing">
-          <a href="/categories/%E7%BD%91%E7%BB%9C%E4%B8%8E-IO/" itemprop="url" rel="index"><span itemprop="name">网络与 IO</span></a>
-        </span>
-    </span>
-
-  
-    <span class="post-meta-break"></span>
-    <span class="post-meta-item" title="Word count in article">
-      <span class="post-meta-item-icon">
-        <i class="far fa-file-word"></i>
-      </span>
-      <span class="post-meta-item-text">Word count in article: </span>
-      <span>7.9k</span>
-    </span>
-    <span class="post-meta-item" title="Reading time">
-      <span class="post-meta-item-icon">
-        <i class="far fa-clock"></i>
-      </span>
-      <span class="post-meta-item-text">Reading time &asymp;</span>
-      <span>29 mins.</span>
-    </span>
-</div>
-
-        </div>
-      </header>
-
-    
-    
-    
-    <div class="post-body" itemprop="articleBody">
-          <h2 id="1-Netty-内核"><a href="#1-Netty-内核" class="headerlink" title="1. Netty 内核"></a>1. Netty 内核</h2><h3 id="1-1-ChannelPipeline-与-ChannelHandler"><a href="#1-1-ChannelPipeline-与-ChannelHandler" class="headerlink" title="1.1 ChannelPipeline 与 ChannelHandler"></a>1.1 ChannelPipeline 与 ChannelHandler</h3><blockquote>
-<p><strong>面试官想问什么</strong>：pipeline 是什么数据结构？入站和出站事件分别怎么传播？为什么 handler 要区分 inbound&#x2F;outbound？ChannelHandlerContext 存在的意义？SimpleChannelInboundHandler 和 ChannelInboundHandlerAdapter 的区别？消息到底谁负责释放？</p>
-</blockquote>
-<h4 id="1-1-1-Pipeline-的双向链表结构"><a href="#1-1-1-Pipeline-的双向链表结构" class="headerlink" title="1.1.1 Pipeline 的双向链表结构"></a>1.1.1 Pipeline 的双向链表结构</h4><p>每个 Channel 创建时（甚至在注册前）就附带一个 pipeline，<code>DefaultChannelPipeline</code> 内部是一个<strong>双向链表</strong>，固定有两个节点：</p>
-<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">head &lt;─&gt; handler1 &lt;─&gt; handler2 &lt;─&gt; ... &lt;─&gt; tail</span><br><span class="line">(入站起点)      (handler 按 addLast 顺序)      (出站起点/入站终点)</span><br></pre></td></tr></table></figure>
-
-<p><code>head</code>（HeadContext）和 <code>tail</code>（TailContext）都是框架内置的，不可移除。用户 handler 通过 <code>pipeline.addLast/addFirst/addBefore/addAfter</code> 插入。示例：</p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">ch.pipeline().addLast(<span class="string">&quot;frameDecoder&quot;</span>, <span class="keyword">new</span> <span class="title class_">LengthFieldBasedFrameDecoder</span>(<span class="number">1024</span>, <span class="number">0</span>, <span class="number">4</span>, <span class="number">0</span>, <span class="number">4</span>))  <span class="comment">// in</span></span><br><span class="line">             .addLast(<span class="string">&quot;messageDecoder&quot;</span>, <span class="keyword">new</span> <span class="title class_">MessageDecoder</span>())                              <span class="comment">// in</span></span><br><span class="line">             .addLast(<span class="string">&quot;businessHandler&quot;</span>, <span class="keyword">new</span> <span class="title class_">BusinessHandler</span>())                            <span class="comment">// in + out</span></span><br><span class="line">             .addLast(<span class="string">&quot;messageEncoder&quot;</span>, <span class="keyword">new</span> <span class="title class_">MessageEncoder</span>());                             <span class="comment">// out</span></span><br></pre></td></tr></table></figure>
-
-<p>链表顺序就是<strong>处理顺序</strong>。数据从网络进来后，按从 head 到 tail 的方向依次经过每个 handler；写出的数据从 tail 方向往 head 走。顺序错了，编解码就会乱——比如编码器放在业务 handler 前面（靠近 head），出站数据就走不到它。</p>
-<h4 id="1-1-2-Inbound-vs-Outbound-事件传播方向"><a href="#1-1-2-Inbound-vs-Outbound-事件传播方向" class="headerlink" title="1.1.2 Inbound vs Outbound 事件传播方向"></a>1.1.2 Inbound vs Outbound 事件传播方向</h4><table>
-<thead>
-<tr>
-<th>类型</th>
-<th>事件（方法名）</th>
-<th>传播方向</th>
-<th>触发时机</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>入站</td>
-<td><code>channelRegistered</code> &#x2F; <code>channelUnregistered</code></td>
-<td>head → tail</td>
-<td>注册&#x2F;注销</td>
-</tr>
-<tr>
-<td>入站</td>
-<td><code>channelActive</code> &#x2F; <code>channelInactive</code></td>
-<td>head → tail</td>
-<td>连接建立&#x2F;断开</td>
-</tr>
-<tr>
-<td>入站</td>
-<td><code>channelRead</code> &#x2F; <code>channelReadComplete</code></td>
-<td>head → tail</td>
-<td>读到了数据 &#x2F; 一轮读完成</td>
-</tr>
-<tr>
-<td>入站</td>
-<td><code>userEventTriggered</code></td>
-<td>head → tail</td>
-<td>用户自定义事件（心跳 IdleStateEvent）</td>
-</tr>
-<tr>
-<td>入站</td>
-<td><code>exceptionCaught</code></td>
-<td>head → tail</td>
-<td>异常传播</td>
-</tr>
-<tr>
-<td>出站</td>
-<td><code>bind</code> &#x2F; <code>connect</code> &#x2F; <code>close</code> &#x2F; <code>deregister</code></td>
-<td>tail → head</td>
-<td>绑定&#x2F;连接&#x2F;关闭</td>
-</tr>
-<tr>
-<td>出站</td>
-<td><code>write</code> &#x2F; <code>flush</code></td>
-<td>tail → head</td>
-<td>写数据 &#x2F; 刷数据</td>
-</tr>
-<tr>
-<td>出站</td>
-<td><code>read</code></td>
-<td>tail → head</td>
-<td>请求读数据</td>
-</tr>
-</tbody></table>
-<p>一个 handler 可以同时实现 <code>ChannelInboundHandler</code> 和 <code>ChannelOutboundHandler</code>（比如 <code>ChannelDuplexHandler</code>），负责双向转发。</p>
-<p><strong>读数据的传播（入站）</strong>：</p>
-<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">NioSocketChannel 读到字节</span><br><span class="line">  → headContext.channelRead()               // 内部就是往下游 fire</span><br><span class="line">      → frameDecoder.channelRead()          // 拆帧 → 转发拆好的消息</span><br><span class="line">          → messageDecoder.channelRead()    // 字节转业务对象 → 转发</span><br><span class="line">              → businessHandler.channelRead()  // 业务处理, 消费消息</span><br><span class="line">                  → tailContext.channelRead()  // 终点: 释放消息(引用计数-1)</span><br></pre></td></tr></table></figure>
-
-<p><strong>写数据的传播（出站）</strong>：业务 handler 里调 <code>ctx.writeAndFlush(msg)</code>，从<strong>当前 handler 的位置</strong>向 head 方向找最近的出站 handler 执行：</p>
-<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">businessHandler.writeAndFlush(msg)   // 从 businessHandler 的 ctx 发起</span><br><span class="line">  → messageEncoder.write()           // 出站方向第一个 Outbound handler</span><br><span class="line">      → headContext.write()          // 写入 socket(落到内核发送缓冲)</span><br></pre></td></tr></table></figure>
-
-<p>注意区分 <code>ctx.writeAndFlush()</code>（从当前 handler 向前找）和 <code>channel.writeAndFlush()</code>（从 tail 开始找）——两者传播的起点不同。</p>
-<h4 id="1-1-3-ChannelHandlerContext-的作用（fireXXX-方法链）"><a href="#1-1-3-ChannelHandlerContext-的作用（fireXXX-方法链）" class="headerlink" title="1.1.3 ChannelHandlerContext 的作用（fireXXX 方法链）"></a>1.1.3 ChannelHandlerContext 的作用（fireXXX 方法链）</h4><p>每个 handler 被加入 pipeline 时，Netty 会为它创建一个 <code>ChannelHandlerContext</code>（默认实现 <code>DefaultChannelHandlerContext</code>），它是<strong>链表节点本身</strong>，同时持有：</p>
-<ul>
-<li><code>channel</code>：所属 Channel 的引用（<code>ctx.channel()</code> 等价 <code>channel</code>）</li>
-<li><code>pipeline</code>：所属 pipeline</li>
-<li><code>executor</code>：绑定该 channel 的 EventLoop（<code>ctx.executor()</code>）</li>
-<li>前驱&#x2F;后继节点的引用：链表结构</li>
-<li>当前 handler</li>
-</ul>
-<p><strong>Context 是所有事件传播的执行者</strong>。<code>ctx.fireChannelRead(msg)</code> 内部逻辑是：找到当前节点在链表中的后继节点，调用它的 <code>channelRead</code>。每个 <code>fireXXX</code> 方法对应一条传播链：</p>
-<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">fireChannelRead      → 下一个节点.channelRead()</span><br><span class="line">fireUserEventTriggered → 下一个节点.userEventTriggered()</span><br><span class="line">fireExceptionCaught  → 下一个节点.exceptionCaught()</span><br><span class="line">writeAndFlush        → 向前找最近的 Outbound handler</span><br></pre></td></tr></table></figure>
-
-<p>所以 handler 里”处理完继续传播”必须显式调用 <code>ctx.fireXXX</code>，不调用链就断了。惯例是：</p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">channelRead</span><span class="params">(ChannelHandlerContext ctx, Object msg)</span> <span class="keyword">throws</span> Exception &#123;</span><br><span class="line">    <span class="comment">// 1. 处理 msg</span></span><br><span class="line">    <span class="comment">// 2. 决定是否继续传播</span></span><br><span class="line">    ctx.fireChannelRead(msg);       <span class="comment">// 传给下一个 handler</span></span><br><span class="line">    <span class="comment">// 注意: 不调用则消息在这里被&quot;吞掉&quot;, 若 msg 是引用计数对象必须自己 release</span></span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<p><strong>为什么用 Context 而不是直接用 handler 引用？</strong> 三个原因：</p>
-<ol>
-<li>handler 是被<strong>共享</strong>的（加 <code>@Sharable</code> 注解的 handler 可被多个 channel 复用），一个 handler 实例在不同 channel 里有不同的 Context，状态必须放 Context 而不是 handler 字段；</li>
-<li>Context 持有 EventLoop 引用，可以拿到 <code>ctx.executor()</code> 做线程切换（比如 <code>ctx.executor().execute(...)</code>、<code>ctx.executor().schedule(...)</code>）；</li>
-<li>传播的”下一个节点是谁”由链表决定，Context 封装了链表导航逻辑，让 handler 只关心业务。</li>
-</ol>
-<h4 id="1-1-4-入站-出站事件的完整传播流程"><a href="#1-1-4-入站-出站事件的完整传播流程" class="headerlink" title="1.1.4 入站&#x2F;出站事件的完整传播流程"></a>1.1.4 入站&#x2F;出站事件的完整传播流程</h4><p>用一个真实场景串起来：客户端发来 200 字节数据，服务端 pipeline 为 <code>frameDecoder → messageDecoder → businessHandler → messageEncoder</code>。</p>
-<p><strong>入站全流程</strong>：</p>
-<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line">1. NioSocketChannel 内核缓冲区就绪 → NioEventLoop 的 selector 报告 OP_READ</span><br><span class="line">2. NioByteUnsafe.read():</span><br><span class="line">     a. allocHandle.allocate()  池化分配 ByteBuf(自适应, 初始 1024 字节)</span><br><span class="line">     b. doReadBytes()           read 系统调用, 读进 ByteBuf</span><br><span class="line">     c. pipeline.fireChannelRead(byteBuf)   ← 进入 pipeline</span><br><span class="line">3. frameDecoder.channelRead():  累计缓冲 + 按长度字段拆出完整帧</span><br><span class="line">4. messageDecoder.channelRead(): 字节流 → 业务对象</span><br><span class="line">5. businessHandler.channelRead(): 处理业务, 调用 ctx.writeAndFlush(响应)</span><br><span class="line">6. tailContext.channelRead():    消息已消费, ReferenceCountUtil.release() 释放</span><br><span class="line">7. 一轮读完 → fireChannelReadComplete()</span><br></pre></td></tr></table></figure>
-
-<p><strong>出站全流程</strong>（承接第 5 步）：</p>
-<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">5&#x27;. businessHandler 调 ctx.writeAndFlush(response)</span><br><span class="line">6&#x27;. 出站从 businessHandler 的 ctx 向 head 方向传播</span><br><span class="line">7&#x27;. messageEncoder.write(): 业务对象 → 字节(拼长度字段), 写入出站缓冲</span><br><span class="line">8&#x27;. headContext.write(): 数据进入 ChannelOutboundBuffer, 触发 flush 写到 socket</span><br><span class="line">9&#x27;. 未 flush 完的部分注册 OP_WRITE, 等可写事件继续刷</span><br></pre></td></tr></table></figure>
-
-<p><strong>字节、对象、网络的关系一句话</strong>：入站是从”字节流”还原成”业务对象”的过程（decoder 干的事），出站是”业务对象”编码成”字节流”的过程（encoder 干的事），中间的业务 handler 永远只跟对象打交道。</p>
-<h4 id="1-1-5-SimpleChannelInboundHandler-vs-ChannelInboundHandlerAdapter"><a href="#1-1-5-SimpleChannelInboundHandler-vs-ChannelInboundHandlerAdapter" class="headerlink" title="1.1.5 SimpleChannelInboundHandler vs ChannelInboundHandlerAdapter"></a>1.1.5 SimpleChannelInboundHandler vs ChannelInboundHandlerAdapter</h4><table>
-<thead>
-<tr>
-<th>对比项</th>
-<th>ChannelInboundHandlerAdapter</th>
-<th>SimpleChannelInboundHandler&lt;I&gt;</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>泛型支持</td>
-<td>无，<code>channelRead(ctx, Object msg)</code> 自己强转</td>
-<td>泛型 <code>&lt;I&gt;</code>，<code>channelRead0(ctx, I msg)</code> 自动转好类型</td>
-</tr>
-<tr>
-<td>消息释放</td>
-<td><strong>不自动释放</strong>，必须手动 <code>ReferenceCountUtil.release(msg)</code> 或 <code>ByteBufUtil.release(msg)</code></td>
-<td><strong>自动释放</strong>（<code>autoRelease</code> 默认 true），channelRead0 执行完引用计数自动 -1</td>
-</tr>
-<tr>
-<td>不匹配的消息</td>
-<td>原样转发给下一个 handler</td>
-<td>调用 <code>ctx.fireChannelRead(msg)</code> 转发</td>
-</tr>
-<tr>
-<td>适用场景</td>
-<td>需要控制消息流转&#x2F;生命周期（如编解码器内部）</td>
-<td>业务处理层，收到对象直接用</td>
-</tr>
-</tbody></table>
-<p>一个经典的坑：</p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 错误示范: 用 Adapter 且不释放, 内存泄漏(ByteBuf 是直接内存, 泄漏的代价是堆外 OOM)</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">BadHandler</span> <span class="keyword">extends</span> <span class="title class_">ChannelInboundHandlerAdapter</span> &#123;</span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">channelRead</span><span class="params">(ChannelHandlerContext ctx, Object msg)</span> &#123;</span><br><span class="line">        <span class="comment">// 处理完忘了 release(msg) -&gt; 泄漏</span></span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="comment">// 正确示范: 业务层用 SimpleChannelInboundHandler</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">GoodHandler</span> <span class="keyword">extends</span> <span class="title class_">SimpleChannelInboundHandler</span>&lt;MyMessage&gt; &#123;</span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">protected</span> <span class="keyword">void</span> <span class="title function_">channelRead0</span><span class="params">(ChannelHandlerContext ctx, MyMessage msg)</span> &#123;</span><br><span class="line">        doBusiness(msg);          <span class="comment">// 用完自动释放</span></span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<p><strong>引用计数的核心规则</strong>：<code>ByteBuf</code> 实现 <code>ReferenceCounted</code> 接口。<code>release()</code> 一次计数减一，减到 0 就归还池子。规则很简单——<strong>谁最后消费了消息，谁负责 release</strong>：</p>
-<ul>
-<li>用 <code>SimpleChannelInboundHandler</code> 业务处理，框架自动释放；</li>
-<li>用 <code>ChannelInboundHandlerAdapter</code>，处理完调 <code>ReferenceCountUtil.release(msg)</code>；</li>
-<li>消息<strong>继续往下游传播</strong>（调了 <code>fireChannelRead(msg)</code>）时，不要 release，让下游处理；</li>
-<li>把消息引用<strong>存到成员变量</strong>长期使用（非引用计数对象包装）时，必须 <code>retain()</code> 一次，防止被其他 handler 释放；</li>
-<li>分发给多个消费者时，每个消费者 <code>retain()</code>，最后每个都 <code>release()</code>。</li>
-</ul>
-<p>排查内存泄漏：启动参数加 <code>-Dio.netty.leakDetection.level=paranoid</code>（默认是 simple 抽样检测），Netty 会在泄漏的 ByteBuf 被 GC 时打印创建它的堆栈（<code>LEAK: ByteBuf.release() was not called before it&#39;s garbage-collected</code>）。</p>
-<blockquote>
-<p><strong>面试官追问</strong>：pipeline 中一个 handler 抛异常会怎样？异常沿入站方向传播，<code>exceptionCaught</code> 事件从抛错点向后传播，直到有 handler 处理它；如果没有任何 handler 处理，最后会到 tail，Netty 只打一条 warn 日志（不会自动关连接）。所以<strong>一定要在 pipeline 尾部加一个兜底 <code>exceptionCaught</code> handler</strong>，统一打日志 + 关闭连接，防止半开连接堆积。</p>
-</blockquote>
-<h3 id="1-2-编解码器"><a href="#1-2-编解码器" class="headerlink" title="1.2 编解码器"></a>1.2 编解码器</h3><h4 id="1-2-1-ByteToMessageDecoder-与-MessageToByteEncoder"><a href="#1-2-1-ByteToMessageDecoder-与-MessageToByteEncoder" class="headerlink" title="1.2.1 ByteToMessageDecoder 与 MessageToByteEncoder"></a>1.2.1 ByteToMessageDecoder 与 MessageToByteEncoder</h4><p><strong>ByteToMessageDecoder（入站）</strong>：入站处理的基类。核心机制是<strong>字节累积（cumulation）</strong>：</p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">abstract</span> <span class="keyword">class</span> <span class="title class_">ByteToMessageDecoder</span> <span class="keyword">extends</span> <span class="title class_">ChannelInboundHandlerAdapter</span> &#123;</span><br><span class="line">    <span class="comment">// 粘包: 内核把两帧的数据一起交上来 → 累积后按帧拆开</span></span><br><span class="line">    <span class="comment">// 半包: 内核只交了一帧的一半     → 攒到完整再产出</span></span><br><span class="line">    <span class="keyword">protected</span> <span class="keyword">abstract</span> <span class="keyword">void</span> <span class="title function_">decode</span><span class="params">(ChannelHandlerContext ctx, ByteBuf in, List&lt;Object&gt; out)</span></span><br><span class="line">            <span class="keyword">throws</span> Exception;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<p>框架的累积逻辑（<code>callDecode</code>）：把每轮读到的字节 append 到累积缓冲区，反复调用 <code>decode()</code>；<code>decode()</code> 每次把 <code>out</code> 里产出的消息用 <code>fireChannelRead</code> 逐一转发；如果一轮 <code>decode</code> 后既没有产出消息、也没有消费任何字节，说明输入不足（半包），停止本次解码，等更多数据。<code>channelInactive</code> 时还会把残留字节再喂一次 <code>decode</code>（防止连接关闭前还有半个包没处理）。</p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 一个把字节数组变成 String 的解码器</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">ByteArrayToStringDecoder</span> <span class="keyword">extends</span> <span class="title class_">ByteToMessageDecoder</span> &#123;</span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">protected</span> <span class="keyword">void</span> <span class="title function_">decode</span><span class="params">(ChannelHandlerContext ctx, ByteBuf in, List&lt;Object&gt; out)</span> &#123;</span><br><span class="line">        <span class="keyword">if</span> (in.readableBytes() &gt;= <span class="number">4</span>) &#123;                  <span class="comment">// 凑够长度头</span></span><br><span class="line">            <span class="type">int</span> <span class="variable">length</span> <span class="operator">=</span> in.readInt();</span><br><span class="line">            <span class="keyword">if</span> (in.readableBytes() &gt;= length) &#123;         <span class="comment">// 凑够整个消息</span></span><br><span class="line">                <span class="type">byte</span>[] bytes = <span class="keyword">new</span> <span class="title class_">byte</span>[length];</span><br><span class="line">                in.readBytes(bytes);</span><br><span class="line">                out.add(<span class="keyword">new</span> <span class="title class_">String</span>(bytes, StandardCharsets.UTF_8));  <span class="comment">// 产出一条消息</span></span><br><span class="line">            &#125;</span><br><span class="line">        &#125;</span><br><span class="line">        <span class="comment">// 不够就什么都不做, 框架会累积等待</span></span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<p><strong>MessageToByteEncoder（出站）</strong>：出站基类，把业务对象编码成字节：</p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">abstract</span> <span class="keyword">class</span> <span class="title class_">MessageToByteEncoder</span>&lt;I&gt; <span class="keyword">extends</span> <span class="title class_">ChannelOutboundHandlerAdapter</span> &#123;</span><br><span class="line">    <span class="keyword">protected</span> <span class="keyword">abstract</span> <span class="keyword">void</span> <span class="title function_">encode</span><span class="params">(ChannelHandlerContext ctx, I msg, ByteBuf out)</span> <span class="keyword">throws</span> Exception;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<p><code>write()</code> 流程：<code>acceptOutboundMessage(msg)</code> 检查消息类型（类型不匹配直接透传）→ 分配 ByteBuf（默认用 Channel 的 ALLOCATOR，即池化分配器）→ <code>encode()</code> 往 Buffer 里写字节 → <code>writeAndFlush</code> 交给下一个出站节点。</p>
-<p><strong>子类选择</strong>：两个典型的中间形态——<code>MessageToMessageDecoder&lt;I&gt;</code>（把一种对象转成另一种，如 <code>String</code> → <code>JsonObject</code>，不会累积累积缓冲）和 <code>MessageToMessageEncoder&lt;I&gt;</code>。判断标准很简单：<strong>输入是不是字节流</strong>。入站 <code>ByteToMessageDecoder</code> 管字节到对象，<code>MessageToMessageDecoder</code> 管对象到对象。</p>
-<h4 id="1-2-2-粘包半包问题"><a href="#1-2-2-粘包半包问题" class="headerlink" title="1.2.2 粘包半包问题"></a>1.2.2 粘包半包问题</h4><p>TCP 是流协议，粘包半包是必然现象，<strong>解决思路只有一个：让协议有消息边界</strong>。四种经典方案：</p>
-<p><strong>方案一：固定长度（FixedLengthFrameDecoder）</strong></p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 每帧固定 10 字节, 不足补位(协议层保证)</span></span><br><span class="line">p.addLast(<span class="keyword">new</span> <span class="title class_">FixedLengthFrameDecoder</span>(<span class="number">10</span>));</span><br></pre></td></tr></table></figure>
-
-<p>简单粗暴，但定长浪费带宽，几乎没人这么设计协议。</p>
-<p><strong>方案二：分隔符（LineBasedFrameDecoder &#x2F; DelimiterBasedFrameDecoder）</strong></p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 按 \n 或 \r\n 拆帧, 常用于文本协议</span></span><br><span class="line">p.addLast(<span class="keyword">new</span> <span class="title class_">LineBasedFrameDecoder</span>(<span class="number">1024</span>));            <span class="comment">// 最大帧长 1024, 超过抛异常</span></span><br><span class="line">p.addLast(<span class="keyword">new</span> <span class="title class_">DelimiterBasedFrameDecoder</span>(<span class="number">1024</span>, Delimiters.lineDelimiter())); <span class="comment">// 等价</span></span><br></pre></td></tr></table></figure>
-
-<p>问题：数据里不能出现分隔符，需要转义；每条消息还多付一个字节。</p>
-<p><strong>方案三：长度字段（LengthFieldBasedFrameDecoder）——生产最常用</strong></p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">p.addLast(<span class="keyword">new</span> <span class="title class_">LengthFieldBasedFrameDecoder</span>(<span class="number">10</span> * <span class="number">1024</span> * <span class="number">1024</span>,   <span class="comment">// 帧最大长度(防攻击)</span></span><br><span class="line">                                           <span class="number">0</span>,                  <span class="comment">// 长度字段偏移</span></span><br><span class="line">                                           <span class="number">4</span>,                  <span class="comment">// 长度字段字节数</span></span><br><span class="line">                                           <span class="number">0</span>,                  <span class="comment">// 长度调整值</span></span><br><span class="line">                                           <span class="number">4</span>));                <span class="comment">// 解码后剥离的字节数</span></span><br></pre></td></tr></table></figure>
-
-<p>参数含义：</p>
-<table>
-<thead>
-<tr>
-<th>参数</th>
-<th>含义</th>
-<th>示例值</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>maxFrameLength</td>
-<td>帧的最大长度，超过抛异常（防内存攻击）</td>
-<td>10MB</td>
-</tr>
-<tr>
-<td>lengthFieldOffset</td>
-<td>长度字段在帧内的起始偏移</td>
-<td>0</td>
-</tr>
-<tr>
-<td>lengthFieldLength</td>
-<td>长度字段占几个字节</td>
-<td>4</td>
-</tr>
-<tr>
-<td>lengthAdjustment</td>
-<td>长度字段的值 + 调整值 &#x3D; 帧的总长度或体长度</td>
-<td>0（总长）&#x2F;-4（体长）</td>
-</tr>
-<tr>
-<td>initialBytesToStrip</td>
-<td>解码后从帧头剥离多少字节（把长度字段剥掉，下游直接拿数据）</td>
-<td>4</td>
-</tr>
-</tbody></table>
-<p><code>[4 字节长度][N 字节数据]</code> 这种”长度在前”的格式最常用：<code>maxFrameLength=10MB, lengthFieldOffset=0, lengthFieldLength=4, lengthAdjustment=0, initialBytesToStrip=4</code>——也就是上面那个构造。它输出给下游的 ByteBuf 是”纯数据”，长度信息已被消费。如果下游解码器还需要长度头（比如要校验），<code>initialBytesToStrip</code> 就设为 0。</p>
-<p><strong>方案四：自定义协议（魔数 + 长度）</strong>，见 4.4。</p>
-<blockquote>
-<p><strong>生产经验</strong>：<code>maxFrameLength</code> 一定要设，且要比真实最大消息略大。某次线上事故：消息体被恶意&#x2F;异常数据撑爆，<code>maxFrameLength</code> 设的 10MB 不够，Decoder 抛 <code>TooLongFrameException</code>，由于没有 <code>exceptionCaught</code> 兜底，异常沿 pipeline 传播到 tail 只打了日志，连接半开，客户端重试 → 更多连接打满。修复：<code>maxFrameLength</code> 按业务上限 + 20% 裕量设置，并在 pipeline 尾部统一处理 <code>TooLongFrameException</code> 主动 close。</p>
-</blockquote>
-<h4 id="1-2-3-Protobuf-编解码集成"><a href="#1-2-3-Protobuf-编解码集成" class="headerlink" title="1.2.3 Protobuf 编解码集成"></a>1.2.3 Protobuf 编解码集成</h4><p>Protobuf（Protocol Buffers）是 Google 的二进制序列化方案，自带 Varint 编码的长度，Netty 官方提供支持。定义消息：</p>
-<figure class="highlight proto"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br></pre></td><td class="code"><pre><span class="line">syntax = <span class="string">&quot;proto3&quot;</span>;</span><br><span class="line"><span class="keyword">package</span> demo;</span><br><span class="line"></span><br><span class="line"><span class="keyword">option</span> java_package = <span class="string">&quot;com.demo&quot;</span>;</span><br><span class="line"><span class="keyword">option</span> java_outer_classname = <span class="string">&quot;HelloProto&quot;</span>;</span><br><span class="line"></span><br><span class="line"><span class="keyword">message </span><span class="title class_">HelloRequest</span> &#123;</span><br><span class="line">  <span class="type">string</span> name = <span class="number">1</span>;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">message </span><span class="title class_">HelloResponse</span> &#123;</span><br><span class="line">  <span class="type">string</span> message = <span class="number">1</span>;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<p><code>protoc</code> 生成 <code>HelloProto.java</code> 后，pipeline 里这样集成：</p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="type">ChannelPipeline</span> <span class="variable">p</span> <span class="operator">=</span> ch.pipeline();</span><br><span class="line">p.addLast(<span class="keyword">new</span> <span class="title class_">ProtobufVarint32FrameDecoder</span>());                    <span class="comment">// 按 varint 长度拆帧</span></span><br><span class="line">p.addLast(<span class="keyword">new</span> <span class="title class_">ProtobufDecoder</span>(HelloProto.HelloRequest.getDefaultInstance())); <span class="comment">// 解码成消息</span></span><br><span class="line">p.addLast(<span class="keyword">new</span> <span class="title class_">ProtobufVarint32LengthFieldPrepender</span>());            <span class="comment">// 出站加 varint 长度头</span></span><br><span class="line">p.addLast(<span class="keyword">new</span> <span class="title class_">ProtobufEncoder</span>());                                 <span class="comment">// 编码成 protobuf 字节</span></span><br></pre></td></tr></table></figure>
-
-<p>注意三点：</p>
-<ol>
-<li>客户端和服务端的 <code>ProtobufDecoder</code> 要各自指定<strong>自己期望接收的消息类型</strong>（<code>getDefaultInstance()</code> 只用于取解析器，不占用消息）；</li>
-<li><code>ProtobufVarint32FrameDecoder</code> 在 Netty 4.1.86+ 已标记 <strong>deprecated</strong>，官方建议用 <code>new LengthFieldBasedFrameDecoder(maxFrameLength, 0, 5, 0, 5)</code> 替代（varint32 最长 5 字节）；</li>
-<li>一个连接如果有多条不同 protobuf 消息类型，需要先用一个 <code>MessageToMessageDecoder</code> 判断类型再分发。</li>
-</ol>
-<h4 id="1-2-4-自定义协议设计与编解码器实现"><a href="#1-2-4-自定义协议设计与编解码器实现" class="headerlink" title="1.2.4 自定义协议设计与编解码器实现"></a>1.2.4 自定义协议设计与编解码器实现</h4><p>生产协议设计的两条铁律：<strong>必须有魔数</strong>（快速识别非法连接&#x2F;协议错乱）、<strong>必须有长度</strong>（拆帧）。一个典型的协议格式：</p>
-<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">+--------+---------+---------+------------------+----------------+------------------+</span><br><span class="line">| 魔数2B | 版本1B   | 类型1B  | requestId 8B     | 长度4B          | body 变长         |</span><br><span class="line">| 0x4E45 | version | req/res | 全局唯一请求号    | body 字节数     | 业务数据          |</span><br><span class="line">+--------+---------+---------+------------------+----------------+------------------+</span><br></pre></td></tr></table></figure>
-
-<p>编码器：</p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">CustomMessageEncoder</span> <span class="keyword">extends</span> <span class="title class_">MessageToByteEncoder</span>&lt;CustomMessage&gt; &#123;</span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">protected</span> <span class="keyword">void</span> <span class="title function_">encode</span><span class="params">(ChannelHandlerContext ctx, CustomMessage msg, ByteBuf out)</span> &#123;</span><br><span class="line">        out.writeShort(<span class="number">0x4E45</span>);                    <span class="comment">// 魔数 &quot;NE&quot;</span></span><br><span class="line">        out.writeByte(msg.getVersion());           <span class="comment">// 版本, 用于协议升级</span></span><br><span class="line">        out.writeByte(msg.getType());              <span class="comment">// 0x01 请求 / 0x02 响应 / 0x03 心跳</span></span><br><span class="line">        out.writeLong(msg.getRequestId());         <span class="comment">// 关联请求与响应</span></span><br><span class="line">        <span class="type">byte</span>[] body = msg.getBody();</span><br><span class="line">        out.writeInt(body.length);                 <span class="comment">// 长度字段(只算 body)</span></span><br><span class="line">        out.writeBytes(body);                      <span class="comment">// body</span></span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<p>解码器（手写拆帧，展示 ByteToMessageDecoder 的正确用法）：</p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">CustomMessageDecoder</span> <span class="keyword">extends</span> <span class="title class_">ByteToMessageDecoder</span> &#123;</span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">static</span> <span class="keyword">final</span> <span class="type">int</span> <span class="variable">HEADER_LENGTH</span> <span class="operator">=</span> <span class="number">2</span> + <span class="number">1</span> + <span class="number">1</span> + <span class="number">8</span> + <span class="number">4</span>;   <span class="comment">// 16 字节</span></span><br><span class="line"></span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">protected</span> <span class="keyword">void</span> <span class="title function_">decode</span><span class="params">(ChannelHandlerContext ctx, ByteBuf in, List&lt;Object&gt; out)</span> &#123;</span><br><span class="line">        <span class="keyword">if</span> (in.readableBytes() &lt; HEADER_LENGTH) &#123;</span><br><span class="line">            <span class="keyword">return</span>;                                <span class="comment">// ① 头部不足 → 半包, 等累积</span></span><br><span class="line">        &#125;</span><br><span class="line">        in.markReaderIndex();                      <span class="comment">// ② 先标记, 防止读到一半</span></span><br><span class="line">        <span class="keyword">if</span> (in.readShort() != <span class="number">0x4E45</span>) &#123;            <span class="comment">// ③ 魔数校验</span></span><br><span class="line">            ctx.close();                           <span class="comment">//    协议错乱, 直接断开</span></span><br><span class="line">            <span class="keyword">return</span>;</span><br><span class="line">        &#125;</span><br><span class="line">        <span class="type">byte</span> <span class="variable">version</span> <span class="operator">=</span> in.readByte();</span><br><span class="line">        <span class="type">byte</span> <span class="variable">type</span> <span class="operator">=</span> in.readByte();</span><br><span class="line">        <span class="type">long</span> <span class="variable">requestId</span> <span class="operator">=</span> in.readLong();</span><br><span class="line">        <span class="type">int</span> <span class="variable">length</span> <span class="operator">=</span> in.readInt();</span><br><span class="line">        <span class="keyword">if</span> (in.readableBytes() &lt; length) &#123;</span><br><span class="line">            in.resetReaderIndex();                 <span class="comment">// ④ 帧体不足 → 回退读指针, 等更多数据</span></span><br><span class="line">            <span class="keyword">return</span>;</span><br><span class="line">        &#125;</span><br><span class="line">        <span class="type">byte</span>[] body = <span class="keyword">new</span> <span class="title class_">byte</span>[length];</span><br><span class="line">        in.readBytes(body);</span><br><span class="line">        out.add(<span class="keyword">new</span> <span class="title class_">CustomMessage</span>(version, type, requestId, body));   <span class="comment">// ⑤ 产出完整消息</span></span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<p>手写拆帧的<strong>两条铁律</strong>：头部没读全就 return（等累积）；身体没读全就 <code>resetReaderIndex()</code> 回退再 return。这两条忘掉一条，粘包半包必出 bug。</p>
-<blockquote>
-<p><strong>生产经验</strong>：协议版本号在升级时救命——新旧协议可以共存一个版本周期；魔数校验失败的连接直接 close 而不是报错返回（对方大概率不是你的客户端，是扫描器）；<code>requestId</code> 用 <code>AtomicLong</code> 生成，客户端用它在乱序响应里匹配请求。</p>
-</blockquote>
-<h3 id="1-3-心跳与断线重连"><a href="#1-3-心跳与断线重连" class="headerlink" title="1.3 心跳与断线重连"></a>1.3 心跳与断线重连</h3><h4 id="1-3-1-IdleStateHandler-原理与使用"><a href="#1-3-1-IdleStateHandler-原理与使用" class="headerlink" title="1.3.1 IdleStateHandler 原理与使用"></a>1.3.1 IdleStateHandler 原理与使用</h4><p><code>IdleStateHandler</code> 是 Netty 内置的空闲检测器，参数：<code>readerIdleTime</code>（读空闲，多久没收到数据）、<code>writerIdleTime</code>（写空闲）、<code>allIdleTime</code>（读写都空闲），任意为 0 表示不检测。</p>
-<p><strong>原理</strong>：<code>handlerAdded</code> 时在<strong>当前 channel 绑定的 EventLoop</strong> 上注册一个延迟任务，任务在 EventLoop 线程内周期性执行，对比”上次读写时间”与当前时间，超过阈值就触发一个 <code>IdleStateEvent</code>，通过 <code>userEventTriggered</code> 事件传给下游 handler。关键细节：</p>
-<ul>
-<li>在 <code>channelRead</code>&#x2F;<code>channelReadComplete</code> 中更新”最后读时间”（内部用 <code>reading</code> 状态避免大消息读取中途被误判为空闲）；</li>
-<li>空闲任务跑在事件循环线程里，<strong>不需要额外的定时器线程</strong>，一个 EventLoop 管理它名下所有连接的空闲检测；</li>
-<li>事件触发后<strong>不会自动关闭连接</strong>，只发事件，关不关由你决定。</li>
-</ul>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 服务端: 90s 没收到任何数据 → 判定死连接</span></span><br><span class="line">p.addLast(<span class="keyword">new</span> <span class="title class_">IdleStateHandler</span>(<span class="number">90</span>, <span class="number">0</span>, <span class="number">0</span>));</span><br><span class="line"></span><br><span class="line"><span class="comment">// 客户端: 30s 没有读写 → 主动发心跳</span></span><br><span class="line">p.addLast(<span class="keyword">new</span> <span class="title class_">IdleStateHandler</span>(<span class="number">0</span>, <span class="number">0</span>, <span class="number">30</span>));</span><br><span class="line"></span><br><span class="line"><span class="comment">// 统一的空闲事件处理</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">HeartbeatHandler</span> <span class="keyword">extends</span> <span class="title class_">ChannelDuplexHandler</span> &#123;</span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">userEventTriggered</span><span class="params">(ChannelHandlerContext ctx, Object evt)</span> <span class="keyword">throws</span> Exception &#123;</span><br><span class="line">        <span class="keyword">if</span> (evt <span class="keyword">instanceof</span> IdleStateEvent) &#123;</span><br><span class="line">            <span class="type">IdleStateEvent</span> <span class="variable">event</span> <span class="operator">=</span> (IdleStateEvent) evt;</span><br><span class="line">            <span class="keyword">switch</span> (event.state()) &#123;</span><br><span class="line">                <span class="keyword">case</span> READER_IDLE:                 <span class="comment">// 服务端: 读空闲 → 关闭死连接</span></span><br><span class="line">                    ctx.close();</span><br><span class="line">                    <span class="keyword">break</span>;</span><br><span class="line">                <span class="keyword">case</span> ALL_IDLE:                    <span class="comment">// 客户端: 读写都空闲 → 发 PING</span></span><br><span class="line">                    ctx.writeAndFlush(<span class="keyword">new</span> <span class="title class_">HeartbeatMessage</span>());</span><br><span class="line">                    <span class="keyword">break</span>;</span><br><span class="line">                <span class="keyword">default</span>:</span><br><span class="line">                    <span class="keyword">break</span>;</span><br><span class="line">            &#125;</span><br><span class="line">        &#125; <span class="keyword">else</span> &#123;</span><br><span class="line">            ctx.fireUserEventTriggered(evt);      <span class="comment">// 其他用户事件继续传播</span></span><br><span class="line">        &#125;</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<h4 id="1-3-2-心跳机制设计（PING-PONG、心跳超时断连、重连策略）"><a href="#1-3-2-心跳机制设计（PING-PONG、心跳超时断连、重连策略）" class="headerlink" title="1.3.2 心跳机制设计（PING-PONG、心跳超时断连、重连策略）"></a>1.3.2 心跳机制设计（PING-PONG、心跳超时断连、重连策略）</h4><p>生产环境的心跳设计参数（经过验证的模板）：</p>
-<table>
-<thead>
-<tr>
-<th>角色</th>
-<th>策略</th>
-<th>参数依据</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>客户端</td>
-<td>每 30s 发一次 PING（allIdle 触发）</td>
-<td>心跳间隔 &#x3D; 业务容忍的”假死时间”的 1&#x2F;3 左右</td>
-</tr>
-<tr>
-<td>客户端</td>
-<td>90s 没收到任何数据（readerIdle）→ 判定服务端故障，进入重连</td>
-<td>3 倍心跳间隔，容忍网络抖动和丢包重传</td>
-</tr>
-<tr>
-<td>服务端</td>
-<td>90s 没收到任何数据 → 关闭连接</td>
-<td>与客户端 readerIdle 对齐，防止半开连接堆积</td>
-</tr>
-<tr>
-<td>双方</td>
-<td>PONG 回复不是必须的</td>
-<td>任意一个字节（包括业务响应）都算”有数据”，天然重置空闲计时</td>
-</tr>
-</tbody></table>
-<p><strong>为什么是 3 倍</strong>：一次 PING 丢失（网络抖动&#x2F;GC 停顿&#x2F;中间设备丢弃）不应导致断连，3 次机会基本覆盖瞬态故障；同时必须小于中间设备（NAT、LB、云防火墙）的空闲回收时间。<strong>经典线上事故</strong>：云厂商 LB 的空闲连接回收时间是 120s，服务端心跳周期是 180s，结果所有长连接在 120s 处被 LB 静默切断，客户端却毫无感知，直到下次发请求才发现连接已死。修复：心跳周期改成 30s。</p>
-<p><strong>断线重连</strong>（指数退避 + 随机抖动）：</p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">ReconnectHandler</span> <span class="keyword">extends</span> <span class="title class_">ChannelDuplexHandler</span> &#123;</span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">static</span> <span class="keyword">final</span> <span class="type">long</span> <span class="variable">MAX_BACKOFF_MS</span> <span class="operator">=</span> <span class="number">30_000</span>;</span><br><span class="line">    <span class="keyword">private</span> <span class="type">long</span> <span class="variable">backoff</span> <span class="operator">=</span> <span class="number">1_000</span>;</span><br><span class="line"></span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">channelInactive</span><span class="params">(ChannelHandlerContext ctx)</span> <span class="keyword">throws</span> Exception &#123;</span><br><span class="line">        <span class="type">long</span> <span class="variable">delay</span> <span class="operator">=</span> backoff + ThreadLocalRandom.current().nextLong(backoff / <span class="number">5</span>); <span class="comment">// 抖动 ±20%</span></span><br><span class="line">        ctx.executor().schedule(() -&gt; reconnect(ctx), delay, TimeUnit.MILLISECONDS);</span><br><span class="line">        backoff = Math.min(backoff * <span class="number">2</span>, MAX_BACKOFF_MS);    <span class="comment">// 1s → 2s → 4s → ... → 30s</span></span><br><span class="line">        ctx.fireChannelInactive();</span><br><span class="line">    &#125;</span><br><span class="line"></span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">channelActive</span><span class="params">(ChannelHandlerContext ctx)</span> <span class="keyword">throws</span> Exception &#123;</span><br><span class="line">        backoff = <span class="number">1_000</span>;                                     <span class="comment">// 连接成功, 退避清零</span></span><br><span class="line">        ctx.fireChannelActive();</span><br><span class="line">    &#125;</span><br><span class="line"></span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">void</span> <span class="title function_">reconnect</span><span class="params">(ChannelHandlerContext ctx)</span> &#123;</span><br><span class="line">        <span class="comment">// 用 ctx.executor() 而不是 new Thread: 保证重连逻辑串行, 不会并发重连多个连接</span></span><br><span class="line">        connect();                                           <span class="comment">// 重新 Bootstrap.connect</span></span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<p>重连的三个纪律：</p>
-<ol>
-<li><strong>重连调度必须挂在 EventLoop 上</strong>（<code>ctx.executor().schedule</code>），避免多个线程同时重连导致连接风暴；</li>
-<li><strong>指数退避 + 随机抖动</strong>，否则大量客户端同一时刻重连会打爆服务端（惊群）；</li>
-<li><strong>重连期间要主动放弃旧资源</strong>：<code>channelInactive</code> 里清理 pending 请求、关闭旧 Channel 防止泄漏。</li>
-</ol>
-<h4 id="1-3-3-心跳检测与业务检测分离"><a href="#1-3-3-心跳检测与业务检测分离" class="headerlink" title="1.3.3 心跳检测与业务检测分离"></a>1.3.3 心跳检测与业务检测分离</h4><p>把”心跳”和”业务”耦在一起是生产环境最常见的设计错误，三条原则：</p>
-<ol>
-<li><strong>消息类型分离</strong>：心跳是协议的一种消息类型（type 字段区分），而不是在业务消息里塞标志位。心跳消息不经过业务线程池，直接在 IO 线程回复；</li>
-<li><strong>超时配置分离</strong>：心跳超时（90s 级）和业务超时（秒级&#x2F;毫秒级）是两套机制。业务超时用 <code>ReadTimeoutHandler</code> 或 RPC 层 Future 超时，心跳超时用 <code>IdleStateHandler</code>——混用会导致”业务慢一点就被判死连接”；</li>
-<li><strong>心跳 handler 的位置</strong>：放在编解码器之后、业务 handler 之前。心跳包解码成 <code>HeartbeatMessage</code> 后直接由 <code>HeartbeatHandler</code> 消费（回复 PONG），不再向下传播，不打扰业务层：</li>
-</ol>
-<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">pipeline: frameDecoder → 业务解码器 → HeartbeatHandler → 业务Handler</span><br><span class="line">                                  ↑</span><br><span class="line">                          心跳在这里被拦截消费</span><br></pre></td></tr></table></figure>
-
-<blockquote>
-<p><strong>生产经验</strong>：如果系统有百万级连接需要大量定时任务，<code>IdleStateHandler</code> 默认用 EventLoop 的调度队列（每连接一个调度条目，量大时可观）。Netty 还提供了 <code>HashedWheelTimer</code>（时间轮）用于统一管理海量超时任务——事件循环 + 时间轮是大型网关的标准组合，面试提到这个细节会加分。</p>
-</blockquote>
-<h3 id="1-4-ByteBuf-内存管理"><a href="#1-4-ByteBuf-内存管理" class="headerlink" title="1.4 ByteBuf 内存管理"></a>1.4 ByteBuf 内存管理</h3><h4 id="1-4-1-ByteBuf-的读写指针（readerIndex-writerIndex-capacity）"><a href="#1-4-1-ByteBuf-的读写指针（readerIndex-writerIndex-capacity）" class="headerlink" title="1.4.1 ByteBuf 的读写指针（readerIndex&#x2F;writerIndex&#x2F;capacity）"></a>1.4.1 ByteBuf 的读写指针（readerIndex&#x2F;writerIndex&#x2F;capacity）</h4><p><code>ByteBuf</code> 是替代 <code>ByteBuffer</code> 的缓冲区，核心是<strong>读写双指针模型</strong>：</p>
-<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">         readerIndex         writerIndex         capacity</span><br><span class="line">+-----------+----------------+-------------------+-----------+</span><br><span class="line">| 已读部分   |   可读部分      |    可写部分        | 扩容区    |</span><br><span class="line">+-----------+----------------+-------------------+-----------+</span><br></pre></td></tr></table></figure>
-
-<ul>
-<li><code>readerIndex &lt;= writerIndex &lt;= capacity</code> 恒成立；</li>
-<li><code>readXxx()</code> 移动 readerIndex（读走可读数据），<code>writeXxx()</code> 移动 writerIndex；</li>
-<li><code>readableBytes() = writerIndex - readerIndex</code>，<code>writableBytes() = capacity - writerIndex</code>；</li>
-<li><code>markReaderIndex()/resetReaderIndex()</code> 标记与回退（解码器判断半包时回退的利器）；</li>
-<li><code>discardReadBytes()</code>：把未读数据搬到头部（<strong>有拷贝，频繁调用有性能损耗</strong>），用于内存紧张场景；</li>
-<li><code>clear()</code>：两个指针都归零，<strong>不清理数据</strong>，是最廉价的”复位”；</li>
-<li><strong>自动扩容</strong>：写满了自动扩大 capacity（翻倍增长，有上限），这是 ByteBuffer 没有的能力。</li>
-</ul>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line"><span class="type">ByteBuf</span> <span class="variable">buf</span> <span class="operator">=</span> Unpooled.buffer(<span class="number">16</span>);</span><br><span class="line">buf.writeInt(<span class="number">100</span>);                                  <span class="comment">// writerIndex: 0 → 4</span></span><br><span class="line">buf.writeBytes(<span class="keyword">new</span> <span class="title class_">byte</span>[]&#123;<span class="number">1</span>, <span class="number">2</span>, <span class="number">3</span>, <span class="number">4</span>&#125;);             <span class="comment">// writerIndex: 4 → 8</span></span><br><span class="line">System.out.println(buf.readableBytes());            <span class="comment">// 8</span></span><br><span class="line"><span class="type">int</span> <span class="variable">v</span> <span class="operator">=</span> buf.readInt();                              <span class="comment">// readerIndex: 0 → 4</span></span><br><span class="line">buf.markReaderIndex();</span><br><span class="line">buf.skipBytes(<span class="number">2</span>);                                   <span class="comment">// readerIndex: 4 → 6</span></span><br><span class="line">buf.resetReaderIndex();                             <span class="comment">// 回到 4</span></span><br></pre></td></tr></table></figure>
-
-<h4 id="1-4-2-堆内存-vs-直接内存（HeapByteBuf-vs-DirectByteBuf）"><a href="#1-4-2-堆内存-vs-直接内存（HeapByteBuf-vs-DirectByteBuf）" class="headerlink" title="1.4.2 堆内存 vs 直接内存（HeapByteBuf vs DirectByteBuf）"></a>1.4.2 堆内存 vs 直接内存（HeapByteBuf vs DirectByteBuf）</h4><table>
-<thead>
-<tr>
-<th>对比项</th>
-<th>HeapByteBuf（堆内）</th>
-<th>DirectByteBuf（堆外&#x2F;直接内存）</th>
-</tr>
-</thead>
-<tbody><tr>
-<td>分配位置</td>
-<td>JVM 堆</td>
-<td>堆外（<code>Unsafe</code>&#x2F;<code>malloc</code> 分配）</td>
-</tr>
-<tr>
-<td>创建速度</td>
-<td>快（对象分配即可）</td>
-<td>慢（系统调用），<strong>必须池化</strong></td>
-</tr>
-<tr>
-<td>回收</td>
-<td>GC 自动</td>
-<td><strong>引用计数，必须手动 release</strong>，泄漏会导致堆外 OOM（<code>OutOfMemoryError: Direct buffer memory</code>）</td>
-</tr>
-<tr>
-<td>IO 性能</td>
-<td>差：系统调用必须用堆外，需要一次拷贝（堆内 → 临时堆外 → 内核）</td>
-<td>好：直接交内核，<strong>省一次拷贝</strong></td>
-</tr>
-<tr>
-<td>业务处理</td>
-<td>好：可拿到 byte[] 数组，读写方便</td>
-<td>差：无法拿数组，只能 <code>getBytes()</code> 拷贝出来</td>
-</tr>
-</tbody></table>
-<p><strong>结论（Netty 的默认策略）</strong>：网络 IO 层（编解码器产出&#x2F;消费的 buffer）用<strong>池化的直接内存</strong>——读写 socket 时零拷贝；业务处理层如果需要长时间持有数据（比如塞进队列做异步处理），拷贝成堆内对象再释放原 buffer。这就是 <code>ALLOCATOR</code> 默认是 <code>PooledByteBufAllocator</code> 且 <code>DEFAULT_DIRECT</code> 为直接内存的原因。</p>
-<blockquote>
-<p><strong>生产经验</strong>：内存泄漏检测开 <code>paranoid</code> 级别压测环境抓泄漏；线上用 <code>-Dio.netty.leakDetection.level=simple</code>（抽样）。堆外内存不归 JVM 堆管，<code>-Xmx</code> 不够约束它，监控要盯 <code>Direct buffer memory</code>。</p>
-</blockquote>
-<h4 id="1-4-3-PooledByteBufAllocator-与对象池"><a href="#1-4-3-PooledByteBufAllocator-与对象池" class="headerlink" title="1.4.3 PooledByteBufAllocator 与对象池"></a>1.4.3 PooledByteBufAllocator 与对象池</h4><p>Netty 4.1 默认分配器是 <code>PooledByteBufAllocator</code>，核心结构：</p>
-<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">PooledByteBufAllocator</span><br><span class="line">├── PoolArena[]（默认 CPU 核数 * 2 个 arena，每线程轮询绑定一个，减少锁竞争）</span><br><span class="line">│    ├── tiny/small 缓存: PoolSubpage（按大小分级: 512B 以内 tiny, 8KB 以内 small）</span><br><span class="line">│    ├── 大对象: PoolChunk（默认 16MB 一块, 切成 2048 个 8KB 的 page）</span><br><span class="line">│    └── 每线程 ThreadLocal 缓存（无锁取还）</span><br></pre></td></tr></table></figure>
-
-<p><strong>分配流程</strong>：请求分配 → 按大小分类 → 优先从 ThreadLocal 缓存取 → 没有则从 PoolSubpage&#x2F;PoolChunk 分配 → 最终分配不到再 <code>Unsafe</code> 向系统申请新内存块。归还（release）流程反过来，用过的 ByteBuf 回到池子。</p>
-<p><strong>收益</strong>：直接内存的分配&#x2F;释放是系统调用，池化后高频分配释放不再触碰系统，同时减少 GC 压力和内存碎片。代价是池子本身占内存（可通过 <code>-Dio.netty.allocator.maxOrder</code>、<code>-Dio.netty.allocator.tinyCacheSize</code> 等调优）。</p>
-<blockquote>
-<p><strong>面试官想问什么</strong>：为什么 Netty 不用 NIO 的 <code>ByteBuffer.allocateDirect</code>？答：直接内存分配慢 + 回收不可控（依赖 GC），池化后分配变成”从池里取”，快且可控。再追问：池化内存泄漏怎么发现？答：<code>ResourceLeakDetector</code>（引用计数归零前对象被 GC 会打泄漏堆栈）+ 堆外内存监控曲线。</p>
-</blockquote>
-<h4 id="1-4-4-零拷贝：CompositeByteBuf-slice-FileRegion-wrap"><a href="#1-4-4-零拷贝：CompositeByteBuf-slice-FileRegion-wrap" class="headerlink" title="1.4.4 零拷贝：CompositeByteBuf &#x2F; slice &#x2F; FileRegion &#x2F; wrap"></a>1.4.4 零拷贝：CompositeByteBuf &#x2F; slice &#x2F; FileRegion &#x2F; wrap</h4><p>Netty 的”零拷贝”要分两层理解：</p>
-<p><strong>第一层：用户态免拷贝（Java 层不搬数据）</strong></p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 1. wrap: 包装 byte[], 零拷贝(引用数组, 不复制)</span></span><br><span class="line"><span class="type">ByteBuf</span> <span class="variable">buf</span> <span class="operator">=</span> Unpooled.wrappedBuffer(bytes);</span><br><span class="line"></span><br><span class="line"><span class="comment">// 2. slice: 切片, 与原 buffer 共享内存(读写指针独立)</span></span><br><span class="line"><span class="type">ByteBuf</span> <span class="variable">whole</span> <span class="operator">=</span> Unpooled.buffer(<span class="number">64</span>).writeBytes(data);</span><br><span class="line"><span class="type">ByteBuf</span> <span class="variable">part</span> <span class="operator">=</span> whole.slice(<span class="number">10</span>, <span class="number">20</span>);          <span class="comment">// 视图, 不复制</span></span><br><span class="line"><span class="comment">// 注意: slice 不增加引用计数, 原 buffer 释放后切片不可用</span></span><br><span class="line"><span class="comment">// 需要长期持有用 retainedSlice(引用计数 +1)</span></span><br><span class="line"></span><br><span class="line"><span class="comment">// 3. CompositeByteBuf: 多个 buffer 逻辑上拼成一个, 不合并拷贝</span></span><br><span class="line"><span class="type">CompositeByteBuf</span> <span class="variable">composite</span> <span class="operator">=</span> Unpooled.compositeBuffer();</span><br><span class="line">composite.addComponents(<span class="literal">true</span>, headerBuf, bodyBuf);   <span class="comment">// true = 自动增加引用计数</span></span><br></pre></td></tr></table></figure>
-
-<p>典型场景：HTTP 响应 &#x3D; 响应头 + 响应体，用 <code>CompositeByteBuf</code> 组合直接交给协议层，避免拼接大 byte[] 的拷贝。</p>
-<p><strong>第二层：内核态零拷贝（sendfile）</strong></p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 大文件传输: 用 FileRegion, 内核直接发文件, 不经过用户态</span></span><br><span class="line"><span class="type">FileRegion</span> <span class="variable">region</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">DefaultFileRegion</span>(raf.getChannel(), <span class="number">0</span>, raf.length());</span><br><span class="line">ctx.writeAndFlush(region).addListener((ChannelFutureListener) future -&gt; &#123;</span><br><span class="line">    <span class="comment">// 传输完成后才关闭文件句柄</span></span><br><span class="line">    raf.close();</span><br><span class="line">&#125;);</span><br></pre></td></tr></table></figure>
-
-<p><code>FileRegion.transferTo()</code> 最终调用 Linux <code>sendfile()</code> 系统调用：数据从磁盘 → 内核页缓存 → socket 直接发送，<strong>完全不经过用户态和应用内存</strong>。几十 GB 的文件传输只占几 KB 内存，这是”文件下载”类接口必须用 FileRegion 的原因。</p>
-<blockquote>
-<p><strong>生产经验</strong>：零拷贝不是免费的——<code>slice</code>&#x2F;<code>wrappedBuffer</code> 是视图，任何一方修改都会互相可见；引用计数要算清楚（<code>retainedSlice</code>、<code>CompositeByteBuf.addComponents(true, ...)</code>）；<code>FileRegion</code> 传输是异步的，<strong>文件句柄必须在 write 完成的 listener 里关</strong>，提前关文件数据就断了。</p>
-</blockquote>
-<h3 id="1-5-源码核心流程"><a href="#1-5-源码核心流程" class="headerlink" title="1.5 源码核心流程"></a>1.5 源码核心流程</h3><blockquote>
-<p><strong>面试官想问什么</strong>：这三条链路（启动、连接、读数据）是整个 Netty 的骨架，能不看源码把时序画出来，面试基本稳了。分别问：bind 和 register 谁先谁后为什么？ServerBootstrapAcceptor 是干什么的？一次 read 事件最多读多少数据？</p>
-</blockquote>
-<h4 id="1-5-1-服务端启动流程（bind-→-initAndRegister-→-doBind）"><a href="#1-5-1-服务端启动流程（bind-→-initAndRegister-→-doBind）" class="headerlink" title="1.5.1 服务端启动流程（bind → initAndRegister → doBind）"></a>1.5.1 服务端启动流程（bind → initAndRegister → doBind）</h4><p><code>AbstractBootstrap.doBind</code> 的三个阶段：</p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// AbstractBootstrap（节选）</span></span><br><span class="line"><span class="keyword">private</span> ChannelFuture <span class="title function_">doBind</span><span class="params">(<span class="keyword">final</span> SocketAddress localAddress)</span> &#123;</span><br><span class="line">    <span class="keyword">final</span> <span class="type">ChannelFuture</span> <span class="variable">regFuture</span> <span class="operator">=</span> initAndRegister();      <span class="comment">// ① 创建 + 初始化 + 注册</span></span><br><span class="line">    <span class="keyword">final</span> <span class="type">Channel</span> <span class="variable">channel</span> <span class="operator">=</span> regFuture.channel();</span><br><span class="line">    <span class="keyword">if</span> (regFuture.isDone()) &#123;</span><br><span class="line">        doBind0(regFuture, channel, localAddress, promise); <span class="comment">// ② 注册完成 → 直接 bind</span></span><br><span class="line">    &#125; <span class="keyword">else</span> &#123;</span><br><span class="line">        regFuture.addListener(...);                          <span class="comment">// ③ 没完成 → 等注册完成再 bind</span></span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">final</span> ChannelFuture <span class="title function_">initAndRegister</span><span class="params">()</span> &#123;</span><br><span class="line">    <span class="type">Channel</span> <span class="variable">channel</span> <span class="operator">=</span> <span class="literal">null</span>;</span><br><span class="line">    channel = channelFactory.newChannel();                   <span class="comment">// 反射 new NioServerSocketChannel</span></span><br><span class="line">    init(channel);                                           <span class="comment">// 子类(ServerBootstrap)覆写的初始化</span></span><br><span class="line">    <span class="type">ChannelFuture</span> <span class="variable">regFuture</span> <span class="operator">=</span> config().group().register(channel);  <span class="comment">// boss 组注册</span></span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<p><code>ServerBootstrap.init</code> 干两件事：设置 <code>option</code>&#x2F;<code>attr</code>，以及向 pipeline 追加一个 <code>ChannelInitializer</code>，它的 <code>initChannel</code> 会把 <strong><code>ServerBootstrapAcceptor</code></strong> 挂到服务端 channel 的 pipeline 上（用 <code>eventLoop.execute</code> 提交，确保在 boss 线程内执行）：</p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// ServerBootstrap.init（节选）</span></span><br><span class="line">p.addLast(<span class="keyword">new</span> <span class="title class_">ChannelInitializer</span>&lt;Channel&gt;() &#123;</span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">initChannel</span><span class="params">(<span class="keyword">final</span> Channel ch)</span> &#123;</span><br><span class="line">        <span class="keyword">final</span> <span class="type">ChannelPipeline</span> <span class="variable">pipeline</span> <span class="operator">=</span> ch.pipeline();</span><br><span class="line">        <span class="keyword">if</span> (config.handler() != <span class="literal">null</span>) pipeline.addLast(config.handler());</span><br><span class="line">        ch.eventLoop().execute(() -&gt;</span><br><span class="line">                pipeline.addLast(<span class="keyword">new</span> <span class="title class_">ServerBootstrapAcceptor</span>(</span><br><span class="line">                        ch, currentChildHandler, currentChildOptions, currentChildAttrs)));</span><br><span class="line">    &#125;</span><br><span class="line">&#125;);</span><br></pre></td></tr></table></figure>
-
-<p>注册链路（第 2 节讲过线程绑定，这里看动作细节）：</p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// AbstractChannel（节选）</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">final</span> <span class="keyword">void</span> <span class="title function_">register</span><span class="params">(EventLoop eventLoop, <span class="keyword">final</span> ChannelPromise promise)</span> &#123;</span><br><span class="line">    AbstractChannel.<span class="built_in">this</span>.eventLoop = eventLoop;             <span class="comment">// 绑定 EventLoop</span></span><br><span class="line">    <span class="keyword">if</span> (eventLoop.inEventLoop()) register0(promise);</span><br><span class="line">    <span class="keyword">else</span> eventLoop.execute(() -&gt; register0(promise));       <span class="comment">// 提交任务</span></span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">private</span> <span class="keyword">void</span> <span class="title function_">register0</span><span class="params">(ChannelPromise promise)</span> &#123;</span><br><span class="line">    doRegister();                       <span class="comment">// javaChannel().register(selector, 0, this)</span></span><br><span class="line">    pipeline.invokeHandlerAddedIfNeeded();  <span class="comment">// 触发 ChannelInitializer.initChannel(挂 acceptor)</span></span><br><span class="line">    safeSetSuccess(promise);</span><br><span class="line">    pipeline.fireChannelRegistered();    <span class="comment">// 入站: 已注册</span></span><br><span class="line">    <span class="keyword">if</span> (isActive()) pipeline.fireChannelActive();  <span class="comment">// 服务端此时还没 bind, 不活跃, 跳过</span></span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<p>最后 <code>doBind0</code>：把 bind 任务提交到 boss 线程执行，<code>NioServerSocketChannel.doBind</code> 底层就是一行：</p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">javaChannel().bind(localAddress, backlog);   <span class="comment">// 系统调用 bind + listen(backlog)</span></span><br></pre></td></tr></table></figure>
-
-<p>bind 成功 → channel 变 active → 触发 <code>fireChannelActive</code> → head 节点自动调 <code>read()</code> → 注册 <code>OP_ACCEPT</code> 兴趣 → <strong>boss 线程开始 accept</strong>。</p>
-<p><strong>记忆口诀：newChannel → init(挂acceptor) → register(boss线程执行) → bind(仍boss线程) → active → OP_ACCEPT</strong>。</p>
-<h4 id="1-5-2-客户端连接处理（ServerBootstrapAcceptor-→-childHandler）"><a href="#1-5-2-客户端连接处理（ServerBootstrapAcceptor-→-childHandler）" class="headerlink" title="1.5.2 客户端连接处理（ServerBootstrapAcceptor → childHandler）"></a>1.5.2 客户端连接处理（ServerBootstrapAcceptor → childHandler）</h4><p>客户端 connect 成功后，boss 线程的 selector 报告 <code>OP_ACCEPT</code>，<code>processSelectedKey</code> 调到 <code>unsafe.read()</code>，执行的是 <code>NioMessageUnsafe.read</code>（”消息式”读，区别于 NioByteUnsafe 的字节式读）：</p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// NioServerSocketChannel（节选）</span></span><br><span class="line"><span class="keyword">protected</span> <span class="type">int</span> <span class="title function_">doReadMessages</span><span class="params">(List&lt;Object&gt; buf)</span> <span class="keyword">throws</span> Exception &#123;</span><br><span class="line">    <span class="type">SocketChannel</span> <span class="variable">ch</span> <span class="operator">=</span> SocketUtils.accept(javaChannel());   <span class="comment">// 系统调用 accept</span></span><br><span class="line">    <span class="keyword">if</span> (ch != <span class="literal">null</span>) &#123;</span><br><span class="line">        buf.add(<span class="keyword">new</span> <span class="title class_">NioSocketChannel</span>(<span class="built_in">this</span>, ch));            <span class="comment">// 包装成 Netty 的 channel</span></span><br><span class="line">        <span class="keyword">return</span> <span class="number">1</span>;</span><br><span class="line">    &#125;</span><br><span class="line">    <span class="keyword">return</span> <span class="number">0</span>;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<p>accept 到的每个 <code>NioSocketChannel</code> 通过 <code>pipeline.fireChannelRead(child)</code> 进入服务端 channel 的 pipeline，第一个（也是唯一一个）用户 handler 就是 <code>ServerBootstrapAcceptor</code>：</p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// ServerBootstrapAcceptor（节选）</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">channelRead</span><span class="params">(ChannelHandlerContext ctx, Object msg)</span> &#123;</span><br><span class="line">    <span class="keyword">final</span> <span class="type">Channel</span> <span class="variable">child</span> <span class="operator">=</span> (Channel) msg;</span><br><span class="line">    child.pipeline().addLast(childHandler);      <span class="comment">// ① 把用户配的 childHandler(通常是 ChannelInitializer) 挂上</span></span><br><span class="line">    setChannelOptions(child, childOptions, logger);  <span class="comment">// ② 应用 childOption(TCP_NODELAY 等)</span></span><br><span class="line">    setAttributes(child, childAttrs);                <span class="comment">// ③ 应用 childAttr</span></span><br><span class="line">    childGroup.register(child)...;                   <span class="comment">// ④ 注册到 worker 组的某个 EventLoop</span></span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<p><strong>Acceptor 是 boss 与 worker 之间的桥</strong>：boss 只负责 accept 和”交接”，连接的一切后续（读写、编解码、业务）都发生在 worker。注册到 worker 的 EventLoop 后，<code>register0</code> 流程里 <code>invokeHandlerAddedIfNeeded</code> 会触发用户 <code>ChannelInitializer.initChannel</code> —— 你写的 <code>childHandler</code>（pipeline 初始化逻辑）在这里执行。之后 <code>fireChannelActive</code>（连接已经 active）→ 自动 <code>read()</code> → 注册 <code>OP_READ</code> → <strong>worker 开始读数据</strong>。</p>
-<p><strong>为什么 childHandler 必须在 register 之前就 addLast？</strong> 因为 handler 的初始化（<code>handlerAdded</code>）要由注册流程触发的 <code>invokeHandlerAddedIfNeeded</code> 驱动，且必须在任何 IO 事件到达之前完成，否则连接一注册就开始读，读到的数据没有 handler 处理，直接到 tail 被丢弃。</p>
-<h4 id="1-5-3-数据读取全链路（select-→-processSelectedKeys-→-channelRead-→-fireChannelRead）"><a href="#1-5-3-数据读取全链路（select-→-processSelectedKeys-→-channelRead-→-fireChannelRead）" class="headerlink" title="1.5.3 数据读取全链路（select → processSelectedKeys → channelRead → fireChannelRead）"></a>1.5.3 数据读取全链路（select → processSelectedKeys → channelRead → fireChannelRead）</h4><p>以 worker 线程读数据为例，完整链路：</p>
-<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// ① NioEventLoop.run: 循环体三件事</span></span><br><span class="line"><span class="keyword">for</span> (;;) &#123;</span><br><span class="line">    select(wakenUp.getAndSet(<span class="literal">false</span>));       <span class="comment">// 阻塞等待就绪事件</span></span><br><span class="line">    processSelectedKeys();                  <span class="comment">// 处理就绪的 SelectionKey</span></span><br><span class="line">    runAllTasks(...);                       <span class="comment">// 执行任务队列(ioRatio 控制时间占比)</span></span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="comment">// ② processSelectedKey: 分派就绪事件</span></span><br><span class="line"><span class="keyword">private</span> <span class="keyword">void</span> <span class="title function_">processSelectedKey</span><span class="params">(SelectionKey k, AbstractNioChannel ch)</span> &#123;</span><br><span class="line">    <span class="type">int</span> <span class="variable">readyOps</span> <span class="operator">=</span> k.readyOps();</span><br><span class="line">    <span class="keyword">if</span> ((readyOps &amp; SelectionKey.OP_CONNECT) != <span class="number">0</span>) &#123;</span><br><span class="line">        ch.unsafe().finishConnect();        <span class="comment">// 客户端连接完成</span></span><br><span class="line">    &#125;</span><br><span class="line">    <span class="keyword">if</span> ((readyOps &amp; SelectionKey.OP_WRITE) != <span class="number">0</span>) &#123;</span><br><span class="line">        ch.unsafe().forceFlush();           <span class="comment">// 可写: 刷出积压的写缓冲</span></span><br><span class="line">    &#125;</span><br><span class="line">    <span class="keyword">if</span> ((readyOps &amp; (SelectionKey.OP_READ | SelectionKey.OP_ACCEPT)) != <span class="number">0</span>) &#123;</span><br><span class="line">        unsafe.read();                      <span class="comment">// 读/接受</span></span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="comment">// ③ NioByteUnsafe.read: 循环读到&quot;本轮预算用完&quot;</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">final</span> <span class="keyword">void</span> <span class="title function_">read</span><span class="params">()</span> &#123;</span><br><span class="line">    <span class="keyword">final</span> RecvByteBufAllocator.<span class="type">Handle</span> <span class="variable">allocHandle</span> <span class="operator">=</span> recvBufAllocHandle();</span><br><span class="line">    <span class="keyword">do</span> &#123;</span><br><span class="line">        byteBuf = allocHandle.allocate(allocator);       <span class="comment">// 池化分配(默认 Adaptive, 初始 1024B)</span></span><br><span class="line">        allocHandle.lastBytesRead(doReadBytes(byteBuf)); <span class="comment">// 系统调用 read 进 ByteBuf</span></span><br><span class="line">        <span class="keyword">if</span> (allocHandle.lastBytesRead() &lt;= <span class="number">0</span>) &#123;</span><br><span class="line">            <span class="comment">// -1 = 对端关闭 → 关闭连接; 0 = 没读到 → 结束</span></span><br><span class="line">            ...</span><br><span class="line">            <span class="keyword">break</span>;</span><br><span class="line">        &#125;</span><br><span class="line">        allocHandle.incMessagesRead(<span class="number">1</span>);</span><br><span class="line">        pipeline.fireChannelRead(byteBuf);               <span class="comment">// 进入 pipeline 入站链 ← 核心</span></span><br><span class="line">    &#125; <span class="keyword">while</span> (allocHandle.continueReading());             <span class="comment">// 是否继续读, 由动态预算决定</span></span><br><span class="line">    allocHandle.readComplete();</span><br><span class="line">    pipeline.fireChannelReadComplete();                  <span class="comment">// 一轮读完成</span></span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
-
-<p>两个值得展开的细节：</p>
-<p><strong>动态读预算（AdaptiveRecvByteBufAllocator）</strong>：<code>allocHandle</code> 会记录上一轮实际读到的字节数，动态调整下一轮分配的 buffer 大小（默认初始 1024，最小 64，最大 65536）。读得多就分配大 buffer 减少循环，读得少就调小避免浪费。这是”大流量峰值自动适配”的机制。</p>
-<p><strong>fireChannelRead 进入 pipeline 后</strong>：从 head 开始逐 handler 传播，最终业务 handler 消费（<code>SimpleChannelInboundHandler</code> 自动释放），<code>ByteToMessageDecoder</code> 在其中承担拆帧职责。至此，一条完整的数据链路闭合：</p>
-<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">内核就绪 → selector.select 返回 → processSelectedKey(OP_READ)</span><br><span class="line">  → unsafe.read() → 分配 ByteBuf → read 系统调用 → fireChannelRead(ByteBuf)</span><br><span class="line">  → frameDecoder 拆帧 → 业务 decoder 转对象 → 业务 handler 处理</span><br><span class="line">  → 出站: 业务 handler writeAndFlush(响应) → encoder 编码 → head 写 socket</span><br></pre></td></tr></table></figure>
-
-<p><strong>空轮询 bug 的兜底</strong>（回答 1.2 埋的坑）：<code>NioEventLoop.select</code> 里，如果 <code>selector.select(timeout)</code> 在极短时间内连续返回 0（且不是被 wakeup 打断，说明可能命中了空轮询 bug），计数超过阈值 <code>SELECTOR_AUTO_REBUILD_THRESHOLD</code>（512 次，约 512ms 空转）后调用 <code>rebuildSelector()</code>：新建一个 Selector，把该 EventLoop 上注册的所有 Channel 重新注册过去，并迁移旧的 SelectionKey 属性，把问题 selector 换掉，服务无感知继续跑。</p>
-<h2 id="2-在主流框架中的应用"><a href="#2-在主流框架中的应用" class="headerlink" title="2. 在主流框架中的应用"></a>2. 在主流框架中的应用</h2><h3 id="2-1-Netty-在主流框架中的应用"><a href="#2-1-Netty-在主流框架中的应用" class="headerlink" title="2.1 Netty 在主流框架中的应用"></a>2.1 Netty 在主流框架中的应用</h3><h4 id="2-1-1-Dubbo-中的-Netty（NettyServer-NettyClient）"><a href="#2-1-1-Dubbo-中的-Netty（NettyServer-NettyClient）" class="headerlink" title="2.1.1 Dubbo 中的 Netty（NettyServer &#x2F; NettyClient）"></a>2.1.1 Dubbo 中的 Netty（NettyServer &#x2F; NettyClient）</h4><p>Dubbo 的 RPC 传输层默认就是 Netty（dubbo-remoting-netty4 模块）：</p>
-<ul>
-<li><code>NettyServer</code>：服务端，内部是 <code>ServerBootstrap</code> + <code>NettyServerHandler</code>（适配器），配 <code>IdleStateHandler</code> 做心跳；</li>
-<li><code>NettyClient</code>：客户端，<code>Bootstrap</code> + <code>NettyClientHandler</code>；</li>
-<li><code>NettyChannel</code>：把 Netty 的 <code>Channel</code> 包装成 Dubbo 自己的 <code>Channel</code> 抽象，隔离传输层实现（Netty&#x2F;MinNet&#x2F;Http 可切换）；</li>
-<li><code>HeaderExchangeHandler</code>：在 Netty pipeline 之上实现 Dubbo 协议——<code>Magic(2) + Flag(1) + Status(1) + RequestId(8) + 数据长度(4)</code>，这就是一个典型的 <code>LengthFieldBasedFrameDecoder</code> 使用场景；</li>
-<li>心跳与断开重连：客户端 <code>NettyClient</code> 空闲时发心跳，断开后自动重连（指数退避）；服务端 <code>AllIdleTimeout</code> 关闭死连接；</li>
-<li>线程模型：Netty 的 IO 线程负责收发，业务执行在 Dubbo 自己的业务线程池（<code>ThreadPoolExecutor</code>），IO 与业务彻底隔离。</li>
-</ul>
-<p>Dubbo 3 的 Triple 协议（HTTP&#x2F;2 之上）同样构建在 Netty 上，把 RPC 与 HTTP 的能力合二为一。</p>
-<h4 id="2-1-2-RocketMQ-中的-Netty（RemotingServer）"><a href="#2-1-2-RocketMQ-中的-Netty（RemotingServer）" class="headerlink" title="2.1.2 RocketMQ 中的 Netty（RemotingServer）"></a>2.1.2 RocketMQ 中的 Netty（RemotingServer）</h4><p>RocketMQ 的通信层（rocketmq-remoting 模块）基于 Netty：</p>
-<ul>
-<li><code>NettyRemotingServer</code> &#x2F; <code>NettyRemotingClient</code>：封装了 <code>ServerBootstrap</code>&#x2F;<code>Bootstrap</code>，默认 boss 1 线程、worker 默认 <code>CPU + 1</code>；</li>
-<li><code>RemotingCommand</code>：统一协议对象，报文结构是 <code>4字节总长 + 4字节头长 + 头(JSON/fastjson) + 体(二进制)</code>；</li>
-<li><code>NettyRequestProcessor</code>：请求处理器接口，Broker&#x2F;NameServer 各自注册处理器，处理器执行在 <code>defaultExecutor</code> 业务线程池；</li>
-<li>四种通信模式：<code>oneway</code>（只发不收）、<code>sync</code>（阻塞等待）、<code>async</code>（<code>InvokeCallback</code> 回调）、<code>request-response</code>（服务端主动推）——全部基于 <code>Semaphore</code> + Future + <code>ChannelFutureListener</code> 实现；</li>
-<li>心跳：<code>ChannelEventListener</code> 监听连接事件，空闲连接定时清理；网络断开事件触发 <code>disconnect</code> 回调，客户端重建 <code>ChannelFuture</code> 重连。</li>
-</ul>
-<h4 id="2-1-3-gRPC-与-Netty-的关系"><a href="#2-1-3-gRPC-与-Netty-的关系" class="headerlink" title="2.1.3 gRPC 与 Netty 的关系"></a>2.1.3 gRPC 与 Netty 的关系</h4><p>gRPC 的 Java 实现（grpc-netty）<strong>直接长在 Netty 上</strong>：</p>
-<ul>
-<li><code>NettyServerBuilder</code> &#x2F; <code>NettyChannelBuilder</code>：把 gRPC 的 <code>Server</code>&#x2F;<code>Channel</code> 抽象与 Netty 的 <code>ServerBootstrap</code>&#x2F;<code>Bootstrap</code> 绑定；</li>
-<li>gRPC 传输层是 HTTP&#x2F;2，而 Netty 内置了完整的 HTTP&#x2F;2 编解码（<code>Http2FrameCodec</code>、<code>Http2MultiplexCodec</code>），gRPC 复用这套能力；</li>
-<li>序列化：proto（<code>ProtobufEncoder</code>&#x2F;<code>ProtobufDecoder</code> 同款生态）+ HPACK 头压缩；</li>
-<li>官方同时提供 OkHttp transport 作为备选，但 Netty 是主力（性能、功能最全），生产环境基本都用 Netty。</li>
-</ul>
-<p>所以问”gRPC 用的是什么网络框架”，答案是：<strong>HTTP&#x2F;2 由 Netty 实现，gRPC 是跑在 Netty 之上的协议框架</strong>。</p>
-<h4 id="2-1-4-Elasticsearch-的-Netty4Transport"><a href="#2-1-4-Elasticsearch-的-Netty4Transport" class="headerlink" title="2.1.4 Elasticsearch 的 Netty4Transport"></a>2.1.4 Elasticsearch 的 Netty4Transport</h4><p>ES 的节点间通信（transport 层）和 HTTP REST 层都基于 Netty：</p>
-<ul>
-<li><code>Netty4Transport</code>：节点间 RPC，内部 <code>NioGroup</code>（boss 1 线程 + worker 可配）管理连接；每条消息用”长度前缀 + CRC32 校验”的帧格式（<code>SizeHeaderFrameDecoder</code>），破损帧直接抛异常断开；</li>
-<li><code>Netty4HttpServerTransport</code>：REST 层，处理 <code>_search</code> 等 HTTP 请求；</li>
-<li>ES 的请求处理：Netty IO 线程只做协议解析，解析出的 <code>TransportRequest</code> 扔进 ES 自己的线程池（如 <code>search</code>&#x2F;<code>write</code>&#x2F;<code>get</code> 分池），各池独立限流——这是大型系统用 Netty 的通用模式：<strong>Netty 只当”收发器和解码器”，业务永远在自己可控的线程池里</strong>；</li>
-<li>内存管理：ES 大量使用直接内存 + 池化（<code>Recycler</code> 对象池），与 Netty 的 ByteBuf 池化一脉相承；</li>
-<li>ES 还贡献了”压测调参”的经典方法：用 <code>_cat/thread_pool</code> 观察各池队列长度，队列堆积说明要扩容对应池——同样的方法论适用于所有 Netty 服务。</li>
-</ul>
-<p><strong>四个框架的共同点</strong>：IO 线程只做收发与协议解析，业务全部隔离在各自线程池；都重度依赖 <code>LengthFieldBasedFrameDecoder</code> 系的拆帧；都用 IdleStateHandler 心跳 + 自动重连保证长连接可用性。理解了本文第 2、3、4 节的原理，任何一个基于 Netty 的框架你都能一天上手——这就是”掌握框架底层”的价值。</p>
-
-      
-    </div>
-
-    
-    
-    
-
-    <footer class="post-footer">
-        <div class="post-eof"></div>
-      
-    </footer>
-  </article>
-</div>
-
-
-
-
-    
-
-
-<div class="post-block">
-  
-  
-
-  <article itemscope itemtype="http://schema.org/Article" class="post-content" lang="">
     <link itemprop="mainEntityOfPage" href="http://timewait7.github.io/post/53a2d197.html">
 
     <span hidden itemprop="author" itemscope itemtype="http://schema.org/Person">
@@ -2265,6 +1736,535 @@
   
 
   <article itemscope itemtype="http://schema.org/Article" class="post-content" lang="">
+    <link itemprop="mainEntityOfPage" href="http://timewait7.github.io/post/netty-2025.html">
+
+    <span hidden itemprop="author" itemscope itemtype="http://schema.org/Person">
+      <meta itemprop="image" content="/images/avatar.gif">
+      <meta itemprop="name" content="">
+    </span>
+
+    <span hidden itemprop="publisher" itemscope itemtype="http://schema.org/Organization">
+      <meta itemprop="name" content="知行栈">
+      <meta itemprop="description" content="">
+    </span>
+
+    <span hidden itemprop="post" itemscope itemtype="http://schema.org/CreativeWork">
+      <meta itemprop="name" content=" | 知行栈">
+      <meta itemprop="description" content="">
+    </span>
+      <header class="post-header">
+        <h2 class="post-title" itemprop="name headline">
+          <a href="/post/netty-2025.html" class="post-title-link" itemprop="url">Netty 内核与实战</a>
+        </h2>
+
+        <div class="post-meta-container">
+          <div class="post-meta">
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-calendar"></i>
+      </span>
+      <span class="post-meta-item-text">Posted on</span>
+
+      <time title="Created: 2026-12-06 13:00:00" itemprop="dateCreated datePublished" datetime="2026-12-06T13:00:00+08:00">2026-12-06</time>
+    </span>
+    <span class="post-meta-item">
+      <span class="post-meta-item-icon">
+        <i class="far fa-folder"></i>
+      </span>
+      <span class="post-meta-item-text">In</span>
+        <span itemprop="about" itemscope itemtype="http://schema.org/Thing">
+          <a href="/categories/%E7%BD%91%E7%BB%9C%E4%B8%8E-IO/" itemprop="url" rel="index"><span itemprop="name">网络与 IO</span></a>
+        </span>
+    </span>
+
+  
+    <span class="post-meta-break"></span>
+    <span class="post-meta-item" title="Word count in article">
+      <span class="post-meta-item-icon">
+        <i class="far fa-file-word"></i>
+      </span>
+      <span class="post-meta-item-text">Word count in article: </span>
+      <span>7.9k</span>
+    </span>
+    <span class="post-meta-item" title="Reading time">
+      <span class="post-meta-item-icon">
+        <i class="far fa-clock"></i>
+      </span>
+      <span class="post-meta-item-text">Reading time &asymp;</span>
+      <span>29 mins.</span>
+    </span>
+</div>
+
+        </div>
+      </header>
+
+    
+    
+    
+    <div class="post-body" itemprop="articleBody">
+          <h2 id="1-Netty-内核"><a href="#1-Netty-内核" class="headerlink" title="1. Netty 内核"></a>1. Netty 内核</h2><h3 id="1-1-ChannelPipeline-与-ChannelHandler"><a href="#1-1-ChannelPipeline-与-ChannelHandler" class="headerlink" title="1.1 ChannelPipeline 与 ChannelHandler"></a>1.1 ChannelPipeline 与 ChannelHandler</h3><blockquote>
+<p><strong>面试官想问什么</strong>：pipeline 是什么数据结构？入站和出站事件分别怎么传播？为什么 handler 要区分 inbound&#x2F;outbound？ChannelHandlerContext 存在的意义？SimpleChannelInboundHandler 和 ChannelInboundHandlerAdapter 的区别？消息到底谁负责释放？</p>
+</blockquote>
+<h4 id="1-1-1-Pipeline-的双向链表结构"><a href="#1-1-1-Pipeline-的双向链表结构" class="headerlink" title="1.1.1 Pipeline 的双向链表结构"></a>1.1.1 Pipeline 的双向链表结构</h4><p>每个 Channel 创建时（甚至在注册前）就附带一个 pipeline，<code>DefaultChannelPipeline</code> 内部是一个<strong>双向链表</strong>，固定有两个节点：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line">head &lt;─&gt; handler1 &lt;─&gt; handler2 &lt;─&gt; ... &lt;─&gt; tail</span><br><span class="line">(入站起点)      (handler 按 addLast 顺序)      (出站起点/入站终点)</span><br></pre></td></tr></table></figure>
+
+<p><code>head</code>（HeadContext）和 <code>tail</code>（TailContext）都是框架内置的，不可移除。用户 handler 通过 <code>pipeline.addLast/addFirst/addBefore/addAfter</code> 插入。示例：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">ch.pipeline().addLast(<span class="string">&quot;frameDecoder&quot;</span>, <span class="keyword">new</span> <span class="title class_">LengthFieldBasedFrameDecoder</span>(<span class="number">1024</span>, <span class="number">0</span>, <span class="number">4</span>, <span class="number">0</span>, <span class="number">4</span>))  <span class="comment">// in</span></span><br><span class="line">             .addLast(<span class="string">&quot;messageDecoder&quot;</span>, <span class="keyword">new</span> <span class="title class_">MessageDecoder</span>())                              <span class="comment">// in</span></span><br><span class="line">             .addLast(<span class="string">&quot;businessHandler&quot;</span>, <span class="keyword">new</span> <span class="title class_">BusinessHandler</span>())                            <span class="comment">// in + out</span></span><br><span class="line">             .addLast(<span class="string">&quot;messageEncoder&quot;</span>, <span class="keyword">new</span> <span class="title class_">MessageEncoder</span>());                             <span class="comment">// out</span></span><br></pre></td></tr></table></figure>
+
+<p>链表顺序就是<strong>处理顺序</strong>。数据从网络进来后，按从 head 到 tail 的方向依次经过每个 handler；写出的数据从 tail 方向往 head 走。顺序错了，编解码就会乱——比如编码器放在业务 handler 前面（靠近 head），出站数据就走不到它。</p>
+<h4 id="1-1-2-Inbound-vs-Outbound-事件传播方向"><a href="#1-1-2-Inbound-vs-Outbound-事件传播方向" class="headerlink" title="1.1.2 Inbound vs Outbound 事件传播方向"></a>1.1.2 Inbound vs Outbound 事件传播方向</h4><table>
+<thead>
+<tr>
+<th>类型</th>
+<th>事件（方法名）</th>
+<th>传播方向</th>
+<th>触发时机</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>入站</td>
+<td><code>channelRegistered</code> &#x2F; <code>channelUnregistered</code></td>
+<td>head → tail</td>
+<td>注册&#x2F;注销</td>
+</tr>
+<tr>
+<td>入站</td>
+<td><code>channelActive</code> &#x2F; <code>channelInactive</code></td>
+<td>head → tail</td>
+<td>连接建立&#x2F;断开</td>
+</tr>
+<tr>
+<td>入站</td>
+<td><code>channelRead</code> &#x2F; <code>channelReadComplete</code></td>
+<td>head → tail</td>
+<td>读到了数据 &#x2F; 一轮读完成</td>
+</tr>
+<tr>
+<td>入站</td>
+<td><code>userEventTriggered</code></td>
+<td>head → tail</td>
+<td>用户自定义事件（心跳 IdleStateEvent）</td>
+</tr>
+<tr>
+<td>入站</td>
+<td><code>exceptionCaught</code></td>
+<td>head → tail</td>
+<td>异常传播</td>
+</tr>
+<tr>
+<td>出站</td>
+<td><code>bind</code> &#x2F; <code>connect</code> &#x2F; <code>close</code> &#x2F; <code>deregister</code></td>
+<td>tail → head</td>
+<td>绑定&#x2F;连接&#x2F;关闭</td>
+</tr>
+<tr>
+<td>出站</td>
+<td><code>write</code> &#x2F; <code>flush</code></td>
+<td>tail → head</td>
+<td>写数据 &#x2F; 刷数据</td>
+</tr>
+<tr>
+<td>出站</td>
+<td><code>read</code></td>
+<td>tail → head</td>
+<td>请求读数据</td>
+</tr>
+</tbody></table>
+<p>一个 handler 可以同时实现 <code>ChannelInboundHandler</code> 和 <code>ChannelOutboundHandler</code>（比如 <code>ChannelDuplexHandler</code>），负责双向转发。</p>
+<p><strong>读数据的传播（入站）</strong>：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line">NioSocketChannel 读到字节</span><br><span class="line">  → headContext.channelRead()               // 内部就是往下游 fire</span><br><span class="line">      → frameDecoder.channelRead()          // 拆帧 → 转发拆好的消息</span><br><span class="line">          → messageDecoder.channelRead()    // 字节转业务对象 → 转发</span><br><span class="line">              → businessHandler.channelRead()  // 业务处理, 消费消息</span><br><span class="line">                  → tailContext.channelRead()  // 终点: 释放消息(引用计数-1)</span><br></pre></td></tr></table></figure>
+
+<p><strong>写数据的传播（出站）</strong>：业务 handler 里调 <code>ctx.writeAndFlush(msg)</code>，从<strong>当前 handler 的位置</strong>向 head 方向找最近的出站 handler 执行：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">businessHandler.writeAndFlush(msg)   // 从 businessHandler 的 ctx 发起</span><br><span class="line">  → messageEncoder.write()           // 出站方向第一个 Outbound handler</span><br><span class="line">      → headContext.write()          // 写入 socket(落到内核发送缓冲)</span><br></pre></td></tr></table></figure>
+
+<p>注意区分 <code>ctx.writeAndFlush()</code>（从当前 handler 向前找）和 <code>channel.writeAndFlush()</code>（从 tail 开始找）——两者传播的起点不同。</p>
+<h4 id="1-1-3-ChannelHandlerContext-的作用（fireXXX-方法链）"><a href="#1-1-3-ChannelHandlerContext-的作用（fireXXX-方法链）" class="headerlink" title="1.1.3 ChannelHandlerContext 的作用（fireXXX 方法链）"></a>1.1.3 ChannelHandlerContext 的作用（fireXXX 方法链）</h4><p>每个 handler 被加入 pipeline 时，Netty 会为它创建一个 <code>ChannelHandlerContext</code>（默认实现 <code>DefaultChannelHandlerContext</code>），它是<strong>链表节点本身</strong>，同时持有：</p>
+<ul>
+<li><code>channel</code>：所属 Channel 的引用（<code>ctx.channel()</code> 等价 <code>channel</code>）</li>
+<li><code>pipeline</code>：所属 pipeline</li>
+<li><code>executor</code>：绑定该 channel 的 EventLoop（<code>ctx.executor()</code>）</li>
+<li>前驱&#x2F;后继节点的引用：链表结构</li>
+<li>当前 handler</li>
+</ul>
+<p><strong>Context 是所有事件传播的执行者</strong>。<code>ctx.fireChannelRead(msg)</code> 内部逻辑是：找到当前节点在链表中的后继节点，调用它的 <code>channelRead</code>。每个 <code>fireXXX</code> 方法对应一条传播链：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">fireChannelRead      → 下一个节点.channelRead()</span><br><span class="line">fireUserEventTriggered → 下一个节点.userEventTriggered()</span><br><span class="line">fireExceptionCaught  → 下一个节点.exceptionCaught()</span><br><span class="line">writeAndFlush        → 向前找最近的 Outbound handler</span><br></pre></td></tr></table></figure>
+
+<p>所以 handler 里”处理完继续传播”必须显式调用 <code>ctx.fireXXX</code>，不调用链就断了。惯例是：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">channelRead</span><span class="params">(ChannelHandlerContext ctx, Object msg)</span> <span class="keyword">throws</span> Exception &#123;</span><br><span class="line">    <span class="comment">// 1. 处理 msg</span></span><br><span class="line">    <span class="comment">// 2. 决定是否继续传播</span></span><br><span class="line">    ctx.fireChannelRead(msg);       <span class="comment">// 传给下一个 handler</span></span><br><span class="line">    <span class="comment">// 注意: 不调用则消息在这里被&quot;吞掉&quot;, 若 msg 是引用计数对象必须自己 release</span></span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><strong>为什么用 Context 而不是直接用 handler 引用？</strong> 三个原因：</p>
+<ol>
+<li>handler 是被<strong>共享</strong>的（加 <code>@Sharable</code> 注解的 handler 可被多个 channel 复用），一个 handler 实例在不同 channel 里有不同的 Context，状态必须放 Context 而不是 handler 字段；</li>
+<li>Context 持有 EventLoop 引用，可以拿到 <code>ctx.executor()</code> 做线程切换（比如 <code>ctx.executor().execute(...)</code>、<code>ctx.executor().schedule(...)</code>）；</li>
+<li>传播的”下一个节点是谁”由链表决定，Context 封装了链表导航逻辑，让 handler 只关心业务。</li>
+</ol>
+<h4 id="1-1-4-入站-出站事件的完整传播流程"><a href="#1-1-4-入站-出站事件的完整传播流程" class="headerlink" title="1.1.4 入站&#x2F;出站事件的完整传播流程"></a>1.1.4 入站&#x2F;出站事件的完整传播流程</h4><p>用一个真实场景串起来：客户端发来 200 字节数据，服务端 pipeline 为 <code>frameDecoder → messageDecoder → businessHandler → messageEncoder</code>。</p>
+<p><strong>入站全流程</strong>：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br></pre></td><td class="code"><pre><span class="line">1. NioSocketChannel 内核缓冲区就绪 → NioEventLoop 的 selector 报告 OP_READ</span><br><span class="line">2. NioByteUnsafe.read():</span><br><span class="line">     a. allocHandle.allocate()  池化分配 ByteBuf(自适应, 初始 1024 字节)</span><br><span class="line">     b. doReadBytes()           read 系统调用, 读进 ByteBuf</span><br><span class="line">     c. pipeline.fireChannelRead(byteBuf)   ← 进入 pipeline</span><br><span class="line">3. frameDecoder.channelRead():  累计缓冲 + 按长度字段拆出完整帧</span><br><span class="line">4. messageDecoder.channelRead(): 字节流 → 业务对象</span><br><span class="line">5. businessHandler.channelRead(): 处理业务, 调用 ctx.writeAndFlush(响应)</span><br><span class="line">6. tailContext.channelRead():    消息已消费, ReferenceCountUtil.release() 释放</span><br><span class="line">7. 一轮读完 → fireChannelReadComplete()</span><br></pre></td></tr></table></figure>
+
+<p><strong>出站全流程</strong>（承接第 5 步）：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">5&#x27;. businessHandler 调 ctx.writeAndFlush(response)</span><br><span class="line">6&#x27;. 出站从 businessHandler 的 ctx 向 head 方向传播</span><br><span class="line">7&#x27;. messageEncoder.write(): 业务对象 → 字节(拼长度字段), 写入出站缓冲</span><br><span class="line">8&#x27;. headContext.write(): 数据进入 ChannelOutboundBuffer, 触发 flush 写到 socket</span><br><span class="line">9&#x27;. 未 flush 完的部分注册 OP_WRITE, 等可写事件继续刷</span><br></pre></td></tr></table></figure>
+
+<p><strong>字节、对象、网络的关系一句话</strong>：入站是从”字节流”还原成”业务对象”的过程（decoder 干的事），出站是”业务对象”编码成”字节流”的过程（encoder 干的事），中间的业务 handler 永远只跟对象打交道。</p>
+<h4 id="1-1-5-SimpleChannelInboundHandler-vs-ChannelInboundHandlerAdapter"><a href="#1-1-5-SimpleChannelInboundHandler-vs-ChannelInboundHandlerAdapter" class="headerlink" title="1.1.5 SimpleChannelInboundHandler vs ChannelInboundHandlerAdapter"></a>1.1.5 SimpleChannelInboundHandler vs ChannelInboundHandlerAdapter</h4><table>
+<thead>
+<tr>
+<th>对比项</th>
+<th>ChannelInboundHandlerAdapter</th>
+<th>SimpleChannelInboundHandler&lt;I&gt;</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>泛型支持</td>
+<td>无，<code>channelRead(ctx, Object msg)</code> 自己强转</td>
+<td>泛型 <code>&lt;I&gt;</code>，<code>channelRead0(ctx, I msg)</code> 自动转好类型</td>
+</tr>
+<tr>
+<td>消息释放</td>
+<td><strong>不自动释放</strong>，必须手动 <code>ReferenceCountUtil.release(msg)</code> 或 <code>ByteBufUtil.release(msg)</code></td>
+<td><strong>自动释放</strong>（<code>autoRelease</code> 默认 true），channelRead0 执行完引用计数自动 -1</td>
+</tr>
+<tr>
+<td>不匹配的消息</td>
+<td>原样转发给下一个 handler</td>
+<td>调用 <code>ctx.fireChannelRead(msg)</code> 转发</td>
+</tr>
+<tr>
+<td>适用场景</td>
+<td>需要控制消息流转&#x2F;生命周期（如编解码器内部）</td>
+<td>业务处理层，收到对象直接用</td>
+</tr>
+</tbody></table>
+<p>一个经典的坑：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 错误示范: 用 Adapter 且不释放, 内存泄漏(ByteBuf 是直接内存, 泄漏的代价是堆外 OOM)</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">BadHandler</span> <span class="keyword">extends</span> <span class="title class_">ChannelInboundHandlerAdapter</span> &#123;</span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">channelRead</span><span class="params">(ChannelHandlerContext ctx, Object msg)</span> &#123;</span><br><span class="line">        <span class="comment">// 处理完忘了 release(msg) -&gt; 泄漏</span></span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="comment">// 正确示范: 业务层用 SimpleChannelInboundHandler</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">GoodHandler</span> <span class="keyword">extends</span> <span class="title class_">SimpleChannelInboundHandler</span>&lt;MyMessage&gt; &#123;</span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">protected</span> <span class="keyword">void</span> <span class="title function_">channelRead0</span><span class="params">(ChannelHandlerContext ctx, MyMessage msg)</span> &#123;</span><br><span class="line">        doBusiness(msg);          <span class="comment">// 用完自动释放</span></span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><strong>引用计数的核心规则</strong>：<code>ByteBuf</code> 实现 <code>ReferenceCounted</code> 接口。<code>release()</code> 一次计数减一，减到 0 就归还池子。规则很简单——<strong>谁最后消费了消息，谁负责 release</strong>：</p>
+<ul>
+<li>用 <code>SimpleChannelInboundHandler</code> 业务处理，框架自动释放；</li>
+<li>用 <code>ChannelInboundHandlerAdapter</code>，处理完调 <code>ReferenceCountUtil.release(msg)</code>；</li>
+<li>消息<strong>继续往下游传播</strong>（调了 <code>fireChannelRead(msg)</code>）时，不要 release，让下游处理；</li>
+<li>把消息引用<strong>存到成员变量</strong>长期使用（非引用计数对象包装）时，必须 <code>retain()</code> 一次，防止被其他 handler 释放；</li>
+<li>分发给多个消费者时，每个消费者 <code>retain()</code>，最后每个都 <code>release()</code>。</li>
+</ul>
+<p>排查内存泄漏：启动参数加 <code>-Dio.netty.leakDetection.level=paranoid</code>（默认是 simple 抽样检测），Netty 会在泄漏的 ByteBuf 被 GC 时打印创建它的堆栈（<code>LEAK: ByteBuf.release() was not called before it&#39;s garbage-collected</code>）。</p>
+<blockquote>
+<p><strong>面试官追问</strong>：pipeline 中一个 handler 抛异常会怎样？异常沿入站方向传播，<code>exceptionCaught</code> 事件从抛错点向后传播，直到有 handler 处理它；如果没有任何 handler 处理，最后会到 tail，Netty 只打一条 warn 日志（不会自动关连接）。所以<strong>一定要在 pipeline 尾部加一个兜底 <code>exceptionCaught</code> handler</strong>，统一打日志 + 关闭连接，防止半开连接堆积。</p>
+</blockquote>
+<h3 id="1-2-编解码器"><a href="#1-2-编解码器" class="headerlink" title="1.2 编解码器"></a>1.2 编解码器</h3><h4 id="1-2-1-ByteToMessageDecoder-与-MessageToByteEncoder"><a href="#1-2-1-ByteToMessageDecoder-与-MessageToByteEncoder" class="headerlink" title="1.2.1 ByteToMessageDecoder 与 MessageToByteEncoder"></a>1.2.1 ByteToMessageDecoder 与 MessageToByteEncoder</h4><p><strong>ByteToMessageDecoder（入站）</strong>：入站处理的基类。核心机制是<strong>字节累积（cumulation）</strong>：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">abstract</span> <span class="keyword">class</span> <span class="title class_">ByteToMessageDecoder</span> <span class="keyword">extends</span> <span class="title class_">ChannelInboundHandlerAdapter</span> &#123;</span><br><span class="line">    <span class="comment">// 粘包: 内核把两帧的数据一起交上来 → 累积后按帧拆开</span></span><br><span class="line">    <span class="comment">// 半包: 内核只交了一帧的一半     → 攒到完整再产出</span></span><br><span class="line">    <span class="keyword">protected</span> <span class="keyword">abstract</span> <span class="keyword">void</span> <span class="title function_">decode</span><span class="params">(ChannelHandlerContext ctx, ByteBuf in, List&lt;Object&gt; out)</span></span><br><span class="line">            <span class="keyword">throws</span> Exception;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>框架的累积逻辑（<code>callDecode</code>）：把每轮读到的字节 append 到累积缓冲区，反复调用 <code>decode()</code>；<code>decode()</code> 每次把 <code>out</code> 里产出的消息用 <code>fireChannelRead</code> 逐一转发；如果一轮 <code>decode</code> 后既没有产出消息、也没有消费任何字节，说明输入不足（半包），停止本次解码，等更多数据。<code>channelInactive</code> 时还会把残留字节再喂一次 <code>decode</code>（防止连接关闭前还有半个包没处理）。</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 一个把字节数组变成 String 的解码器</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">ByteArrayToStringDecoder</span> <span class="keyword">extends</span> <span class="title class_">ByteToMessageDecoder</span> &#123;</span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">protected</span> <span class="keyword">void</span> <span class="title function_">decode</span><span class="params">(ChannelHandlerContext ctx, ByteBuf in, List&lt;Object&gt; out)</span> &#123;</span><br><span class="line">        <span class="keyword">if</span> (in.readableBytes() &gt;= <span class="number">4</span>) &#123;                  <span class="comment">// 凑够长度头</span></span><br><span class="line">            <span class="type">int</span> <span class="variable">length</span> <span class="operator">=</span> in.readInt();</span><br><span class="line">            <span class="keyword">if</span> (in.readableBytes() &gt;= length) &#123;         <span class="comment">// 凑够整个消息</span></span><br><span class="line">                <span class="type">byte</span>[] bytes = <span class="keyword">new</span> <span class="title class_">byte</span>[length];</span><br><span class="line">                in.readBytes(bytes);</span><br><span class="line">                out.add(<span class="keyword">new</span> <span class="title class_">String</span>(bytes, StandardCharsets.UTF_8));  <span class="comment">// 产出一条消息</span></span><br><span class="line">            &#125;</span><br><span class="line">        &#125;</span><br><span class="line">        <span class="comment">// 不够就什么都不做, 框架会累积等待</span></span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><strong>MessageToByteEncoder（出站）</strong>：出站基类，把业务对象编码成字节：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">abstract</span> <span class="keyword">class</span> <span class="title class_">MessageToByteEncoder</span>&lt;I&gt; <span class="keyword">extends</span> <span class="title class_">ChannelOutboundHandlerAdapter</span> &#123;</span><br><span class="line">    <span class="keyword">protected</span> <span class="keyword">abstract</span> <span class="keyword">void</span> <span class="title function_">encode</span><span class="params">(ChannelHandlerContext ctx, I msg, ByteBuf out)</span> <span class="keyword">throws</span> Exception;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><code>write()</code> 流程：<code>acceptOutboundMessage(msg)</code> 检查消息类型（类型不匹配直接透传）→ 分配 ByteBuf（默认用 Channel 的 ALLOCATOR，即池化分配器）→ <code>encode()</code> 往 Buffer 里写字节 → <code>writeAndFlush</code> 交给下一个出站节点。</p>
+<p><strong>子类选择</strong>：两个典型的中间形态——<code>MessageToMessageDecoder&lt;I&gt;</code>（把一种对象转成另一种，如 <code>String</code> → <code>JsonObject</code>，不会累积累积缓冲）和 <code>MessageToMessageEncoder&lt;I&gt;</code>。判断标准很简单：<strong>输入是不是字节流</strong>。入站 <code>ByteToMessageDecoder</code> 管字节到对象，<code>MessageToMessageDecoder</code> 管对象到对象。</p>
+<h4 id="1-2-2-粘包半包问题"><a href="#1-2-2-粘包半包问题" class="headerlink" title="1.2.2 粘包半包问题"></a>1.2.2 粘包半包问题</h4><p>TCP 是流协议，粘包半包是必然现象，<strong>解决思路只有一个：让协议有消息边界</strong>。四种经典方案：</p>
+<p><strong>方案一：固定长度（FixedLengthFrameDecoder）</strong></p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 每帧固定 10 字节, 不足补位(协议层保证)</span></span><br><span class="line">p.addLast(<span class="keyword">new</span> <span class="title class_">FixedLengthFrameDecoder</span>(<span class="number">10</span>));</span><br></pre></td></tr></table></figure>
+
+<p>简单粗暴，但定长浪费带宽，几乎没人这么设计协议。</p>
+<p><strong>方案二：分隔符（LineBasedFrameDecoder &#x2F; DelimiterBasedFrameDecoder）</strong></p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 按 \n 或 \r\n 拆帧, 常用于文本协议</span></span><br><span class="line">p.addLast(<span class="keyword">new</span> <span class="title class_">LineBasedFrameDecoder</span>(<span class="number">1024</span>));            <span class="comment">// 最大帧长 1024, 超过抛异常</span></span><br><span class="line">p.addLast(<span class="keyword">new</span> <span class="title class_">DelimiterBasedFrameDecoder</span>(<span class="number">1024</span>, Delimiters.lineDelimiter())); <span class="comment">// 等价</span></span><br></pre></td></tr></table></figure>
+
+<p>问题：数据里不能出现分隔符，需要转义；每条消息还多付一个字节。</p>
+<p><strong>方案三：长度字段（LengthFieldBasedFrameDecoder）——生产最常用</strong></p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">p.addLast(<span class="keyword">new</span> <span class="title class_">LengthFieldBasedFrameDecoder</span>(<span class="number">10</span> * <span class="number">1024</span> * <span class="number">1024</span>,   <span class="comment">// 帧最大长度(防攻击)</span></span><br><span class="line">                                           <span class="number">0</span>,                  <span class="comment">// 长度字段偏移</span></span><br><span class="line">                                           <span class="number">4</span>,                  <span class="comment">// 长度字段字节数</span></span><br><span class="line">                                           <span class="number">0</span>,                  <span class="comment">// 长度调整值</span></span><br><span class="line">                                           <span class="number">4</span>));                <span class="comment">// 解码后剥离的字节数</span></span><br></pre></td></tr></table></figure>
+
+<p>参数含义：</p>
+<table>
+<thead>
+<tr>
+<th>参数</th>
+<th>含义</th>
+<th>示例值</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>maxFrameLength</td>
+<td>帧的最大长度，超过抛异常（防内存攻击）</td>
+<td>10MB</td>
+</tr>
+<tr>
+<td>lengthFieldOffset</td>
+<td>长度字段在帧内的起始偏移</td>
+<td>0</td>
+</tr>
+<tr>
+<td>lengthFieldLength</td>
+<td>长度字段占几个字节</td>
+<td>4</td>
+</tr>
+<tr>
+<td>lengthAdjustment</td>
+<td>长度字段的值 + 调整值 &#x3D; 帧的总长度或体长度</td>
+<td>0（总长）&#x2F;-4（体长）</td>
+</tr>
+<tr>
+<td>initialBytesToStrip</td>
+<td>解码后从帧头剥离多少字节（把长度字段剥掉，下游直接拿数据）</td>
+<td>4</td>
+</tr>
+</tbody></table>
+<p><code>[4 字节长度][N 字节数据]</code> 这种”长度在前”的格式最常用：<code>maxFrameLength=10MB, lengthFieldOffset=0, lengthFieldLength=4, lengthAdjustment=0, initialBytesToStrip=4</code>——也就是上面那个构造。它输出给下游的 ByteBuf 是”纯数据”，长度信息已被消费。如果下游解码器还需要长度头（比如要校验），<code>initialBytesToStrip</code> 就设为 0。</p>
+<p><strong>方案四：自定义协议（魔数 + 长度）</strong>，见 4.4。</p>
+<blockquote>
+<p><strong>生产经验</strong>：<code>maxFrameLength</code> 一定要设，且要比真实最大消息略大。某次线上事故：消息体被恶意&#x2F;异常数据撑爆，<code>maxFrameLength</code> 设的 10MB 不够，Decoder 抛 <code>TooLongFrameException</code>，由于没有 <code>exceptionCaught</code> 兜底，异常沿 pipeline 传播到 tail 只打了日志，连接半开，客户端重试 → 更多连接打满。修复：<code>maxFrameLength</code> 按业务上限 + 20% 裕量设置，并在 pipeline 尾部统一处理 <code>TooLongFrameException</code> 主动 close。</p>
+</blockquote>
+<h4 id="1-2-3-Protobuf-编解码集成"><a href="#1-2-3-Protobuf-编解码集成" class="headerlink" title="1.2.3 Protobuf 编解码集成"></a>1.2.3 Protobuf 编解码集成</h4><p>Protobuf（Protocol Buffers）是 Google 的二进制序列化方案，自带 Varint 编码的长度，Netty 官方提供支持。定义消息：</p>
+<figure class="highlight proto"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br></pre></td><td class="code"><pre><span class="line">syntax = <span class="string">&quot;proto3&quot;</span>;</span><br><span class="line"><span class="keyword">package</span> demo;</span><br><span class="line"></span><br><span class="line"><span class="keyword">option</span> java_package = <span class="string">&quot;com.demo&quot;</span>;</span><br><span class="line"><span class="keyword">option</span> java_outer_classname = <span class="string">&quot;HelloProto&quot;</span>;</span><br><span class="line"></span><br><span class="line"><span class="keyword">message </span><span class="title class_">HelloRequest</span> &#123;</span><br><span class="line">  <span class="type">string</span> name = <span class="number">1</span>;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">message </span><span class="title class_">HelloResponse</span> &#123;</span><br><span class="line">  <span class="type">string</span> message = <span class="number">1</span>;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><code>protoc</code> 生成 <code>HelloProto.java</code> 后，pipeline 里这样集成：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line"><span class="type">ChannelPipeline</span> <span class="variable">p</span> <span class="operator">=</span> ch.pipeline();</span><br><span class="line">p.addLast(<span class="keyword">new</span> <span class="title class_">ProtobufVarint32FrameDecoder</span>());                    <span class="comment">// 按 varint 长度拆帧</span></span><br><span class="line">p.addLast(<span class="keyword">new</span> <span class="title class_">ProtobufDecoder</span>(HelloProto.HelloRequest.getDefaultInstance())); <span class="comment">// 解码成消息</span></span><br><span class="line">p.addLast(<span class="keyword">new</span> <span class="title class_">ProtobufVarint32LengthFieldPrepender</span>());            <span class="comment">// 出站加 varint 长度头</span></span><br><span class="line">p.addLast(<span class="keyword">new</span> <span class="title class_">ProtobufEncoder</span>());                                 <span class="comment">// 编码成 protobuf 字节</span></span><br></pre></td></tr></table></figure>
+
+<p>注意三点：</p>
+<ol>
+<li>客户端和服务端的 <code>ProtobufDecoder</code> 要各自指定<strong>自己期望接收的消息类型</strong>（<code>getDefaultInstance()</code> 只用于取解析器，不占用消息）；</li>
+<li><code>ProtobufVarint32FrameDecoder</code> 在 Netty 4.1.86+ 已标记 <strong>deprecated</strong>，官方建议用 <code>new LengthFieldBasedFrameDecoder(maxFrameLength, 0, 5, 0, 5)</code> 替代（varint32 最长 5 字节）；</li>
+<li>一个连接如果有多条不同 protobuf 消息类型，需要先用一个 <code>MessageToMessageDecoder</code> 判断类型再分发。</li>
+</ol>
+<h4 id="1-2-4-自定义协议设计与编解码器实现"><a href="#1-2-4-自定义协议设计与编解码器实现" class="headerlink" title="1.2.4 自定义协议设计与编解码器实现"></a>1.2.4 自定义协议设计与编解码器实现</h4><p>生产协议设计的两条铁律：<strong>必须有魔数</strong>（快速识别非法连接&#x2F;协议错乱）、<strong>必须有长度</strong>（拆帧）。一个典型的协议格式：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">+--------+---------+---------+------------------+----------------+------------------+</span><br><span class="line">| 魔数2B | 版本1B   | 类型1B  | requestId 8B     | 长度4B          | body 变长         |</span><br><span class="line">| 0x4E45 | version | req/res | 全局唯一请求号    | body 字节数     | 业务数据          |</span><br><span class="line">+--------+---------+---------+------------------+----------------+------------------+</span><br></pre></td></tr></table></figure>
+
+<p>编码器：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">CustomMessageEncoder</span> <span class="keyword">extends</span> <span class="title class_">MessageToByteEncoder</span>&lt;CustomMessage&gt; &#123;</span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">protected</span> <span class="keyword">void</span> <span class="title function_">encode</span><span class="params">(ChannelHandlerContext ctx, CustomMessage msg, ByteBuf out)</span> &#123;</span><br><span class="line">        out.writeShort(<span class="number">0x4E45</span>);                    <span class="comment">// 魔数 &quot;NE&quot;</span></span><br><span class="line">        out.writeByte(msg.getVersion());           <span class="comment">// 版本, 用于协议升级</span></span><br><span class="line">        out.writeByte(msg.getType());              <span class="comment">// 0x01 请求 / 0x02 响应 / 0x03 心跳</span></span><br><span class="line">        out.writeLong(msg.getRequestId());         <span class="comment">// 关联请求与响应</span></span><br><span class="line">        <span class="type">byte</span>[] body = msg.getBody();</span><br><span class="line">        out.writeInt(body.length);                 <span class="comment">// 长度字段(只算 body)</span></span><br><span class="line">        out.writeBytes(body);                      <span class="comment">// body</span></span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>解码器（手写拆帧，展示 ByteToMessageDecoder 的正确用法）：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">CustomMessageDecoder</span> <span class="keyword">extends</span> <span class="title class_">ByteToMessageDecoder</span> &#123;</span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">static</span> <span class="keyword">final</span> <span class="type">int</span> <span class="variable">HEADER_LENGTH</span> <span class="operator">=</span> <span class="number">2</span> + <span class="number">1</span> + <span class="number">1</span> + <span class="number">8</span> + <span class="number">4</span>;   <span class="comment">// 16 字节</span></span><br><span class="line"></span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">protected</span> <span class="keyword">void</span> <span class="title function_">decode</span><span class="params">(ChannelHandlerContext ctx, ByteBuf in, List&lt;Object&gt; out)</span> &#123;</span><br><span class="line">        <span class="keyword">if</span> (in.readableBytes() &lt; HEADER_LENGTH) &#123;</span><br><span class="line">            <span class="keyword">return</span>;                                <span class="comment">// ① 头部不足 → 半包, 等累积</span></span><br><span class="line">        &#125;</span><br><span class="line">        in.markReaderIndex();                      <span class="comment">// ② 先标记, 防止读到一半</span></span><br><span class="line">        <span class="keyword">if</span> (in.readShort() != <span class="number">0x4E45</span>) &#123;            <span class="comment">// ③ 魔数校验</span></span><br><span class="line">            ctx.close();                           <span class="comment">//    协议错乱, 直接断开</span></span><br><span class="line">            <span class="keyword">return</span>;</span><br><span class="line">        &#125;</span><br><span class="line">        <span class="type">byte</span> <span class="variable">version</span> <span class="operator">=</span> in.readByte();</span><br><span class="line">        <span class="type">byte</span> <span class="variable">type</span> <span class="operator">=</span> in.readByte();</span><br><span class="line">        <span class="type">long</span> <span class="variable">requestId</span> <span class="operator">=</span> in.readLong();</span><br><span class="line">        <span class="type">int</span> <span class="variable">length</span> <span class="operator">=</span> in.readInt();</span><br><span class="line">        <span class="keyword">if</span> (in.readableBytes() &lt; length) &#123;</span><br><span class="line">            in.resetReaderIndex();                 <span class="comment">// ④ 帧体不足 → 回退读指针, 等更多数据</span></span><br><span class="line">            <span class="keyword">return</span>;</span><br><span class="line">        &#125;</span><br><span class="line">        <span class="type">byte</span>[] body = <span class="keyword">new</span> <span class="title class_">byte</span>[length];</span><br><span class="line">        in.readBytes(body);</span><br><span class="line">        out.add(<span class="keyword">new</span> <span class="title class_">CustomMessage</span>(version, type, requestId, body));   <span class="comment">// ⑤ 产出完整消息</span></span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>手写拆帧的<strong>两条铁律</strong>：头部没读全就 return（等累积）；身体没读全就 <code>resetReaderIndex()</code> 回退再 return。这两条忘掉一条，粘包半包必出 bug。</p>
+<blockquote>
+<p><strong>生产经验</strong>：协议版本号在升级时救命——新旧协议可以共存一个版本周期；魔数校验失败的连接直接 close 而不是报错返回（对方大概率不是你的客户端，是扫描器）；<code>requestId</code> 用 <code>AtomicLong</code> 生成，客户端用它在乱序响应里匹配请求。</p>
+</blockquote>
+<h3 id="1-3-心跳与断线重连"><a href="#1-3-心跳与断线重连" class="headerlink" title="1.3 心跳与断线重连"></a>1.3 心跳与断线重连</h3><h4 id="1-3-1-IdleStateHandler-原理与使用"><a href="#1-3-1-IdleStateHandler-原理与使用" class="headerlink" title="1.3.1 IdleStateHandler 原理与使用"></a>1.3.1 IdleStateHandler 原理与使用</h4><p><code>IdleStateHandler</code> 是 Netty 内置的空闲检测器，参数：<code>readerIdleTime</code>（读空闲，多久没收到数据）、<code>writerIdleTime</code>（写空闲）、<code>allIdleTime</code>（读写都空闲），任意为 0 表示不检测。</p>
+<p><strong>原理</strong>：<code>handlerAdded</code> 时在<strong>当前 channel 绑定的 EventLoop</strong> 上注册一个延迟任务，任务在 EventLoop 线程内周期性执行，对比”上次读写时间”与当前时间，超过阈值就触发一个 <code>IdleStateEvent</code>，通过 <code>userEventTriggered</code> 事件传给下游 handler。关键细节：</p>
+<ul>
+<li>在 <code>channelRead</code>&#x2F;<code>channelReadComplete</code> 中更新”最后读时间”（内部用 <code>reading</code> 状态避免大消息读取中途被误判为空闲）；</li>
+<li>空闲任务跑在事件循环线程里，<strong>不需要额外的定时器线程</strong>，一个 EventLoop 管理它名下所有连接的空闲检测；</li>
+<li>事件触发后<strong>不会自动关闭连接</strong>，只发事件，关不关由你决定。</li>
+</ul>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 服务端: 90s 没收到任何数据 → 判定死连接</span></span><br><span class="line">p.addLast(<span class="keyword">new</span> <span class="title class_">IdleStateHandler</span>(<span class="number">90</span>, <span class="number">0</span>, <span class="number">0</span>));</span><br><span class="line"></span><br><span class="line"><span class="comment">// 客户端: 30s 没有读写 → 主动发心跳</span></span><br><span class="line">p.addLast(<span class="keyword">new</span> <span class="title class_">IdleStateHandler</span>(<span class="number">0</span>, <span class="number">0</span>, <span class="number">30</span>));</span><br><span class="line"></span><br><span class="line"><span class="comment">// 统一的空闲事件处理</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">HeartbeatHandler</span> <span class="keyword">extends</span> <span class="title class_">ChannelDuplexHandler</span> &#123;</span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">userEventTriggered</span><span class="params">(ChannelHandlerContext ctx, Object evt)</span> <span class="keyword">throws</span> Exception &#123;</span><br><span class="line">        <span class="keyword">if</span> (evt <span class="keyword">instanceof</span> IdleStateEvent) &#123;</span><br><span class="line">            <span class="type">IdleStateEvent</span> <span class="variable">event</span> <span class="operator">=</span> (IdleStateEvent) evt;</span><br><span class="line">            <span class="keyword">switch</span> (event.state()) &#123;</span><br><span class="line">                <span class="keyword">case</span> READER_IDLE:                 <span class="comment">// 服务端: 读空闲 → 关闭死连接</span></span><br><span class="line">                    ctx.close();</span><br><span class="line">                    <span class="keyword">break</span>;</span><br><span class="line">                <span class="keyword">case</span> ALL_IDLE:                    <span class="comment">// 客户端: 读写都空闲 → 发 PING</span></span><br><span class="line">                    ctx.writeAndFlush(<span class="keyword">new</span> <span class="title class_">HeartbeatMessage</span>());</span><br><span class="line">                    <span class="keyword">break</span>;</span><br><span class="line">                <span class="keyword">default</span>:</span><br><span class="line">                    <span class="keyword">break</span>;</span><br><span class="line">            &#125;</span><br><span class="line">        &#125; <span class="keyword">else</span> &#123;</span><br><span class="line">            ctx.fireUserEventTriggered(evt);      <span class="comment">// 其他用户事件继续传播</span></span><br><span class="line">        &#125;</span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<h4 id="1-3-2-心跳机制设计（PING-PONG、心跳超时断连、重连策略）"><a href="#1-3-2-心跳机制设计（PING-PONG、心跳超时断连、重连策略）" class="headerlink" title="1.3.2 心跳机制设计（PING-PONG、心跳超时断连、重连策略）"></a>1.3.2 心跳机制设计（PING-PONG、心跳超时断连、重连策略）</h4><p>生产环境的心跳设计参数（经过验证的模板）：</p>
+<table>
+<thead>
+<tr>
+<th>角色</th>
+<th>策略</th>
+<th>参数依据</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>客户端</td>
+<td>每 30s 发一次 PING（allIdle 触发）</td>
+<td>心跳间隔 &#x3D; 业务容忍的”假死时间”的 1&#x2F;3 左右</td>
+</tr>
+<tr>
+<td>客户端</td>
+<td>90s 没收到任何数据（readerIdle）→ 判定服务端故障，进入重连</td>
+<td>3 倍心跳间隔，容忍网络抖动和丢包重传</td>
+</tr>
+<tr>
+<td>服务端</td>
+<td>90s 没收到任何数据 → 关闭连接</td>
+<td>与客户端 readerIdle 对齐，防止半开连接堆积</td>
+</tr>
+<tr>
+<td>双方</td>
+<td>PONG 回复不是必须的</td>
+<td>任意一个字节（包括业务响应）都算”有数据”，天然重置空闲计时</td>
+</tr>
+</tbody></table>
+<p><strong>为什么是 3 倍</strong>：一次 PING 丢失（网络抖动&#x2F;GC 停顿&#x2F;中间设备丢弃）不应导致断连，3 次机会基本覆盖瞬态故障；同时必须小于中间设备（NAT、LB、云防火墙）的空闲回收时间。<strong>经典线上事故</strong>：云厂商 LB 的空闲连接回收时间是 120s，服务端心跳周期是 180s，结果所有长连接在 120s 处被 LB 静默切断，客户端却毫无感知，直到下次发请求才发现连接已死。修复：心跳周期改成 30s。</p>
+<p><strong>断线重连</strong>（指数退避 + 随机抖动）：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br></pre></td><td class="code"><pre><span class="line"><span class="keyword">public</span> <span class="keyword">class</span> <span class="title class_">ReconnectHandler</span> <span class="keyword">extends</span> <span class="title class_">ChannelDuplexHandler</span> &#123;</span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">static</span> <span class="keyword">final</span> <span class="type">long</span> <span class="variable">MAX_BACKOFF_MS</span> <span class="operator">=</span> <span class="number">30_000</span>;</span><br><span class="line">    <span class="keyword">private</span> <span class="type">long</span> <span class="variable">backoff</span> <span class="operator">=</span> <span class="number">1_000</span>;</span><br><span class="line"></span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">channelInactive</span><span class="params">(ChannelHandlerContext ctx)</span> <span class="keyword">throws</span> Exception &#123;</span><br><span class="line">        <span class="type">long</span> <span class="variable">delay</span> <span class="operator">=</span> backoff + ThreadLocalRandom.current().nextLong(backoff / <span class="number">5</span>); <span class="comment">// 抖动 ±20%</span></span><br><span class="line">        ctx.executor().schedule(() -&gt; reconnect(ctx), delay, TimeUnit.MILLISECONDS);</span><br><span class="line">        backoff = Math.min(backoff * <span class="number">2</span>, MAX_BACKOFF_MS);    <span class="comment">// 1s → 2s → 4s → ... → 30s</span></span><br><span class="line">        ctx.fireChannelInactive();</span><br><span class="line">    &#125;</span><br><span class="line"></span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">channelActive</span><span class="params">(ChannelHandlerContext ctx)</span> <span class="keyword">throws</span> Exception &#123;</span><br><span class="line">        backoff = <span class="number">1_000</span>;                                     <span class="comment">// 连接成功, 退避清零</span></span><br><span class="line">        ctx.fireChannelActive();</span><br><span class="line">    &#125;</span><br><span class="line"></span><br><span class="line">    <span class="keyword">private</span> <span class="keyword">void</span> <span class="title function_">reconnect</span><span class="params">(ChannelHandlerContext ctx)</span> &#123;</span><br><span class="line">        <span class="comment">// 用 ctx.executor() 而不是 new Thread: 保证重连逻辑串行, 不会并发重连多个连接</span></span><br><span class="line">        connect();                                           <span class="comment">// 重新 Bootstrap.connect</span></span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>重连的三个纪律：</p>
+<ol>
+<li><strong>重连调度必须挂在 EventLoop 上</strong>（<code>ctx.executor().schedule</code>），避免多个线程同时重连导致连接风暴；</li>
+<li><strong>指数退避 + 随机抖动</strong>，否则大量客户端同一时刻重连会打爆服务端（惊群）；</li>
+<li><strong>重连期间要主动放弃旧资源</strong>：<code>channelInactive</code> 里清理 pending 请求、关闭旧 Channel 防止泄漏。</li>
+</ol>
+<h4 id="1-3-3-心跳检测与业务检测分离"><a href="#1-3-3-心跳检测与业务检测分离" class="headerlink" title="1.3.3 心跳检测与业务检测分离"></a>1.3.3 心跳检测与业务检测分离</h4><p>把”心跳”和”业务”耦在一起是生产环境最常见的设计错误，三条原则：</p>
+<ol>
+<li><strong>消息类型分离</strong>：心跳是协议的一种消息类型（type 字段区分），而不是在业务消息里塞标志位。心跳消息不经过业务线程池，直接在 IO 线程回复；</li>
+<li><strong>超时配置分离</strong>：心跳超时（90s 级）和业务超时（秒级&#x2F;毫秒级）是两套机制。业务超时用 <code>ReadTimeoutHandler</code> 或 RPC 层 Future 超时，心跳超时用 <code>IdleStateHandler</code>——混用会导致”业务慢一点就被判死连接”；</li>
+<li><strong>心跳 handler 的位置</strong>：放在编解码器之后、业务 handler 之前。心跳包解码成 <code>HeartbeatMessage</code> 后直接由 <code>HeartbeatHandler</code> 消费（回复 PONG），不再向下传播，不打扰业务层：</li>
+</ol>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br></pre></td><td class="code"><pre><span class="line">pipeline: frameDecoder → 业务解码器 → HeartbeatHandler → 业务Handler</span><br><span class="line">                                  ↑</span><br><span class="line">                          心跳在这里被拦截消费</span><br></pre></td></tr></table></figure>
+
+<blockquote>
+<p><strong>生产经验</strong>：如果系统有百万级连接需要大量定时任务，<code>IdleStateHandler</code> 默认用 EventLoop 的调度队列（每连接一个调度条目，量大时可观）。Netty 还提供了 <code>HashedWheelTimer</code>（时间轮）用于统一管理海量超时任务——事件循环 + 时间轮是大型网关的标准组合，面试提到这个细节会加分。</p>
+</blockquote>
+<h3 id="1-4-ByteBuf-内存管理"><a href="#1-4-ByteBuf-内存管理" class="headerlink" title="1.4 ByteBuf 内存管理"></a>1.4 ByteBuf 内存管理</h3><h4 id="1-4-1-ByteBuf-的读写指针（readerIndex-writerIndex-capacity）"><a href="#1-4-1-ByteBuf-的读写指针（readerIndex-writerIndex-capacity）" class="headerlink" title="1.4.1 ByteBuf 的读写指针（readerIndex&#x2F;writerIndex&#x2F;capacity）"></a>1.4.1 ByteBuf 的读写指针（readerIndex&#x2F;writerIndex&#x2F;capacity）</h4><p><code>ByteBuf</code> 是替代 <code>ByteBuffer</code> 的缓冲区，核心是<strong>读写双指针模型</strong>：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">         readerIndex         writerIndex         capacity</span><br><span class="line">+-----------+----------------+-------------------+-----------+</span><br><span class="line">| 已读部分   |   可读部分      |    可写部分        | 扩容区    |</span><br><span class="line">+-----------+----------------+-------------------+-----------+</span><br></pre></td></tr></table></figure>
+
+<ul>
+<li><code>readerIndex &lt;= writerIndex &lt;= capacity</code> 恒成立；</li>
+<li><code>readXxx()</code> 移动 readerIndex（读走可读数据），<code>writeXxx()</code> 移动 writerIndex；</li>
+<li><code>readableBytes() = writerIndex - readerIndex</code>，<code>writableBytes() = capacity - writerIndex</code>；</li>
+<li><code>markReaderIndex()/resetReaderIndex()</code> 标记与回退（解码器判断半包时回退的利器）；</li>
+<li><code>discardReadBytes()</code>：把未读数据搬到头部（<strong>有拷贝，频繁调用有性能损耗</strong>），用于内存紧张场景；</li>
+<li><code>clear()</code>：两个指针都归零，<strong>不清理数据</strong>，是最廉价的”复位”；</li>
+<li><strong>自动扩容</strong>：写满了自动扩大 capacity（翻倍增长，有上限），这是 ByteBuffer 没有的能力。</li>
+</ul>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line"><span class="type">ByteBuf</span> <span class="variable">buf</span> <span class="operator">=</span> Unpooled.buffer(<span class="number">16</span>);</span><br><span class="line">buf.writeInt(<span class="number">100</span>);                                  <span class="comment">// writerIndex: 0 → 4</span></span><br><span class="line">buf.writeBytes(<span class="keyword">new</span> <span class="title class_">byte</span>[]&#123;<span class="number">1</span>, <span class="number">2</span>, <span class="number">3</span>, <span class="number">4</span>&#125;);             <span class="comment">// writerIndex: 4 → 8</span></span><br><span class="line">System.out.println(buf.readableBytes());            <span class="comment">// 8</span></span><br><span class="line"><span class="type">int</span> <span class="variable">v</span> <span class="operator">=</span> buf.readInt();                              <span class="comment">// readerIndex: 0 → 4</span></span><br><span class="line">buf.markReaderIndex();</span><br><span class="line">buf.skipBytes(<span class="number">2</span>);                                   <span class="comment">// readerIndex: 4 → 6</span></span><br><span class="line">buf.resetReaderIndex();                             <span class="comment">// 回到 4</span></span><br></pre></td></tr></table></figure>
+
+<h4 id="1-4-2-堆内存-vs-直接内存（HeapByteBuf-vs-DirectByteBuf）"><a href="#1-4-2-堆内存-vs-直接内存（HeapByteBuf-vs-DirectByteBuf）" class="headerlink" title="1.4.2 堆内存 vs 直接内存（HeapByteBuf vs DirectByteBuf）"></a>1.4.2 堆内存 vs 直接内存（HeapByteBuf vs DirectByteBuf）</h4><table>
+<thead>
+<tr>
+<th>对比项</th>
+<th>HeapByteBuf（堆内）</th>
+<th>DirectByteBuf（堆外&#x2F;直接内存）</th>
+</tr>
+</thead>
+<tbody><tr>
+<td>分配位置</td>
+<td>JVM 堆</td>
+<td>堆外（<code>Unsafe</code>&#x2F;<code>malloc</code> 分配）</td>
+</tr>
+<tr>
+<td>创建速度</td>
+<td>快（对象分配即可）</td>
+<td>慢（系统调用），<strong>必须池化</strong></td>
+</tr>
+<tr>
+<td>回收</td>
+<td>GC 自动</td>
+<td><strong>引用计数，必须手动 release</strong>，泄漏会导致堆外 OOM（<code>OutOfMemoryError: Direct buffer memory</code>）</td>
+</tr>
+<tr>
+<td>IO 性能</td>
+<td>差：系统调用必须用堆外，需要一次拷贝（堆内 → 临时堆外 → 内核）</td>
+<td>好：直接交内核，<strong>省一次拷贝</strong></td>
+</tr>
+<tr>
+<td>业务处理</td>
+<td>好：可拿到 byte[] 数组，读写方便</td>
+<td>差：无法拿数组，只能 <code>getBytes()</code> 拷贝出来</td>
+</tr>
+</tbody></table>
+<p><strong>结论（Netty 的默认策略）</strong>：网络 IO 层（编解码器产出&#x2F;消费的 buffer）用<strong>池化的直接内存</strong>——读写 socket 时零拷贝；业务处理层如果需要长时间持有数据（比如塞进队列做异步处理），拷贝成堆内对象再释放原 buffer。这就是 <code>ALLOCATOR</code> 默认是 <code>PooledByteBufAllocator</code> 且 <code>DEFAULT_DIRECT</code> 为直接内存的原因。</p>
+<blockquote>
+<p><strong>生产经验</strong>：内存泄漏检测开 <code>paranoid</code> 级别压测环境抓泄漏；线上用 <code>-Dio.netty.leakDetection.level=simple</code>（抽样）。堆外内存不归 JVM 堆管，<code>-Xmx</code> 不够约束它，监控要盯 <code>Direct buffer memory</code>。</p>
+</blockquote>
+<h4 id="1-4-3-PooledByteBufAllocator-与对象池"><a href="#1-4-3-PooledByteBufAllocator-与对象池" class="headerlink" title="1.4.3 PooledByteBufAllocator 与对象池"></a>1.4.3 PooledByteBufAllocator 与对象池</h4><p>Netty 4.1 默认分配器是 <code>PooledByteBufAllocator</code>，核心结构：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br></pre></td><td class="code"><pre><span class="line">PooledByteBufAllocator</span><br><span class="line">├── PoolArena[]（默认 CPU 核数 * 2 个 arena，每线程轮询绑定一个，减少锁竞争）</span><br><span class="line">│    ├── tiny/small 缓存: PoolSubpage（按大小分级: 512B 以内 tiny, 8KB 以内 small）</span><br><span class="line">│    ├── 大对象: PoolChunk（默认 16MB 一块, 切成 2048 个 8KB 的 page）</span><br><span class="line">│    └── 每线程 ThreadLocal 缓存（无锁取还）</span><br></pre></td></tr></table></figure>
+
+<p><strong>分配流程</strong>：请求分配 → 按大小分类 → 优先从 ThreadLocal 缓存取 → 没有则从 PoolSubpage&#x2F;PoolChunk 分配 → 最终分配不到再 <code>Unsafe</code> 向系统申请新内存块。归还（release）流程反过来，用过的 ByteBuf 回到池子。</p>
+<p><strong>收益</strong>：直接内存的分配&#x2F;释放是系统调用，池化后高频分配释放不再触碰系统，同时减少 GC 压力和内存碎片。代价是池子本身占内存（可通过 <code>-Dio.netty.allocator.maxOrder</code>、<code>-Dio.netty.allocator.tinyCacheSize</code> 等调优）。</p>
+<blockquote>
+<p><strong>面试官想问什么</strong>：为什么 Netty 不用 NIO 的 <code>ByteBuffer.allocateDirect</code>？答：直接内存分配慢 + 回收不可控（依赖 GC），池化后分配变成”从池里取”，快且可控。再追问：池化内存泄漏怎么发现？答：<code>ResourceLeakDetector</code>（引用计数归零前对象被 GC 会打泄漏堆栈）+ 堆外内存监控曲线。</p>
+</blockquote>
+<h4 id="1-4-4-零拷贝：CompositeByteBuf-slice-FileRegion-wrap"><a href="#1-4-4-零拷贝：CompositeByteBuf-slice-FileRegion-wrap" class="headerlink" title="1.4.4 零拷贝：CompositeByteBuf &#x2F; slice &#x2F; FileRegion &#x2F; wrap"></a>1.4.4 零拷贝：CompositeByteBuf &#x2F; slice &#x2F; FileRegion &#x2F; wrap</h4><p>Netty 的”零拷贝”要分两层理解：</p>
+<p><strong>第一层：用户态免拷贝（Java 层不搬数据）</strong></p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 1. wrap: 包装 byte[], 零拷贝(引用数组, 不复制)</span></span><br><span class="line"><span class="type">ByteBuf</span> <span class="variable">buf</span> <span class="operator">=</span> Unpooled.wrappedBuffer(bytes);</span><br><span class="line"></span><br><span class="line"><span class="comment">// 2. slice: 切片, 与原 buffer 共享内存(读写指针独立)</span></span><br><span class="line"><span class="type">ByteBuf</span> <span class="variable">whole</span> <span class="operator">=</span> Unpooled.buffer(<span class="number">64</span>).writeBytes(data);</span><br><span class="line"><span class="type">ByteBuf</span> <span class="variable">part</span> <span class="operator">=</span> whole.slice(<span class="number">10</span>, <span class="number">20</span>);          <span class="comment">// 视图, 不复制</span></span><br><span class="line"><span class="comment">// 注意: slice 不增加引用计数, 原 buffer 释放后切片不可用</span></span><br><span class="line"><span class="comment">// 需要长期持有用 retainedSlice(引用计数 +1)</span></span><br><span class="line"></span><br><span class="line"><span class="comment">// 3. CompositeByteBuf: 多个 buffer 逻辑上拼成一个, 不合并拷贝</span></span><br><span class="line"><span class="type">CompositeByteBuf</span> <span class="variable">composite</span> <span class="operator">=</span> Unpooled.compositeBuffer();</span><br><span class="line">composite.addComponents(<span class="literal">true</span>, headerBuf, bodyBuf);   <span class="comment">// true = 自动增加引用计数</span></span><br></pre></td></tr></table></figure>
+
+<p>典型场景：HTTP 响应 &#x3D; 响应头 + 响应体，用 <code>CompositeByteBuf</code> 组合直接交给协议层，避免拼接大 byte[] 的拷贝。</p>
+<p><strong>第二层：内核态零拷贝（sendfile）</strong></p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// 大文件传输: 用 FileRegion, 内核直接发文件, 不经过用户态</span></span><br><span class="line"><span class="type">FileRegion</span> <span class="variable">region</span> <span class="operator">=</span> <span class="keyword">new</span> <span class="title class_">DefaultFileRegion</span>(raf.getChannel(), <span class="number">0</span>, raf.length());</span><br><span class="line">ctx.writeAndFlush(region).addListener((ChannelFutureListener) future -&gt; &#123;</span><br><span class="line">    <span class="comment">// 传输完成后才关闭文件句柄</span></span><br><span class="line">    raf.close();</span><br><span class="line">&#125;);</span><br></pre></td></tr></table></figure>
+
+<p><code>FileRegion.transferTo()</code> 最终调用 Linux <code>sendfile()</code> 系统调用：数据从磁盘 → 内核页缓存 → socket 直接发送，<strong>完全不经过用户态和应用内存</strong>。几十 GB 的文件传输只占几 KB 内存，这是”文件下载”类接口必须用 FileRegion 的原因。</p>
+<blockquote>
+<p><strong>生产经验</strong>：零拷贝不是免费的——<code>slice</code>&#x2F;<code>wrappedBuffer</code> 是视图，任何一方修改都会互相可见；引用计数要算清楚（<code>retainedSlice</code>、<code>CompositeByteBuf.addComponents(true, ...)</code>）；<code>FileRegion</code> 传输是异步的，<strong>文件句柄必须在 write 完成的 listener 里关</strong>，提前关文件数据就断了。</p>
+</blockquote>
+<h3 id="1-5-源码核心流程"><a href="#1-5-源码核心流程" class="headerlink" title="1.5 源码核心流程"></a>1.5 源码核心流程</h3><blockquote>
+<p><strong>面试官想问什么</strong>：这三条链路（启动、连接、读数据）是整个 Netty 的骨架，能不看源码把时序画出来，面试基本稳了。分别问：bind 和 register 谁先谁后为什么？ServerBootstrapAcceptor 是干什么的？一次 read 事件最多读多少数据？</p>
+</blockquote>
+<h4 id="1-5-1-服务端启动流程（bind-→-initAndRegister-→-doBind）"><a href="#1-5-1-服务端启动流程（bind-→-initAndRegister-→-doBind）" class="headerlink" title="1.5.1 服务端启动流程（bind → initAndRegister → doBind）"></a>1.5.1 服务端启动流程（bind → initAndRegister → doBind）</h4><p><code>AbstractBootstrap.doBind</code> 的三个阶段：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// AbstractBootstrap（节选）</span></span><br><span class="line"><span class="keyword">private</span> ChannelFuture <span class="title function_">doBind</span><span class="params">(<span class="keyword">final</span> SocketAddress localAddress)</span> &#123;</span><br><span class="line">    <span class="keyword">final</span> <span class="type">ChannelFuture</span> <span class="variable">regFuture</span> <span class="operator">=</span> initAndRegister();      <span class="comment">// ① 创建 + 初始化 + 注册</span></span><br><span class="line">    <span class="keyword">final</span> <span class="type">Channel</span> <span class="variable">channel</span> <span class="operator">=</span> regFuture.channel();</span><br><span class="line">    <span class="keyword">if</span> (regFuture.isDone()) &#123;</span><br><span class="line">        doBind0(regFuture, channel, localAddress, promise); <span class="comment">// ② 注册完成 → 直接 bind</span></span><br><span class="line">    &#125; <span class="keyword">else</span> &#123;</span><br><span class="line">        regFuture.addListener(...);                          <span class="comment">// ③ 没完成 → 等注册完成再 bind</span></span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">final</span> ChannelFuture <span class="title function_">initAndRegister</span><span class="params">()</span> &#123;</span><br><span class="line">    <span class="type">Channel</span> <span class="variable">channel</span> <span class="operator">=</span> <span class="literal">null</span>;</span><br><span class="line">    channel = channelFactory.newChannel();                   <span class="comment">// 反射 new NioServerSocketChannel</span></span><br><span class="line">    init(channel);                                           <span class="comment">// 子类(ServerBootstrap)覆写的初始化</span></span><br><span class="line">    <span class="type">ChannelFuture</span> <span class="variable">regFuture</span> <span class="operator">=</span> config().group().register(channel);  <span class="comment">// boss 组注册</span></span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><code>ServerBootstrap.init</code> 干两件事：设置 <code>option</code>&#x2F;<code>attr</code>，以及向 pipeline 追加一个 <code>ChannelInitializer</code>，它的 <code>initChannel</code> 会把 <strong><code>ServerBootstrapAcceptor</code></strong> 挂到服务端 channel 的 pipeline 上（用 <code>eventLoop.execute</code> 提交，确保在 boss 线程内执行）：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// ServerBootstrap.init（节选）</span></span><br><span class="line">p.addLast(<span class="keyword">new</span> <span class="title class_">ChannelInitializer</span>&lt;Channel&gt;() &#123;</span><br><span class="line">    <span class="meta">@Override</span></span><br><span class="line">    <span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">initChannel</span><span class="params">(<span class="keyword">final</span> Channel ch)</span> &#123;</span><br><span class="line">        <span class="keyword">final</span> <span class="type">ChannelPipeline</span> <span class="variable">pipeline</span> <span class="operator">=</span> ch.pipeline();</span><br><span class="line">        <span class="keyword">if</span> (config.handler() != <span class="literal">null</span>) pipeline.addLast(config.handler());</span><br><span class="line">        ch.eventLoop().execute(() -&gt;</span><br><span class="line">                pipeline.addLast(<span class="keyword">new</span> <span class="title class_">ServerBootstrapAcceptor</span>(</span><br><span class="line">                        ch, currentChildHandler, currentChildOptions, currentChildAttrs)));</span><br><span class="line">    &#125;</span><br><span class="line">&#125;);</span><br></pre></td></tr></table></figure>
+
+<p>注册链路（第 2 节讲过线程绑定，这里看动作细节）：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// AbstractChannel（节选）</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">final</span> <span class="keyword">void</span> <span class="title function_">register</span><span class="params">(EventLoop eventLoop, <span class="keyword">final</span> ChannelPromise promise)</span> &#123;</span><br><span class="line">    AbstractChannel.<span class="built_in">this</span>.eventLoop = eventLoop;             <span class="comment">// 绑定 EventLoop</span></span><br><span class="line">    <span class="keyword">if</span> (eventLoop.inEventLoop()) register0(promise);</span><br><span class="line">    <span class="keyword">else</span> eventLoop.execute(() -&gt; register0(promise));       <span class="comment">// 提交任务</span></span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="keyword">private</span> <span class="keyword">void</span> <span class="title function_">register0</span><span class="params">(ChannelPromise promise)</span> &#123;</span><br><span class="line">    doRegister();                       <span class="comment">// javaChannel().register(selector, 0, this)</span></span><br><span class="line">    pipeline.invokeHandlerAddedIfNeeded();  <span class="comment">// 触发 ChannelInitializer.initChannel(挂 acceptor)</span></span><br><span class="line">    safeSetSuccess(promise);</span><br><span class="line">    pipeline.fireChannelRegistered();    <span class="comment">// 入站: 已注册</span></span><br><span class="line">    <span class="keyword">if</span> (isActive()) pipeline.fireChannelActive();  <span class="comment">// 服务端此时还没 bind, 不活跃, 跳过</span></span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>最后 <code>doBind0</code>：把 bind 任务提交到 boss 线程执行，<code>NioServerSocketChannel.doBind</code> 底层就是一行：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br></pre></td><td class="code"><pre><span class="line">javaChannel().bind(localAddress, backlog);   <span class="comment">// 系统调用 bind + listen(backlog)</span></span><br></pre></td></tr></table></figure>
+
+<p>bind 成功 → channel 变 active → 触发 <code>fireChannelActive</code> → head 节点自动调 <code>read()</code> → 注册 <code>OP_ACCEPT</code> 兴趣 → <strong>boss 线程开始 accept</strong>。</p>
+<p><strong>记忆口诀：newChannel → init(挂acceptor) → register(boss线程执行) → bind(仍boss线程) → active → OP_ACCEPT</strong>。</p>
+<h4 id="1-5-2-客户端连接处理（ServerBootstrapAcceptor-→-childHandler）"><a href="#1-5-2-客户端连接处理（ServerBootstrapAcceptor-→-childHandler）" class="headerlink" title="1.5.2 客户端连接处理（ServerBootstrapAcceptor → childHandler）"></a>1.5.2 客户端连接处理（ServerBootstrapAcceptor → childHandler）</h4><p>客户端 connect 成功后，boss 线程的 selector 报告 <code>OP_ACCEPT</code>，<code>processSelectedKey</code> 调到 <code>unsafe.read()</code>，执行的是 <code>NioMessageUnsafe.read</code>（”消息式”读，区别于 NioByteUnsafe 的字节式读）：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// NioServerSocketChannel（节选）</span></span><br><span class="line"><span class="keyword">protected</span> <span class="type">int</span> <span class="title function_">doReadMessages</span><span class="params">(List&lt;Object&gt; buf)</span> <span class="keyword">throws</span> Exception &#123;</span><br><span class="line">    <span class="type">SocketChannel</span> <span class="variable">ch</span> <span class="operator">=</span> SocketUtils.accept(javaChannel());   <span class="comment">// 系统调用 accept</span></span><br><span class="line">    <span class="keyword">if</span> (ch != <span class="literal">null</span>) &#123;</span><br><span class="line">        buf.add(<span class="keyword">new</span> <span class="title class_">NioSocketChannel</span>(<span class="built_in">this</span>, ch));            <span class="comment">// 包装成 Netty 的 channel</span></span><br><span class="line">        <span class="keyword">return</span> <span class="number">1</span>;</span><br><span class="line">    &#125;</span><br><span class="line">    <span class="keyword">return</span> <span class="number">0</span>;</span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>accept 到的每个 <code>NioSocketChannel</code> 通过 <code>pipeline.fireChannelRead(child)</code> 进入服务端 channel 的 pipeline，第一个（也是唯一一个）用户 handler 就是 <code>ServerBootstrapAcceptor</code>：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// ServerBootstrapAcceptor（节选）</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">void</span> <span class="title function_">channelRead</span><span class="params">(ChannelHandlerContext ctx, Object msg)</span> &#123;</span><br><span class="line">    <span class="keyword">final</span> <span class="type">Channel</span> <span class="variable">child</span> <span class="operator">=</span> (Channel) msg;</span><br><span class="line">    child.pipeline().addLast(childHandler);      <span class="comment">// ① 把用户配的 childHandler(通常是 ChannelInitializer) 挂上</span></span><br><span class="line">    setChannelOptions(child, childOptions, logger);  <span class="comment">// ② 应用 childOption(TCP_NODELAY 等)</span></span><br><span class="line">    setAttributes(child, childAttrs);                <span class="comment">// ③ 应用 childAttr</span></span><br><span class="line">    childGroup.register(child)...;                   <span class="comment">// ④ 注册到 worker 组的某个 EventLoop</span></span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p><strong>Acceptor 是 boss 与 worker 之间的桥</strong>：boss 只负责 accept 和”交接”，连接的一切后续（读写、编解码、业务）都发生在 worker。注册到 worker 的 EventLoop 后，<code>register0</code> 流程里 <code>invokeHandlerAddedIfNeeded</code> 会触发用户 <code>ChannelInitializer.initChannel</code> —— 你写的 <code>childHandler</code>（pipeline 初始化逻辑）在这里执行。之后 <code>fireChannelActive</code>（连接已经 active）→ 自动 <code>read()</code> → 注册 <code>OP_READ</code> → <strong>worker 开始读数据</strong>。</p>
+<p><strong>为什么 childHandler 必须在 register 之前就 addLast？</strong> 因为 handler 的初始化（<code>handlerAdded</code>）要由注册流程触发的 <code>invokeHandlerAddedIfNeeded</code> 驱动，且必须在任何 IO 事件到达之前完成，否则连接一注册就开始读，读到的数据没有 handler 处理，直接到 tail 被丢弃。</p>
+<h4 id="1-5-3-数据读取全链路（select-→-processSelectedKeys-→-channelRead-→-fireChannelRead）"><a href="#1-5-3-数据读取全链路（select-→-processSelectedKeys-→-channelRead-→-fireChannelRead）" class="headerlink" title="1.5.3 数据读取全链路（select → processSelectedKeys → channelRead → fireChannelRead）"></a>1.5.3 数据读取全链路（select → processSelectedKeys → channelRead → fireChannelRead）</h4><p>以 worker 线程读数据为例，完整链路：</p>
+<figure class="highlight java"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br><span class="line">5</span><br><span class="line">6</span><br><span class="line">7</span><br><span class="line">8</span><br><span class="line">9</span><br><span class="line">10</span><br><span class="line">11</span><br><span class="line">12</span><br><span class="line">13</span><br><span class="line">14</span><br><span class="line">15</span><br><span class="line">16</span><br><span class="line">17</span><br><span class="line">18</span><br><span class="line">19</span><br><span class="line">20</span><br><span class="line">21</span><br><span class="line">22</span><br><span class="line">23</span><br><span class="line">24</span><br><span class="line">25</span><br><span class="line">26</span><br><span class="line">27</span><br><span class="line">28</span><br><span class="line">29</span><br><span class="line">30</span><br><span class="line">31</span><br><span class="line">32</span><br><span class="line">33</span><br><span class="line">34</span><br><span class="line">35</span><br><span class="line">36</span><br><span class="line">37</span><br><span class="line">38</span><br></pre></td><td class="code"><pre><span class="line"><span class="comment">// ① NioEventLoop.run: 循环体三件事</span></span><br><span class="line"><span class="keyword">for</span> (;;) &#123;</span><br><span class="line">    select(wakenUp.getAndSet(<span class="literal">false</span>));       <span class="comment">// 阻塞等待就绪事件</span></span><br><span class="line">    processSelectedKeys();                  <span class="comment">// 处理就绪的 SelectionKey</span></span><br><span class="line">    runAllTasks(...);                       <span class="comment">// 执行任务队列(ioRatio 控制时间占比)</span></span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="comment">// ② processSelectedKey: 分派就绪事件</span></span><br><span class="line"><span class="keyword">private</span> <span class="keyword">void</span> <span class="title function_">processSelectedKey</span><span class="params">(SelectionKey k, AbstractNioChannel ch)</span> &#123;</span><br><span class="line">    <span class="type">int</span> <span class="variable">readyOps</span> <span class="operator">=</span> k.readyOps();</span><br><span class="line">    <span class="keyword">if</span> ((readyOps &amp; SelectionKey.OP_CONNECT) != <span class="number">0</span>) &#123;</span><br><span class="line">        ch.unsafe().finishConnect();        <span class="comment">// 客户端连接完成</span></span><br><span class="line">    &#125;</span><br><span class="line">    <span class="keyword">if</span> ((readyOps &amp; SelectionKey.OP_WRITE) != <span class="number">0</span>) &#123;</span><br><span class="line">        ch.unsafe().forceFlush();           <span class="comment">// 可写: 刷出积压的写缓冲</span></span><br><span class="line">    &#125;</span><br><span class="line">    <span class="keyword">if</span> ((readyOps &amp; (SelectionKey.OP_READ | SelectionKey.OP_ACCEPT)) != <span class="number">0</span>) &#123;</span><br><span class="line">        unsafe.read();                      <span class="comment">// 读/接受</span></span><br><span class="line">    &#125;</span><br><span class="line">&#125;</span><br><span class="line"></span><br><span class="line"><span class="comment">// ③ NioByteUnsafe.read: 循环读到&quot;本轮预算用完&quot;</span></span><br><span class="line"><span class="keyword">public</span> <span class="keyword">final</span> <span class="keyword">void</span> <span class="title function_">read</span><span class="params">()</span> &#123;</span><br><span class="line">    <span class="keyword">final</span> RecvByteBufAllocator.<span class="type">Handle</span> <span class="variable">allocHandle</span> <span class="operator">=</span> recvBufAllocHandle();</span><br><span class="line">    <span class="keyword">do</span> &#123;</span><br><span class="line">        byteBuf = allocHandle.allocate(allocator);       <span class="comment">// 池化分配(默认 Adaptive, 初始 1024B)</span></span><br><span class="line">        allocHandle.lastBytesRead(doReadBytes(byteBuf)); <span class="comment">// 系统调用 read 进 ByteBuf</span></span><br><span class="line">        <span class="keyword">if</span> (allocHandle.lastBytesRead() &lt;= <span class="number">0</span>) &#123;</span><br><span class="line">            <span class="comment">// -1 = 对端关闭 → 关闭连接; 0 = 没读到 → 结束</span></span><br><span class="line">            ...</span><br><span class="line">            <span class="keyword">break</span>;</span><br><span class="line">        &#125;</span><br><span class="line">        allocHandle.incMessagesRead(<span class="number">1</span>);</span><br><span class="line">        pipeline.fireChannelRead(byteBuf);               <span class="comment">// 进入 pipeline 入站链 ← 核心</span></span><br><span class="line">    &#125; <span class="keyword">while</span> (allocHandle.continueReading());             <span class="comment">// 是否继续读, 由动态预算决定</span></span><br><span class="line">    allocHandle.readComplete();</span><br><span class="line">    pipeline.fireChannelReadComplete();                  <span class="comment">// 一轮读完成</span></span><br><span class="line">&#125;</span><br></pre></td></tr></table></figure>
+
+<p>两个值得展开的细节：</p>
+<p><strong>动态读预算（AdaptiveRecvByteBufAllocator）</strong>：<code>allocHandle</code> 会记录上一轮实际读到的字节数，动态调整下一轮分配的 buffer 大小（默认初始 1024，最小 64，最大 65536）。读得多就分配大 buffer 减少循环，读得少就调小避免浪费。这是”大流量峰值自动适配”的机制。</p>
+<p><strong>fireChannelRead 进入 pipeline 后</strong>：从 head 开始逐 handler 传播，最终业务 handler 消费（<code>SimpleChannelInboundHandler</code> 自动释放），<code>ByteToMessageDecoder</code> 在其中承担拆帧职责。至此，一条完整的数据链路闭合：</p>
+<figure class="highlight plaintext"><table><tr><td class="gutter"><pre><span class="line">1</span><br><span class="line">2</span><br><span class="line">3</span><br><span class="line">4</span><br></pre></td><td class="code"><pre><span class="line">内核就绪 → selector.select 返回 → processSelectedKey(OP_READ)</span><br><span class="line">  → unsafe.read() → 分配 ByteBuf → read 系统调用 → fireChannelRead(ByteBuf)</span><br><span class="line">  → frameDecoder 拆帧 → 业务 decoder 转对象 → 业务 handler 处理</span><br><span class="line">  → 出站: 业务 handler writeAndFlush(响应) → encoder 编码 → head 写 socket</span><br></pre></td></tr></table></figure>
+
+<p><strong>空轮询 bug 的兜底</strong>（回答 1.2 埋的坑）：<code>NioEventLoop.select</code> 里，如果 <code>selector.select(timeout)</code> 在极短时间内连续返回 0（且不是被 wakeup 打断，说明可能命中了空轮询 bug），计数超过阈值 <code>SELECTOR_AUTO_REBUILD_THRESHOLD</code>（512 次，约 512ms 空转）后调用 <code>rebuildSelector()</code>：新建一个 Selector，把该 EventLoop 上注册的所有 Channel 重新注册过去，并迁移旧的 SelectionKey 属性，把问题 selector 换掉，服务无感知继续跑。</p>
+<h2 id="2-在主流框架中的应用"><a href="#2-在主流框架中的应用" class="headerlink" title="2. 在主流框架中的应用"></a>2. 在主流框架中的应用</h2><h3 id="2-1-Netty-在主流框架中的应用"><a href="#2-1-Netty-在主流框架中的应用" class="headerlink" title="2.1 Netty 在主流框架中的应用"></a>2.1 Netty 在主流框架中的应用</h3><h4 id="2-1-1-Dubbo-中的-Netty（NettyServer-NettyClient）"><a href="#2-1-1-Dubbo-中的-Netty（NettyServer-NettyClient）" class="headerlink" title="2.1.1 Dubbo 中的 Netty（NettyServer &#x2F; NettyClient）"></a>2.1.1 Dubbo 中的 Netty（NettyServer &#x2F; NettyClient）</h4><p>Dubbo 的 RPC 传输层默认就是 Netty（dubbo-remoting-netty4 模块）：</p>
+<ul>
+<li><code>NettyServer</code>：服务端，内部是 <code>ServerBootstrap</code> + <code>NettyServerHandler</code>（适配器），配 <code>IdleStateHandler</code> 做心跳；</li>
+<li><code>NettyClient</code>：客户端，<code>Bootstrap</code> + <code>NettyClientHandler</code>；</li>
+<li><code>NettyChannel</code>：把 Netty 的 <code>Channel</code> 包装成 Dubbo 自己的 <code>Channel</code> 抽象，隔离传输层实现（Netty&#x2F;MinNet&#x2F;Http 可切换）；</li>
+<li><code>HeaderExchangeHandler</code>：在 Netty pipeline 之上实现 Dubbo 协议——<code>Magic(2) + Flag(1) + Status(1) + RequestId(8) + 数据长度(4)</code>，这就是一个典型的 <code>LengthFieldBasedFrameDecoder</code> 使用场景；</li>
+<li>心跳与断开重连：客户端 <code>NettyClient</code> 空闲时发心跳，断开后自动重连（指数退避）；服务端 <code>AllIdleTimeout</code> 关闭死连接；</li>
+<li>线程模型：Netty 的 IO 线程负责收发，业务执行在 Dubbo 自己的业务线程池（<code>ThreadPoolExecutor</code>），IO 与业务彻底隔离。</li>
+</ul>
+<p>Dubbo 3 的 Triple 协议（HTTP&#x2F;2 之上）同样构建在 Netty 上，把 RPC 与 HTTP 的能力合二为一。</p>
+<h4 id="2-1-2-RocketMQ-中的-Netty（RemotingServer）"><a href="#2-1-2-RocketMQ-中的-Netty（RemotingServer）" class="headerlink" title="2.1.2 RocketMQ 中的 Netty（RemotingServer）"></a>2.1.2 RocketMQ 中的 Netty（RemotingServer）</h4><p>RocketMQ 的通信层（rocketmq-remoting 模块）基于 Netty：</p>
+<ul>
+<li><code>NettyRemotingServer</code> &#x2F; <code>NettyRemotingClient</code>：封装了 <code>ServerBootstrap</code>&#x2F;<code>Bootstrap</code>，默认 boss 1 线程、worker 默认 <code>CPU + 1</code>；</li>
+<li><code>RemotingCommand</code>：统一协议对象，报文结构是 <code>4字节总长 + 4字节头长 + 头(JSON/fastjson) + 体(二进制)</code>；</li>
+<li><code>NettyRequestProcessor</code>：请求处理器接口，Broker&#x2F;NameServer 各自注册处理器，处理器执行在 <code>defaultExecutor</code> 业务线程池；</li>
+<li>四种通信模式：<code>oneway</code>（只发不收）、<code>sync</code>（阻塞等待）、<code>async</code>（<code>InvokeCallback</code> 回调）、<code>request-response</code>（服务端主动推）——全部基于 <code>Semaphore</code> + Future + <code>ChannelFutureListener</code> 实现；</li>
+<li>心跳：<code>ChannelEventListener</code> 监听连接事件，空闲连接定时清理；网络断开事件触发 <code>disconnect</code> 回调，客户端重建 <code>ChannelFuture</code> 重连。</li>
+</ul>
+<h4 id="2-1-3-gRPC-与-Netty-的关系"><a href="#2-1-3-gRPC-与-Netty-的关系" class="headerlink" title="2.1.3 gRPC 与 Netty 的关系"></a>2.1.3 gRPC 与 Netty 的关系</h4><p>gRPC 的 Java 实现（grpc-netty）<strong>直接长在 Netty 上</strong>：</p>
+<ul>
+<li><code>NettyServerBuilder</code> &#x2F; <code>NettyChannelBuilder</code>：把 gRPC 的 <code>Server</code>&#x2F;<code>Channel</code> 抽象与 Netty 的 <code>ServerBootstrap</code>&#x2F;<code>Bootstrap</code> 绑定；</li>
+<li>gRPC 传输层是 HTTP&#x2F;2，而 Netty 内置了完整的 HTTP&#x2F;2 编解码（<code>Http2FrameCodec</code>、<code>Http2MultiplexCodec</code>），gRPC 复用这套能力；</li>
+<li>序列化：proto（<code>ProtobufEncoder</code>&#x2F;<code>ProtobufDecoder</code> 同款生态）+ HPACK 头压缩；</li>
+<li>官方同时提供 OkHttp transport 作为备选，但 Netty 是主力（性能、功能最全），生产环境基本都用 Netty。</li>
+</ul>
+<p>所以问”gRPC 用的是什么网络框架”，答案是：<strong>HTTP&#x2F;2 由 Netty 实现，gRPC 是跑在 Netty 之上的协议框架</strong>。</p>
+<h4 id="2-1-4-Elasticsearch-的-Netty4Transport"><a href="#2-1-4-Elasticsearch-的-Netty4Transport" class="headerlink" title="2.1.4 Elasticsearch 的 Netty4Transport"></a>2.1.4 Elasticsearch 的 Netty4Transport</h4><p>ES 的节点间通信（transport 层）和 HTTP REST 层都基于 Netty：</p>
+<ul>
+<li><code>Netty4Transport</code>：节点间 RPC，内部 <code>NioGroup</code>（boss 1 线程 + worker 可配）管理连接；每条消息用”长度前缀 + CRC32 校验”的帧格式（<code>SizeHeaderFrameDecoder</code>），破损帧直接抛异常断开；</li>
+<li><code>Netty4HttpServerTransport</code>：REST 层，处理 <code>_search</code> 等 HTTP 请求；</li>
+<li>ES 的请求处理：Netty IO 线程只做协议解析，解析出的 <code>TransportRequest</code> 扔进 ES 自己的线程池（如 <code>search</code>&#x2F;<code>write</code>&#x2F;<code>get</code> 分池），各池独立限流——这是大型系统用 Netty 的通用模式：<strong>Netty 只当”收发器和解码器”，业务永远在自己可控的线程池里</strong>；</li>
+<li>内存管理：ES 大量使用直接内存 + 池化（<code>Recycler</code> 对象池），与 Netty 的 ByteBuf 池化一脉相承；</li>
+<li>ES 还贡献了”压测调参”的经典方法：用 <code>_cat/thread_pool</code> 观察各池队列长度，队列堆积说明要扩容对应池——同样的方法论适用于所有 Netty 服务。</li>
+</ul>
+<p><strong>四个框架的共同点</strong>：IO 线程只做收发与协议解析，业务全部隔离在各自线程池；都重度依赖 <code>LengthFieldBasedFrameDecoder</code> 系的拆帧；都用 IdleStateHandler 心跳 + 自动重连保证长连接可用性。理解了本文第 2、3、4 节的原理，任何一个基于 Netty 的框架你都能一天上手——这就是”掌握框架底层”的价值。</p>
+
+      
+    </div>
+
+    
+    
+    
+
+    <footer class="post-footer">
+        <div class="post-eof"></div>
+      
+    </footer>
+  </article>
+</div>
+
+
+
+
+    
+
+
+<div class="post-block">
+  
+  
+
+  <article itemscope itemtype="http://schema.org/Article" class="post-content" lang="">
     <link itemprop="mainEntityOfPage" href="http://timewait7.github.io/post/9e7ea59a.html">
 
     <span hidden itemprop="author" itemscope itemtype="http://schema.org/Person">
@@ -2889,7 +2889,7 @@
       <i class="fa fa-chart-line"></i>
     </span>
       <span>Word count total: </span>
-    <span title="Word count total">366k</span>
+    <span title="Word count total">365k</span>
   </span>
   <span class="post-meta-item">
     <span class="post-meta-item-icon">
